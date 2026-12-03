@@ -308,8 +308,12 @@ class MainDB:
         """Get active clones owned by a profile-specific worker runtime."""
         if profile not in ("group", "music"):
             raise ValueError("Unsupported clone worker profile")
+        projection = {"_id": 1, "owner_id": 1, "clone_profile": 1, "is_active": 1,
+                      "bot_token_encrypted": 1}
+        if profile == "music":
+            projection["music_session_encrypted"] = 1
         cursor = self.bots.find({"is_active": True, "clone_profile": profile,
-                                 "is_deleted": {"$ne": True}})
+                                 "is_deleted": {"$ne": True}}, projection)
         return await cursor.to_list(length=None)
 
     async def set_profile_active(self, bot_id: int, owner_id: int,

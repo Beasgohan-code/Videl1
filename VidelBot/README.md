@@ -526,7 +526,7 @@ Inside clones: `-10` Stars payments (atomic `charge_id` idempotency) → `-3` an
 
 ### Optional premium button icons
 
-A default-off, allowlisted experiment decorates matching buttons on primary-bot Bot API text sends and edits. See [configuration, fallback and limitations](../docs/PREMIUM_BUTTON_ICONS.md). Experimental Music clone setup is available through encrypted session onboarding and the dedicated per-clone worker; live voice-chat behavior remains unverified. See [clone profiles](../docs/CLONE_PROFILES.md).
+Premium button icons are on by default for Videl bot clients, with normal Unicode labels preserved and automatic retry without icons if Telegram rejects them. Set `PREMIUM_BUTTON_ICONS=False` to opt out, or set `PREMIUM_BUTTON_ICON_BOT_IDS` to narrow rollout. See [configuration, fallback and limitations](../docs/PREMIUM_BUTTON_ICONS.md). Experimental Music clone setup is available through encrypted session onboarding and the dedicated per-clone worker; live voice-chat behavior remains unverified. See [clone profiles](../docs/CLONE_PROFILES.md).
 
 ### 6. Troubleshooting
 - **`ImportError` or `RICH_AVAILABLE == False` after installing packages:** `richgram` lists `kurigram` in its package metadata, which shares the `pyrogram` import namespace with `wzgram`. Run `pip uninstall -y kurigram && pip install --no-deps --force-reinstall wzgram==3.1.6` (already automated in the root `Dockerfile` and `.github/workflows/ci.yml`).
