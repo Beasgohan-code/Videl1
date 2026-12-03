@@ -103,6 +103,27 @@ def emoji_id_for(emoji: str) -> str | None:
     return next(iter(_IDS_BY_EMOJI.get(_normalize_emoji(emoji), ())), None)
 
 
+def label_without_icon(label: str, emoji_id) -> str:
+    """Drop a button's leading glyph only when its custom icon replaces that glyph.
+
+    If the glyph is the entire label, leave it intact: an emoji-only button still
+    needs readable text and should not become an empty or whitespace-only button.
+    Fallback calls use the original markup, so the Unicode label is restored.
+    """
+    if not isinstance(label, str) or not emoji_id:
+        return label
+    leading = len(label) - len(label.lstrip())
+    match = _EMOJI_RE.match(label[leading:])
+    if not match:
+        return label
+    glyph = match.group(0)
+    ids = _IDS_BY_EMOJI.get(_normalize_emoji(glyph), ())
+    if str(emoji_id) not in ids:
+        return label
+    remainder = (label[:leading] + label[leading + len(glyph):]).strip()
+    return remainder or label
+
+
 def _render_text_segment(text: str) -> str:
     def wrap(match):
         glyph = match.group(0)

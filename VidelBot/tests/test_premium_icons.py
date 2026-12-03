@@ -33,14 +33,24 @@ def test_opt_out_and_optional_bot_allowlist(monkeypatch):
     assert premium_icons.allowed_bot(42)  # default rollout when no narrowing list is set
     result = botapi.convert_markup(kb, premium_icons=True)
     first, second = result.inline_keyboard[0]
-    assert (first.text, first.callback_data, first.icon_custom_emoji_id) == ('✅ Confirm', 'yes', '5774022692642492953')
-    assert (second.text, second.url, second.icon_custom_emoji_id) == ('🔗 Site', 'https://example.com', '5271604874419647061')
+    assert (first.text, first.callback_data, first.icon_custom_emoji_id) == ('Confirm', 'yes', '5774022692642492953')
+    assert (second.text, second.url, second.icon_custom_emoji_id) == ('Site', 'https://example.com', '5271604874419647061')
     assert result.inline_keyboard[1][0].icon_custom_emoji_id == '12345'
     assert result.inline_keyboard[1][1].icon_custom_emoji_id is None
     assert kb.inline_keyboard[0][0].icon_custom_emoji_id is None
     monkeypatch.setattr(premium_icons.config, 'PREMIUM_BUTTON_ICON_BOT_IDS', [42])
     monkeypatch.setattr(botapi, 'BOT_TOKEN', '43:fake')
     assert botapi.convert_markup(kb, premium_icons=True).inline_keyboard[0][0].icon_custom_emoji_id is None
+
+
+def test_premium_button_icon_replaces_matching_leading_glyph():
+    from core import premium_icons
+    icon_id = premium_icons.emoji_id_for("✅")
+    assert icon_id
+    assert premium_icons.label_without_icon("✅ Confirm", icon_id) == "Confirm"
+    assert premium_icons.label_without_icon("Confirm ✅", icon_id) == "Confirm ✅"
+    assert premium_icons.label_without_icon("✅", icon_id) == "✅"
+    assert premium_icons.label_without_icon("✅ Confirm", "not-the-check-id") == "✅ Confirm"
 
 
 def test_icon_only_for_simple_actions(monkeypatch):
@@ -68,7 +78,9 @@ def test_retry_only_confirmed_emoji_bad_request(monkeypatch):
     assert harness.run(botapi.send_text(5, 'hi', keyboard()))
     assert len(calls) == 2
     assert calls[0]['reply_markup'].inline_keyboard[0][0].icon_custom_emoji_id
+    assert calls[0]['reply_markup'].inline_keyboard[0][0].text == 'Confirm'
     assert calls[1]['reply_markup'].inline_keyboard[0][0].icon_custom_emoji_id is None
+    assert calls[1]['reply_markup'].inline_keyboard[0][0].text == '✅ Confirm'
     assert calls[1]['reply_markup'].inline_keyboard[1][0].icon_custom_emoji_id is None
     assert not botapi._premium_icon_rejected(TelegramNetworkError(method=None, message='emoji invalid'))
     assert not botapi._premium_icon_rejected(TelegramBadRequest(method=None, message='chat not found'))
@@ -80,7 +92,7 @@ def test_wzgram_buttons_get_default_icons_and_plain_fallback(monkeypatch):
     enable(monkeypatch)
     kb = keyboard()
     decorated = ui.wzgram_markup(kb, bot_id=42)
-    assert decorated.inline_keyboard[0][0].text == "✅ Confirm"
+    assert decorated.inline_keyboard[0][0].text == "Confirm"
     assert decorated.inline_keyboard[0][0].callback_data == "yes"
     assert decorated.inline_keyboard[0][0].icon_custom_emoji_id == "5774022692642492953"
     assert decorated.inline_keyboard[0][1].icon_custom_emoji_id == "5271604874419647061"

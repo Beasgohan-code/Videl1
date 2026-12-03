@@ -238,6 +238,8 @@ def convert_markup(markup, *, premium_icons=False, strip_icons=False):
                 else:
                     explicit_icon = None
             if explicit_icon:
+                from core.premium_icons import label_without_icon
+                kw["text"] = label_without_icon(b.text, explicit_icon)
                 kw["icon_custom_emoji_id"] = str(explicit_icon)
             if getattr(b, "disabled", None) is not None and hasattr(at, "DisabledButton"):
                 kw["disabled"] = at.DisabledButton()

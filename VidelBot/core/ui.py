@@ -161,18 +161,20 @@ def wzgram_markup(markup, *, bot_id=None, premium_icons=True):
             cb_raw = getattr(b, "callback_data", None)
             cb_str = (cb_raw.decode() if isinstance(cb_raw, bytes) else str(cb_raw)) if cb_raw is not None else ""
             if getattr(b, "disabled", None) is not None or (cb_str and botapi.is_noop(cb_str)):
+                label = premium.label_without_icon(b.text, icon_id) if icon_id else b.text
                 new_row.append(InlineKeyboardButton(
-                    b.text, disabled=DisabledButton(), icon_custom_emoji_id=icon_id))
+                    label, disabled=DisabledButton(), icon_custom_emoji_id=icon_id))
                 continue
             if cur_style == enums.ButtonStyle.DEFAULT:
                 auto = botapi.style_for(b.text, cb_str)
                 if auto:
                     cur_style = button_style(auto)
             original_icon = getattr(b, "icon_custom_emoji_id", None)
+            label = premium.label_without_icon(b.text, icon_id) if icon_id else b.text
             if (cur_style != getattr(b, "style", enums.ButtonStyle.DEFAULT)
-                    or icon_id != original_icon):
+                    or icon_id != original_icon or label != b.text):
                 new_row.append(InlineKeyboardButton(
-                    b.text,
+                    label,
                     callback_data=b.callback_data,
                     url=b.url,
                     web_app=b.web_app,
