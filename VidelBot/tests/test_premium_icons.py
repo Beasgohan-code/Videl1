@@ -13,12 +13,13 @@ def keyboard():
 
 
 def enable(monkeypatch):
+    premium_icons.reset_runtime()
     monkeypatch.setattr(premium_icons.config, 'PREMIUM_BUTTON_ICONS', True)
     monkeypatch.setattr(premium_icons.config, 'PREMIUM_BUTTON_ICON_BOT_IDS', [42])
     monkeypatch.setattr(botapi, 'BOT_TOKEN', '42:fake')
 
 
-def test_default_off_and_per_bot_allowlist(monkeypatch):
+def test_opt_out_and_optional_bot_allowlist(monkeypatch):
     kb = keyboard()
     monkeypatch.setattr(premium_icons.config, 'PREMIUM_BUTTON_ICONS', False)
     monkeypatch.setattr(premium_icons.config, 'PREMIUM_BUTTON_ICON_BOT_IDS', [42])
@@ -28,13 +29,16 @@ def test_default_off_and_per_bot_allowlist(monkeypatch):
     for bot_id in (None, 43, '42', True, 0):
         assert not premium_icons.allowed_bot(bot_id)
     assert botapi.convert_markup(kb).inline_keyboard[0][0].icon_custom_emoji_id is None
+    monkeypatch.setattr(premium_icons.config, 'PREMIUM_BUTTON_ICON_BOT_IDS', [])
+    assert premium_icons.allowed_bot(42)  # default rollout when no narrowing list is set
     result = botapi.convert_markup(kb, premium_icons=True)
     first, second = result.inline_keyboard[0]
-    assert (first.text, first.callback_data, first.icon_custom_emoji_id) == ('✅ Confirm', 'yes', '5084979757905347540')
+    assert (first.text, first.callback_data, first.icon_custom_emoji_id) == ('✅ Confirm', 'yes', '5774022692642492953')
     assert (second.text, second.url, second.icon_custom_emoji_id) == ('🔗 Site', 'https://example.com', '5271604874419647061')
     assert result.inline_keyboard[1][0].icon_custom_emoji_id == '12345'
     assert result.inline_keyboard[1][1].icon_custom_emoji_id is None
     assert kb.inline_keyboard[0][0].icon_custom_emoji_id is None
+    monkeypatch.setattr(premium_icons.config, 'PREMIUM_BUTTON_ICON_BOT_IDS', [42])
     monkeypatch.setattr(botapi, 'BOT_TOKEN', '43:fake')
     assert botapi.convert_markup(kb, premium_icons=True).inline_keyboard[0][0].icon_custom_emoji_id is None
 
@@ -65,9 +69,171 @@ def test_retry_only_confirmed_emoji_bad_request(monkeypatch):
     assert len(calls) == 2
     assert calls[0]['reply_markup'].inline_keyboard[0][0].icon_custom_emoji_id
     assert calls[1]['reply_markup'].inline_keyboard[0][0].icon_custom_emoji_id is None
-    assert calls[1]['reply_markup'].inline_keyboard[1][0].icon_custom_emoji_id == '12345'
+    assert calls[1]['reply_markup'].inline_keyboard[1][0].icon_custom_emoji_id is None
     assert not botapi._premium_icon_rejected(TelegramNetworkError(method=None, message='emoji invalid'))
     assert not botapi._premium_icon_rejected(TelegramBadRequest(method=None, message='chat not found'))
+
+
+def test_wzgram_buttons_get_default_icons_and_plain_fallback(monkeypatch):
+    from types import SimpleNamespace
+    from core import ui
+    enable(monkeypatch)
+    kb = keyboard()
+    decorated = ui.wzgram_markup(kb, bot_id=42)
+    assert decorated.inline_keyboard[0][0].text == "✅ Confirm"
+    assert decorated.inline_keyboard[0][0].callback_data == "yes"
+    assert decorated.inline_keyboard[0][0].icon_custom_emoji_id == "5774022692642492953"
+    assert decorated.inline_keyboard[0][1].icon_custom_emoji_id == "5271604874419647061"
+
+    calls = []
+    async def operation(markup):
+        calls.append(markup)
+        if len(calls) == 1:
+            raise RuntimeError("BUTTON_ICON_INVALID")
+        return "sent"
+
+    client = SimpleNamespace(me=SimpleNamespace(id=42))
+    result = harness.run(ui._wzgram_markup_call(client, operation, kb))
+    assert result == "sent" and len(calls) == 2
+    assert calls[0].inline_keyboard[0][0].icon_custom_emoji_id
+    assert calls[1].inline_keyboard[0][0].icon_custom_emoji_id is None
+    assert calls[1].inline_keyboard[0][0].text == "✅ Confirm"
+    assert calls[1].inline_keyboard[0][0].callback_data == "yes"
+    assert not premium_icons.allowed_bot(42)  # avoid retrying rejected IDs this run
+    assert ui.wzgram_markup(kb, bot_id=42).inline_keyboard[0][0].icon_custom_emoji_id is None
+
+
+def test_rich_and_ephemeral_botapi_paths_retry_with_unicode_fallback(monkeypatch):
+    from pyrogram.types import InlineKeyboardButton as Button, InlineKeyboardMarkup
+    enable(monkeypatch)
+    kb = InlineKeyboardMarkup([[Button("✅ Site", url="https://example.com")]])
+    calls = []
+
+    class FakeBot:
+        async def send_rich_message(self, **kwargs):
+            calls.append(kwargs)
+            if len(calls) == 1:
+                from aiogram.exceptions import TelegramBadRequest
+                raise TelegramBadRequest(method=None, message="BUTTON_ICON_INVALID")
+            return type("Sent", (), {"message_id": 123})()
+
+        async def send_message(self, **kwargs):
+            calls.append(kwargs)
+            if kwargs["reply_markup"].inline_keyboard[0][0].icon_custom_emoji_id:
+                from aiogram.exceptions import TelegramBadRequest
+                raise TelegramBadRequest(method=None, message="BUTTON_ICON_INVALID")
+            return type("Sent", (), {"message_id": 124})()
+
+    async def call(factory):
+        return await factory(FakeBot())
+
+    monkeypatch.setattr(botapi, "enabled", lambda: True)
+    monkeypatch.setattr(botapi, "call", call)
+    monkeypatch.setattr(botapi, "try_call", lambda factory, default=None: call(factory))
+    assert harness.run(botapi.send_rich_html(5, "<b>Menu</b>", kb)) == 123
+    assert calls[0]["reply_markup"].inline_keyboard[0][0].icon_custom_emoji_id
+    assert calls[1]["reply_markup"].inline_keyboard[0][0].icon_custom_emoji_id is None
+
+    premium_icons.reset_runtime()
+    monkeypatch.setattr(botapi, "EPHEMERAL_REPLIES", True)
+    assert harness.run(botapi.ephemeral(-5, 7, "Menu", kb)) is True
+    assert calls[2]["reply_markup"].inline_keyboard[0][0].icon_custom_emoji_id
+    assert calls[3]["reply_markup"].inline_keyboard[0][0].icon_custom_emoji_id is None
+    assert calls[3]["reply_markup"].inline_keyboard[0][0].text == "✅ Site"
+
+
+def test_html_emoji_rendering_preserves_markup_and_unicode_fallback(monkeypatch):
+    from core import ui
+    enable(monkeypatch)
+    original = "<b>✅ Ready</b> <code>🔥 literal</code> <tg-emoji emoji-id=\"999\">🌟</tg-emoji>"
+    decorated = premium_icons.premiumize_html(original, 42)
+    assert '<b><tg-emoji emoji-id="5774022692642492953">✅</tg-emoji> Ready</b>' in decorated
+    assert "<code>🔥 literal</code>" in decorated
+    assert '<tg-emoji emoji-id="999">🌟</tg-emoji>' in decorated
+    assert premium_icons.plain_html(decorated).find("✅ Ready") >= 0
+    assert premium_icons.has_premium_html(decorated)
+    assert not ui._premium_rejected(RuntimeError("chat not found"))
+    assert ui._premium_rejected(RuntimeError("Unsupported start tag tg-emoji"))
+
+
+def test_registry_contains_fiona_and_user_sources_and_valid_ids():
+    sources = {record["source"] for record in premium_icons.REGISTRY}
+    assert {
+        "fiona_registry", "fiona_custom_pack", "fiona_rijif", "fiona_summon",
+        "fiona_nyxa", "news_emoji", "user_news_list", "user_telegram_ios_list",
+    } <= sources
+    assert len(premium_icons.REGISTRY) == 857
+    assert all(record["id"].isascii() and record["id"].isdigit()
+               and 0 < int(record["id"]) < 2**63 for record in premium_icons.REGISTRY)
+
+
+def test_shared_wzgram_send_decorates_body_and_falls_back(monkeypatch):
+    from types import SimpleNamespace
+    from core import ui
+    enable(monkeypatch)
+    calls = []
+
+    async def operation(markup, body):
+        calls.append((markup, body))
+        if len(calls) == 1:
+            raise RuntimeError("Unsupported start tag tg-emoji")
+        return "sent"
+
+    client = SimpleNamespace(me=SimpleNamespace(id=42))
+    result = harness.run(ui._wzgram_markup_call(
+        client, operation, keyboard(), text="<b>✅ Ready</b>"))
+    assert result == "sent" and len(calls) == 2
+    assert "<tg-emoji" in calls[0][1]
+    assert calls[1][1] == "<b>✅ Ready</b>"
+    assert calls[0][0].inline_keyboard[0][0].icon_custom_emoji_id
+    assert calls[1][0].inline_keyboard[0][0].icon_custom_emoji_id is None
+
+
+def test_text_custom_emoji_rejection_retries_plain_html(monkeypatch):
+    from aiogram.exceptions import TelegramBadRequest
+    enable(monkeypatch)
+    calls = []
+
+    class FakeBot:
+        async def send_message(self, **kwargs):
+            calls.append(kwargs)
+            if len(calls) == 1:
+                raise TelegramBadRequest(method=None, message='Unsupported start tag "tg-emoji"')
+            return True
+
+    async def call(factory):
+        return await factory(FakeBot())
+
+    monkeypatch.setattr(botapi, 'colored', lambda: True)
+    monkeypatch.setattr(botapi, 'call', call)
+    assert harness.run(botapi.send_text(5, '<b>✅ Ready</b>'))
+    assert len(calls) == 2
+    assert '<tg-emoji' in calls[0]['text']
+    assert calls[1]['text'] == '<b>✅ Ready</b>'
+    assert not premium_icons.allowed_bot(42)
+
+
+def test_botapi_shared_ephemeral_and_rich_html_render_text(monkeypatch):
+    enable(monkeypatch)
+    calls = []
+
+    class FakeBot:
+        async def send_rich_message(self, **kwargs):
+            calls.append(kwargs)
+            if len(calls) == 1:
+                from aiogram.exceptions import TelegramBadRequest
+                raise TelegramBadRequest(method=None, message="Unsupported start tag tg-emoji")
+            return type("Sent", (), {"message_id": 900})()
+
+    async def call(factory):
+        return await factory(FakeBot())
+
+    monkeypatch.setattr(botapi, "enabled", lambda: True)
+    monkeypatch.setattr(botapi, "call", call)
+    monkeypatch.setattr(botapi, "try_call", lambda factory, default=None: call(factory))
+    assert harness.run(botapi.send_rich_html(5, "<b>✅ Hello</b>")) == 900
+    assert "<tg-emoji" in calls[0]["rich_message"].html
+    assert calls[1]["rich_message"].html == "<b>✅ Hello</b>"
 
 
 def test_edit_retry_and_no_network_retry(monkeypatch):

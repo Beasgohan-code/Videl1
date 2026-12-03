@@ -1,50 +1,200 @@
-"""Opt-in, per-bot decorative button icons with readable original labels.
+"""Premium custom emoji rendering with Unicode fallback.
 
-The small emoji-ID palette is based on IDs listed by the Videl0 reference project;
-Telegram availability and bot eligibility are not inferred or verified here.
+The data registry contains every Fiona emoji registry/pack ID and the News
+Emoji and Telegram iOS IDs supplied for Videl. Telegram support is confirmed by
+its response; once a bot rejects an ID, this process falls back to Unicode for
+that bot. Original glyphs remain in message text and button labels.
 """
+from __future__ import annotations
+
+from collections import defaultdict
+from html.parser import HTMLParser
+import json
+from pathlib import Path
+import re
+
 import config
 
-# Telegram identifiers are public references, not a guarantee the bot can use them.
-# Match only an existing leading symbol; do not interpret button text as markup.
-_PALETTE = (
-    ("✅", "5084979757905347540"),
-    ("❌", "5210952531676504517"),
-    ("⚠", "5447644880824181073"),
-    ("🔒", "5296369303661067030"),
-    ("🔓", "6037496202990194718"),
-    ("🛡", "6030445631921721471"),
-    ("🎵", "5463107823946717464"),
-    ("🎶", "6037364759811068375"),
-    ("📌", "5397782960512444700"),
-    ("➡", "5416117059207572332"),
-    ("⬅", "5960671702059848143"),
-    ("🔙", "5960671702059848143"),
-    ("📊", "5231200819986047254"),
-    ("🔗", "5271604874419647061"),
-    ("🔍", "5231012545799666522"),
-    ("⚙", "5904258298764334001"),
-    ("✨", "5325547803936572038"),
-    ("🤖", "6030400221232501136"),
-    ("📁", "6037475557082403885"),
-    ("📄", "6034969813032374911"),
-    ("🗑", "6039522349517115015"),
-    ("➕", "6032924188828767321"),
-    ("🎮", "5116175844837950263"),
-    ("💎", "5427168083074628963"),
-    ("⭐", "5438496463044752972"),
-    ("👑", "5217822164362739968"),
-)
+_UNSUPPORTED_BOTS: set[int] = set()
+_DATA_PATH = Path(__file__).with_name("premium_emoji_ids.json")
+
+
+def _normalize_emoji(value: str) -> str:
+    return str(value).replace("\ufe0f", "")
+
+
+def _load_registry():
+    records = json.loads(_DATA_PATH.read_text(encoding="utf-8"))
+    # Prefer the exact News list supplied in the request, then its Telegram iOS
+    # list, then Fiona's larger registry and packs. Preserve every ID in records.
+    priority = {
+        "user_news_list": 0,
+        "user_telegram_ios_list": 1,
+        "news_emoji": 2,
+        "fiona_registry": 3,
+        "fiona_custom_pack": 4,
+        "fiona_rijif": 5,
+        "fiona_summon": 6,
+        "fiona_nyxa": 7,
+    }
+    records.sort(key=lambda row: priority.get(row.get("source"), 99))
+    by_emoji: dict[str, list[str]] = defaultdict(list)
+    seen_ids: dict[str, set[str]] = defaultdict(set)
+    for row in records:
+        emoji, emoji_id = row.get("emoji"), row.get("id")
+        if (not isinstance(emoji, str) or not emoji or not isinstance(emoji_id, str)
+                or not emoji_id.isascii() or not emoji_id.isdigit()
+                or not 0 < int(emoji_id) < 2**63):
+            continue
+        key = _normalize_emoji(emoji)
+        if emoji_id not in seen_ids[key]:
+            by_emoji[key].append(emoji_id)
+            seen_ids[key].add(emoji_id)
+    return records, dict(by_emoji)
+
+
+REGISTRY, _IDS_BY_EMOJI = _load_registry()
+
+
+def _pattern_for_emoji(emoji: str) -> str:
+    """Match emoji with optional presentation selectors seen across platforms."""
+    parts = []
+    for char in emoji:
+        if char == "\ufe0f":
+            continue
+        parts.append(re.escape(char))
+        if ord(char) >= 0x2300 and char != "\u200d":
+            parts.append(r"\ufe0f?")
+    return "".join(parts)
+
+
+_EMOJI_FORMS: dict[str, str] = {}
+for _glyph in _IDS_BY_EMOJI:
+    _EMOJI_FORMS[_glyph] = _glyph
+    _EMOJI_FORMS[_glyph + "\ufe0f"] = _glyph
+_EMOJI_RE = re.compile("|".join(
+    _pattern_for_emoji(glyph)
+    for glyph in sorted(_EMOJI_FORMS, key=len, reverse=True)
+))
 
 
 def allowed_bot(bot_id):
-    """Unknown clients and bots not explicitly allowlisted always stay plain."""
-    return (config.PREMIUM_BUTTON_ICONS and type(bot_id) is int and bot_id > 0
-            and bot_id in config.PREMIUM_BUTTON_ICON_BOT_IDS)
+    """Premium rendering is on by default; an optional list narrows rollout."""
+    if (type(bot_id) is not int or bot_id <= 0 or bot_id in _UNSUPPORTED_BOTS
+            or not config.PREMIUM_BUTTON_ICONS):
+        return False
+    allowlist = config.PREMIUM_BUTTON_ICON_BOT_IDS
+    return not allowlist or bot_id in allowlist
+
+
+def mark_unsupported(bot_id):
+    """Remember an explicit Telegram rejection for this process lifetime."""
+    if type(bot_id) is int and bot_id > 0:
+        _UNSUPPORTED_BOTS.add(bot_id)
+
+
+def reset_runtime():
+    """Clear cached support observations (used by tests after config changes)."""
+    _UNSUPPORTED_BOTS.clear()
+
+
+def emoji_id_for(emoji: str) -> str | None:
+    """Return the preferred catalog ID for a glyph, retaining all variants in REGISTRY."""
+    return next(iter(_IDS_BY_EMOJI.get(_normalize_emoji(emoji), ())), None)
+
+
+def _render_text_segment(text: str) -> str:
+    def wrap(match):
+        glyph = match.group(0)
+        emoji_id = emoji_id_for(glyph)
+        if not emoji_id:
+            return glyph
+        return f'<tg-emoji emoji-id="{emoji_id}">{glyph}</tg-emoji>'
+    return _EMOJI_RE.sub(wrap, text)
+
+
+class _PremiumHTML(HTMLParser):
+    """Preserve existing HTML while decorating only visible text-node emoji."""
+    _NO_WRAP = {"pre", "code", "tg-emoji"}
+
+    def __init__(self):
+        super().__init__(convert_charrefs=False)
+        self.parts: list[str] = []
+        self.stack: list[str] = []
+        self.blocked = 0
+
+    def handle_starttag(self, tag, attrs):
+        self.parts.append(self.get_starttag_text() or f"<{tag}>")
+        self.stack.append(tag.lower())
+        if tag.lower() in self._NO_WRAP:
+            self.blocked += 1
+
+    def handle_startendtag(self, tag, attrs):
+        self.parts.append(self.get_starttag_text() or f"<{tag}/>")
+
+    def handle_endtag(self, tag):
+        tag = tag.lower()
+        self.parts.append(f"</{tag}>")
+        # Be tolerant of lightly malformed HTML without letting a code block
+        # suppress everything that follows it.
+        if tag in self.stack:
+            while self.stack:
+                popped = self.stack.pop()
+                if popped in self._NO_WRAP:
+                    self.blocked = max(0, self.blocked - 1)
+                if popped == tag:
+                    break
+
+    def handle_data(self, data):
+        self.parts.append(data if self.blocked else _render_text_segment(data))
+
+    def handle_entityref(self, name):
+        self.parts.append(f"&{name};")
+
+    def handle_charref(self, name):
+        self.parts.append(f"&#{name};")
+
+    def handle_comment(self, data):
+        self.parts.append(f"<!--{data}-->")
+
+    def handle_decl(self, decl):
+        self.parts.append(f"<!{decl}>")
+
+    def unknown_decl(self, data):
+        self.parts.append(f"<![{data}]>")
+
+
+def premiumize_html(text: str, bot_id) -> str:
+    """Decorate known emoji in visible HTML text for an eligible bot.
+
+    The Unicode glyph remains inside every ``tg-emoji`` element, so fallback
+    can safely unwrap the tags without reconstructing or guessing the text.
+    """
+    text = str(text or "")
+    if not allowed_bot(bot_id) or not _IDS_BY_EMOJI:
+        return text
+    parser = _PremiumHTML()
+    try:
+        parser.feed(text)
+        parser.close()
+    except Exception:
+        # Malformed HTML should not make an otherwise normal message fail.
+        return text
+    return "".join(parser.parts)
+
+
+def has_premium_html(text: str) -> bool:
+    return "<tg-emoji" in str(text or "").lower()
+
+
+def plain_html(text: str) -> str:
+    """Unwrap custom-emoji elements, keeping their literal Unicode fallback."""
+    return re.sub(r"<tg-emoji\b[^>]*>(.*?)</tg-emoji\s*>", r"\1", str(text or ""),
+                  flags=re.IGNORECASE | re.DOTALL)
 
 
 def icon_for(button, bot_id):
-    """Only decorate simple callbacks/URLs; keep all action fields and label intact."""
+    """Decorate an actionable button based on its leading glyph; preserve label/action."""
     if not allowed_bot(bot_id) or getattr(button, "icon_custom_emoji_id", None):
         return None
     if (getattr(button, "disabled", None) is not None or getattr(button, "pay", False)
@@ -64,12 +214,5 @@ def icon_for(button, bot_id):
     text = getattr(button, "text", "")
     if not isinstance(text, str):
         return None
-    label = text.lstrip()
-    for glyph, identifier in _PALETTE:
-        if label.startswith(glyph):
-            # Hard bounds, despite the built-in IDs, to avoid malformed API data.
-            if identifier.isascii() and identifier.isdigit() and 0 < int(identifier) < 2**63:
-                return identifier
-    return None
-
-
+    match = _EMOJI_RE.match(text.lstrip())
+    return emoji_id_for(match.group(0)) if match else None

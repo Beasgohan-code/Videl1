@@ -1,33 +1,25 @@
-# Optional premium button icons
+# Premium emoji rendering and Unicode fallback
 
-The primary bot's ordinary Bot API text sends and edits can decorate matching
-inline callback and URL buttons with custom-emoji icons. This is **off by
-default**. Opt in by setting `PREMIUM_BUTTON_ICONS=True` and putting the
-primary bot's numeric ID (not its token) in `PREMIUM_BUTTON_ICON_BOT_IDS`.
-Restart the process after changing environment variables. To opt out, set the
-flag to false or remove the ID. The bridge and coloured-button feature must
-also be enabled for these paths to run.
+Premium rendering is enabled by default for Videl bot clients. Common shared UI
+send/edit helpers decorate known Unicode emoji in HTML message and media-caption
+text with Telegram custom-emoji markup, and add custom icons to eligible button
+labels. In both cases, the original Unicode glyph remains in the content. When
+Telegram explicitly rejects custom emoji, Videl retries with the original
+Unicode text and plain button markup, then remembers that bot's rejection for
+the process lifetime. Network failures and unrelated API errors do not trigger
+that retry. Telegram does not expose a reliable entitlement check for every bot
+and destination, so Telegram's response is the runtime check.
 
-Labels, callback data and URLs are retained unchanged, including the ordinary
-Unicode symbol, so they remain readable where the icon is not displayed. This
-can result in both an icon and the Unicode symbol appearing. Explicit custom
-icons are preserved; disabled/noop, login, payment, copy and other special
-buttons are not automatically decorated. Rich messages, ephemeral messages,
-MTProto fallback sends, clone workers, message text and arbitrary plugins are
-not decorated by this feature. There is no markup injection into user text.
+Set `PREMIUM_BUTTON_ICONS=False` to opt out of premium rendering.
+`PREMIUM_BUTTON_ICON_BOT_IDS` is an optional comma- or space-separated numeric
+allowlist; when blank, all supported shared UI paths try premium rendering.
+Never put bot tokens in this setting. Disabled/noop, login, payment, copy, code,
+preformatted text, and existing custom-emoji spans are left alone. Direct raw
+plugin sends that bypass the shared UI and Bot API helpers are not rewritten.
 
-The static ID palette was selected from the public identifiers in
-[Beasgohan-code/Videl0](https://github.com/Beasgohan-code/Videl0), revision
-`6430b1e5e60e0776a7ab519e05cb98c2ca1a2ebf`, which credits NewsEmoji,
-tgiosicons, @rijif and SoLo_HaMiD for its emoji references. IDs can stop
-working or have restrictions. Telegram controls bot/destination eligibility;
-allowlisting is an operator assertion, not a test or entitlement. Test each bot,
-destination and relevant keyboard before using this in production.
-
-On a definite Bot API bad request identifying an invalid/forbidden emoji or
-button icon, the ordinary send/edit is retried once without **automatically
-added** icons. Existing explicit icons are not removed. Network and unknown
-errors are not treated as proof of rejection, so they do not trigger that
-retry; existing transport fallback behavior still applies. Not every Telegram
-error is identifiable this way. Disable the feature if delivery is affected.
-Offline tests do not prove live icon availability or Telegram acceptance.
+`VidelBot/core/premium_emoji_ids.json` includes 857 distinct source records from
+Fiona's semantic registry and emoji packs, plus the supplied News Emoji and
+Telegram iOS lists. Multiple IDs for a glyph are preserved; the renderer chooses
+a preferred ID, while retaining the other catalog entries. Telegram may still
+reject IDs or restrict where they render. Offline tests validate the registry,
+markup and fallback logic, not live eligibility or rendering.

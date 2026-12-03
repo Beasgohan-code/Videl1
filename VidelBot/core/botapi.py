@@ -210,7 +210,7 @@ def _explicit_button_style(b) -> str | None:
     return None
 
 
-def convert_markup(markup, *, premium_icons=False):
+def convert_markup(markup, *, premium_icons=False, strip_icons=False):
     """WzGram InlineKeyboardMarkup → aiogram InlineKeyboardMarkup with styles.
     Returns None if a button can't be represented (caller then uses WzGram)."""
     if markup is None or not HAVE_AIOGRAM:
@@ -225,14 +225,18 @@ def convert_markup(markup, *, premium_icons=False):
             cb_raw = getattr(b, "callback_data", "") or ""
             cb_str = cb_raw.decode() if isinstance(cb_raw, bytes) else str(cb_raw)
             kw = {"text": b.text, "style": _explicit_button_style(b) or style_for(b.text, cb_str)}
-            explicit_icon = getattr(b, "icon_custom_emoji_id", None)
-            if not explicit_icon and premium_icons:
-                from core.premium_icons import icon_for
+            explicit_icon = None if strip_icons else getattr(b, "icon_custom_emoji_id", None)
+            if premium_icons:
+                from core.premium_icons import allowed_bot, icon_for
                 try:
                     primary_id = int(BOT_TOKEN.split(":", 1)[0])
                 except (TypeError, ValueError):
                     primary_id = None
-                explicit_icon = icon_for(b, primary_id)
+                if allowed_bot(primary_id):
+                    if not explicit_icon:
+                        explicit_icon = icon_for(b, primary_id)
+                else:
+                    explicit_icon = None
             if explicit_icon:
                 kw["icon_custom_emoji_id"] = str(explicit_icon)
             if getattr(b, "disabled", None) is not None and hasattr(at, "DisabledButton"):
@@ -263,7 +267,19 @@ def convert_markup(markup, *, premium_icons=False):
                 return None  # login_url / callback_game / pay … → keep WzGram
             if kw["style"] is None:
                 kw.pop("style")
-            new_row.append(at.InlineKeyboardButton(**kw))
+            try:
+                new_row.append(at.InlineKeyboardButton(**kw))
+            except TypeError:
+                if "icon_custom_emoji_id" not in kw:
+                    raise
+                kw.pop("icon_custom_emoji_id", None)
+                if premium_icons:
+                    from core.premium_icons import mark_unsupported
+                    try:
+                        mark_unsupported(int(BOT_TOKEN.split(":", 1)[0]))
+                    except (TypeError, ValueError):
+                        pass
+                new_row.append(at.InlineKeyboardButton(**kw))
         out.append(new_row)
     return at.InlineKeyboardMarkup(inline_keyboard=out)
 
@@ -300,8 +316,39 @@ def _premium_icon_rejected(error) -> bool:
     if not isinstance(error, TelegramBadRequest):
         return False
     text = str(error).lower()
-    return (("emoji" in text or "button_icon" in text)
-            and any(word in text for word in ("invalid", "not allowed", "forbidden", "not available")))
+    custom_emoji_error = ("button_icon" in text or "custom emoji" in text
+                          or "tg-emoji" in text or "emoji_id" in text)
+    rejected = any(word in text for word in (
+        "invalid", "not allowed", "forbidden", "not available", "premium",
+        "unsupported", "not supported", "can't parse", "cannot parse", "parse entities",
+    ))
+    return custom_emoji_error and rejected
+
+
+async def _call_markup_with_fallback(factory, reply_markup, *, default=None, text=None):
+    """Call a Bot API method with premium text/icons and Unicode rejection fallback."""
+    from core import premium_icons
+    decorated = convert_markup(reply_markup, premium_icons=True)
+    plain = convert_markup(reply_markup, strip_icons=True)
+    try:
+        bot_id = int(BOT_TOKEN.split(":", 1)[0])
+    except (TypeError, ValueError):
+        bot_id = None
+    decorated_text = premium_icons.premiumize_html(text, bot_id) if text is not None else None
+
+    def operation(bot, markup, body):
+        return factory(bot, markup, body) if text is not None else factory(bot, markup)
+
+    try:
+        return await call(lambda b: operation(b, decorated, decorated_text))
+    except Exception as error:
+        if "not modified" in str(error).lower():
+            return True
+        has_premium = decorated != plain or premium_icons.has_premium_html(decorated_text)
+        if has_premium and _premium_icon_rejected(error):
+            premium_icons.mark_unsupported(bot_id)
+            return await try_call(lambda b: operation(b, plain, text), default=default)
+        return default
 
 
 async def send_text(chat_id: int, text: str, reply_markup=None, pic: str = "", reply_to: int = None,
@@ -312,7 +359,13 @@ async def send_text(chat_id: int, text: str, reply_markup=None, pic: str = "", r
     kb = convert_markup(reply_markup, premium_icons=True)
     if reply_markup is not None and kb is None:
         return False
-    kwargs = dict(chat_id=chat_id, text=text, link_preview_options=_preview(pic), reply_markup=kb)
+    from core import premium_icons
+    try:
+        bot_id = int(BOT_TOKEN.split(":", 1)[0])
+    except (TypeError, ValueError):
+        bot_id = None
+    premium_text = premium_icons.premiumize_html(text, bot_id)
+    kwargs = dict(chat_id=chat_id, text=premium_text, link_preview_options=_preview(pic), reply_markup=kb)
     if reply_to:
         kwargs["reply_parameters"] = at.ReplyParameters(message_id=reply_to, allow_sending_without_reply=True)
     if effect_id and int(chat_id) > 0:
@@ -321,8 +374,12 @@ async def send_text(chat_id: int, text: str, reply_markup=None, pic: str = "", r
         await call(lambda b: b.send_message(**kwargs))
         return True
     except Exception as e:
-        if _premium_icon_rejected(e) and kb != convert_markup(reply_markup):
-            kwargs["reply_markup"] = convert_markup(reply_markup)
+        plain = convert_markup(reply_markup, strip_icons=True)
+        if (_premium_icon_rejected(e)
+                and (kb != plain or premium_icons.has_premium_html(premium_text))):
+            premium_icons.mark_unsupported(bot_id)
+            kwargs["text"] = text
+            kwargs["reply_markup"] = plain
             return bool(await try_call(lambda b: b.send_message(**kwargs)))
         if "effect" in str(e).lower() and "message_effect_id" in kwargs:
             kwargs.pop("message_effect_id")
@@ -338,16 +395,25 @@ async def edit_text(chat_id: int, message_id: int, text: str, reply_markup=None,
     kb = convert_markup(reply_markup, premium_icons=True)
     if reply_markup is not None and kb is None:
         return False
+    from core import premium_icons
     try:
-        await call(lambda b: b.edit_message_text(chat_id=chat_id, message_id=message_id, text=text,
+        bot_id = int(BOT_TOKEN.split(":", 1)[0])
+    except (TypeError, ValueError):
+        bot_id = None
+    premium_text = premium_icons.premiumize_html(text, bot_id)
+    try:
+        await call(lambda b: b.edit_message_text(chat_id=chat_id, message_id=message_id, text=premium_text,
                                                  link_preview_options=_preview(pic, preview), reply_markup=kb))
         return True
     except Exception as e:
-        if _premium_icon_rejected(e) and kb != convert_markup(reply_markup):
+        plain = convert_markup(reply_markup, strip_icons=True)
+        if (_premium_icon_rejected(e)
+                and (kb != plain or premium_icons.has_premium_html(premium_text))):
+            premium_icons.mark_unsupported(bot_id)
             try:
                 await call(lambda b: b.edit_message_text(
                     chat_id=chat_id, message_id=message_id, text=text,
-                    link_preview_options=_preview(pic, preview), reply_markup=convert_markup(reply_markup)))
+                    link_preview_options=_preview(pic, preview), reply_markup=plain))
                 return True
             except Exception as fallback_error:
                 return "not modified" in str(fallback_error).lower()
@@ -363,12 +429,16 @@ async def ephemeral(chat_id: int, user_id: int, text: str, reply_markup=None) ->
     for row in getattr(reply_markup, "inline_keyboard", None) or []:
         if any(getattr(b, "callback_data", None) is not None for b in row):
             return False
-    kb = convert_markup(reply_markup) if reply_markup is not None else None
-    if reply_markup is not None and kb is None:
+    plain = convert_markup(reply_markup) if reply_markup is not None else None
+    if reply_markup is not None and plain is None:
         return False
-    res = await try_call(lambda b: b.send_message(
-        chat_id=chat_id, text=text, reply_markup=kb, link_preview_options=at.LinkPreviewOptions(is_disabled=True),
-        ephemeral_message_parameters=at.EphemeralMessageParameters(receiver_user_id=user_id)))
+    res = await _call_markup_with_fallback(
+        lambda b, kb, body: b.send_message(
+            chat_id=chat_id, text=body, reply_markup=kb,
+            link_preview_options=at.LinkPreviewOptions(is_disabled=True),
+            ephemeral_message_parameters=at.EphemeralMessageParameters(receiver_user_id=user_id)),
+        reply_markup, text=text,
+    )
     return res is not None
 
 
@@ -377,32 +447,26 @@ async def edit_ephemeral_text(chat_id: int, user_id: int, message_id: int, text:
     """Bot API 10.3 ``editEphemeralMessageText`` (text or rich HTML)."""
     if not (EPHEMERAL_REPLIES and enabled()) or int(chat_id) > 0:
         return False
-    kb = convert_markup(reply_markup) if reply_markup is not None else None
-    if reply_markup is not None and kb is None:
+    plain = convert_markup(reply_markup) if reply_markup is not None else None
+    if reply_markup is not None and plain is None:
         return False
-    try:
-        if rich_html is not None:
-            await call(lambda b: b.edit_ephemeral_message_text(
-                chat_id=chat_id,
-                receiver_user_id=user_id,
-                ephemeral_message_id=message_id,
-                parse_mode=None,
-                link_preview_options=None,
-                reply_markup=kb,
-                rich_message=at.InputRichMessage(html=rich_html),
-            ))
-        else:
-            await call(lambda b: b.edit_ephemeral_message_text(
-                chat_id=chat_id,
-                receiver_user_id=user_id,
-                ephemeral_message_id=message_id,
-                text=text,
-                link_preview_options=at.LinkPreviewOptions(is_disabled=True),
-                reply_markup=kb,
-            ))
-        return True
-    except Exception as e:
-        return "not modified" in str(e).lower()
+    if rich_html is not None:
+        result = await _call_markup_with_fallback(
+            lambda b, kb, body: b.edit_ephemeral_message_text(
+                chat_id=chat_id, receiver_user_id=user_id, ephemeral_message_id=message_id,
+                parse_mode=None, link_preview_options=None, reply_markup=kb,
+                rich_message=at.InputRichMessage(html=body)),
+            reply_markup, text=rich_html,
+        )
+    else:
+        result = await _call_markup_with_fallback(
+            lambda b, kb, body: b.edit_ephemeral_message_text(
+                chat_id=chat_id, receiver_user_id=user_id, ephemeral_message_id=message_id,
+                text=body, link_preview_options=at.LinkPreviewOptions(is_disabled=True),
+                reply_markup=kb),
+            reply_markup, text=text,
+        )
+    return bool(result)
 
 
 async def delete_ephemeral(chat_id: int, user_id: int, message_id: int) -> bool:
@@ -502,9 +566,14 @@ async def send_rich(chat_id: int, blocks: list, reply_markup=None) -> bool:
     """Send a rich message built from ``InputRichBlock*`` objects."""
     if not enabled():
         return False
-    kb = convert_markup(reply_markup) if reply_markup is not None else None
-    res = await try_call(lambda b: b.send_rich_message(
-        chat_id=chat_id, rich_message=at.InputRichMessage(blocks=blocks), reply_markup=kb))
+    plain = convert_markup(reply_markup) if reply_markup is not None else None
+    if reply_markup is not None and plain is None:
+        return False
+    res = await _call_markup_with_fallback(
+        lambda b, kb: b.send_rich_message(
+            chat_id=chat_id, rich_message=at.InputRichMessage(blocks=blocks), reply_markup=kb),
+        reply_markup,
+    )
     return res is not None
 
 
@@ -513,16 +582,20 @@ async def send_rich_html(chat_id: int, rich_html: str, reply_markup=None, reply_
     """sendRichMessage in HTML mode (headings, tables, details …). Returns the message id or None."""
     if not enabled():
         return None
-    kb = convert_markup(reply_markup) if reply_markup is not None else None
-    if reply_markup is not None and kb is None:
+    plain = convert_markup(reply_markup) if reply_markup is not None else None
+    if reply_markup is not None and plain is None:
         return None
-    kwargs = dict(chat_id=chat_id, rich_message=at.InputRichMessage(html=rich_html),
-                  reply_markup=kb)
+    extra = {}
     if reply_to:
-        kwargs["reply_parameters"] = at.ReplyParameters(message_id=reply_to, allow_sending_without_reply=True)
+        extra["reply_parameters"] = at.ReplyParameters(message_id=reply_to, allow_sending_without_reply=True)
     if message_thread_id:
-        kwargs["message_thread_id"] = int(message_thread_id)
-    res = await try_call(lambda b: b.send_rich_message(**kwargs))
+        extra["message_thread_id"] = int(message_thread_id)
+    res = await _call_markup_with_fallback(
+        lambda b, kb, body: b.send_rich_message(
+            chat_id=chat_id, rich_message=at.InputRichMessage(html=body),
+            reply_markup=kb, **extra),
+        reply_markup, text=rich_html,
+    )
     return getattr(res, "message_id", None) if res is not None else None
 
 
@@ -530,18 +603,18 @@ async def edit_rich_html(chat_id: int, message_id: int, rich_html: str, reply_ma
     """editMessageText with rich_message – turns a text *or* rich message into a rich screen."""
     if not enabled():
         return False
-    kb = convert_markup(reply_markup) if reply_markup is not None else None
-    if reply_markup is not None and kb is None:
+    plain = convert_markup(reply_markup) if reply_markup is not None else None
+    if reply_markup is not None and plain is None:
         return False
-    try:
-        await call(lambda b: b.edit_message_text(
+    result = await _call_markup_with_fallback(
+        lambda b, kb, body: b.edit_message_text(
             chat_id=chat_id, message_id=message_id, reply_markup=kb,
             # explicit None → aiogram drops its HTML / link-preview defaults (text-only fields)
             parse_mode=None, link_preview_options=None, disable_web_page_preview=None,
-            rich_message=at.InputRichMessage(html=rich_html)))
-        return True
-    except Exception as e:
-        return "not modified" in str(e).lower()
+            rich_message=at.InputRichMessage(html=body)),
+        reply_markup, text=rich_html,
+    )
+    return bool(result)
 
 
 async def status_line() -> str:
