@@ -39,6 +39,7 @@ from AoiMusic.utils.rich_panels import (
 from AoiMusic.utils.stream import lyrics as lyrics_display
 from AoiMusic.utils.stream.queue import put_queue, put_queue_index
 from AoiMusic.utils.thumbnails import gen_qthumb, gen_thumb
+from AoiMusic.core.bg import spawn
 slog = logging.getLogger("AoiMusic.utils.stream.stream")
 
 
@@ -99,7 +100,7 @@ async def _start_lyrics(chat_id, title, duration, playback_started=None):
                 _STREAM_LOG, title[:40], type(e).__name__, e,
             )
 
-    asyncio.create_task(_show())
+    spawn(_show())
 
 
 def _prefetch_next(chat_id):
@@ -368,7 +369,7 @@ async def _stream(
                 # display anything, so a track started from a playlist produced no
                 # lyrics at all — the same silence a broken endpoint produces, with
                 # nothing in the log to tell the two apart.
-                asyncio.create_task(
+                spawn(
                     _start_lyrics(chat_id, title, duration_min)
                 )
                 slog.info("[%s] join_call done for vidid=%s", _STREAM_LOG, vidid)
@@ -453,7 +454,7 @@ async def _stream(
                 partial(AoiCall.join_call, chat_id, original_chat_id, video=status, image=thumbnail),
                 instant=await get_instant_play(chat_id),
             )
-            asyncio.create_task(
+            spawn(
                 _start_lyrics(chat_id, title, duration_min,
                               playback_started=_time.monotonic())
             )
@@ -516,7 +517,7 @@ async def _stream(
                 if not forceplay:
                     db[chat_id] = []
                 await AoiCall.join_call(chat_id, original_chat_id, file_path, video=None)
-                asyncio.create_task(
+                spawn(
                     _start_lyrics(chat_id, title, duration_min)
                 )
                 await put_queue(
@@ -574,7 +575,7 @@ async def _stream(
                     await AoiCall.join_call(
                         chat_id, original_chat_id, file_path, video=None
                     )
-                    asyncio.create_task(
+                    spawn(
                         _start_lyrics(chat_id, title, duration_min)
                     )
                     await put_queue(
@@ -636,7 +637,7 @@ async def _stream(
             if not forceplay:
                 db[chat_id] = []
             await AoiCall.join_call(chat_id, original_chat_id, file_path, video=None)
-            asyncio.create_task(_start_lyrics(chat_id, title, duration_min))
+            spawn(_start_lyrics(chat_id, title, duration_min))
             await put_queue(
                 chat_id,
                 original_chat_id,
@@ -682,7 +683,7 @@ async def _stream(
             if not forceplay:
                 db[chat_id] = []
             await AoiCall.join_call(chat_id, original_chat_id, file_path, video=status)
-            asyncio.create_task(_start_lyrics(chat_id, title, duration_min))
+            spawn(_start_lyrics(chat_id, title, duration_min))
             await put_queue(
                 chat_id,
                 original_chat_id,
@@ -742,7 +743,7 @@ async def _stream(
                 video=status,
                 image=thumbnail if thumbnail else None,
             )
-            asyncio.create_task(_start_lyrics(chat_id, title, duration_min))
+            spawn(_start_lyrics(chat_id, title, duration_min))
             await put_queue(
                 chat_id,
                 original_chat_id,
@@ -789,7 +790,7 @@ async def _stream(
                 link,
                 video=True if video else None,
             )
-            asyncio.create_task(_start_lyrics(chat_id, title, duration_min))
+            spawn(_start_lyrics(chat_id, title, duration_min))
             await put_queue_index(
                 chat_id,
                 original_chat_id,

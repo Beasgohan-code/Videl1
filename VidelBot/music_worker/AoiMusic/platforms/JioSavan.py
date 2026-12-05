@@ -172,7 +172,7 @@ class Saavn:
         file_path = os.path.join("downloads", f"Saavn_{details['_id']}.mp3")
 
         if not os.path.exists(file_path):
-            async with aiohttp.ClientSession() as session:
+            async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=None, sock_connect=10, sock_read=30)) as session:
                 async with session.get(details["_download_url"]) as resp:
                     if resp.status == 200:
                         with open(file_path, "wb") as f:
@@ -193,7 +193,7 @@ class Saavn:
         if os.path.exists(thumb_path):
             return thumb_path
 
-        async with aiohttp.ClientSession() as session:
+        async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=None, sock_connect=10, sock_read=30)) as session:
             async with session.get(thumb_url) as response:
                 img_data = await response.read()
 

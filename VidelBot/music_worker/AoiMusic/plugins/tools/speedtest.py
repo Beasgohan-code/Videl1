@@ -7,6 +7,7 @@ import socket
 
 from strings import command
 from AoiMusic import app
+from AoiMusic.core.bg import spawn
 from AoiMusic.misc import SUDOERS
 from AoiMusic.utils.rich_msg import edit_any, status_card
 
@@ -110,7 +111,7 @@ async def testspeed(m):
         if text == last:
             return
         last = text
-        loop.create_task(_safe_edit(m, text))
+        loop.call_soon_threadsafe(spawn, _safe_edit(m, text))
 
     await _safe_edit(m, "⚡ ʀᴜɴɴɪɴɢ sᴘᴇᴇᴅᴛᴇsᴛ …")
 

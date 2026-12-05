@@ -9,6 +9,7 @@ from AoiMusic.utils.database import get_lang, is_commanddelete_on, is_maintenanc
 from AoiMusic.utils.rich_msg import forget_anchor, reply_note, status_card
 
 
+from AoiMusic.core.bg import spawn
 def language(mystic):
     async def wrapper(_, message, **kwargs):
         try:
@@ -34,7 +35,7 @@ def language(mystic):
                     await message.delete()
                 except Exception:
                     pass
-            asyncio.create_task(_del())
+            spawn(_del())
         return await mystic(_, message, language)
 
     return wrapper

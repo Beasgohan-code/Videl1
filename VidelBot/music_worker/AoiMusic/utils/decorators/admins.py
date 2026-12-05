@@ -29,7 +29,7 @@ from AoiMusic.utils.rich_msg import (
     reply_note,
     send_rich,
 )
-
+from AoiMusic.core.bg import spawn
 
 _ADMIN_PRIV_CACHE: dict[tuple[int, int], tuple[bool, float]] = {}
 _ADMIN_PRIV_TTL = 30.0
@@ -41,7 +41,7 @@ def _bg_delete(msg) -> None:
             await msg.delete()
         except Exception:
             pass
-    asyncio.create_task(_del())
+    spawn(_del())
 
 
 async def _has_vc_manage_priv(client, chat_id: int, user_id: int) -> bool:
@@ -136,7 +136,7 @@ def AdminActual(mystic):
                 if not await _has_vc_manage_priv(client, message.chat.id, message.from_user.id):
                     return await message.reply(_["general_5"])
             except Exception as e:
-                return await message.reply(f"Error: {str(e)}")
+                return await message.reply(f"Error: {rich_esc(str(e))}")
 
         return await mystic(client, message, _)
 

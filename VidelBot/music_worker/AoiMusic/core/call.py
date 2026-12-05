@@ -20,6 +20,7 @@ from pytgcalls import PyTgCalls, filters
 # attempt — misreporting a missing-call problem as an AlreadyInVoiceChat
 # splash. Keep a distinct sentinel so NoActiveGroupCall keeps falling through
 # to the real retries.
+from AoiMusic.core.bg import spawn
 try:
     from pytgcalls.exceptions import AlreadyJoinedError
 except ImportError:
@@ -1343,7 +1344,7 @@ class Call:
         LOGGER(__name__).info(f"Starting PyTgCall Clients")
         await asyncio.gather(*[c.start() for c in self.calls])
         await self.decorators()
-        asyncio.create_task(self._reconcile_active_chats())
+        spawn(self._reconcile_active_chats())
 
 
 

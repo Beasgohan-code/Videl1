@@ -32,6 +32,7 @@ from AoiMusic.utils.rich_msg import (
     send_rich,
 )
 
+from AoiMusic.core.bg import spawn
 links = {}
 _CALL_ACTIVE_CACHE: dict[int, float] = {}
 _CALL_ACTIVE_TTL = 20.0
@@ -43,7 +44,7 @@ def _bg_delete(msg) -> None:
             await msg.delete()
         except Exception:
             pass
-    asyncio.create_task(_del())
+    spawn(_del())
 
 
 def PlayWrapper(command):
@@ -120,7 +121,7 @@ def PlayWrapper(command):
             # while search / API fetch runs.
             try:
                 from AoiMusic.core.call import AoiCall
-                asyncio.create_task(AoiCall.warm_join(chat_id))
+                spawn(AoiCall.warm_join(chat_id))
             except Exception:
                 pass
             if _CALL_ACTIVE_CACHE.get(chat_id, 0.0) <= now:

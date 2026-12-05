@@ -29,7 +29,7 @@ class Apple:
     async def track(self, url, playid: bool | str = None):
         if playid:
             url = self.base + url
-        async with aiohttp.ClientSession(headers={"User-Agent": UA}) as session:
+        async with aiohttp.ClientSession(headers={"User-Agent": UA}, timeout=aiohttp.ClientTimeout(total=None, sock_connect=10, sock_read=30)) as session:
             async with session.get(url, allow_redirects=True) as response:
                 if response.status != 200:
                     return False
@@ -62,7 +62,7 @@ class Apple:
         if playid:
             url = self.base + url
         playlist_id = url.split("playlist/")[1]
-        async with aiohttp.ClientSession(headers={"User-Agent": UA}) as session:
+        async with aiohttp.ClientSession(headers={"User-Agent": UA}, timeout=aiohttp.ClientTimeout(total=None, sock_connect=10, sock_read=30)) as session:
             async with session.get(url, allow_redirects=True) as response:
                 if response.status != 200:
                     return False

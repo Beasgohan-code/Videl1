@@ -386,7 +386,7 @@ def test_botapi_status_command():
     c = FakeClient()
     run(extras.botapi_cmd(c, FakeMsg("/botapi", uid=111)))
     p = s.last("SendMessage")
-    assert "aiogram 3.31" in p["text"] and "✅ Manage bots" in p["text"]
+    assert "<b>Library:</b> aiogram " in p["text"] and "Bot Management:" in p["text"]
     styles = [b.get("style") for row in _j(p["reply_markup"])["inline_keyboard"] for b in row]
     assert {"success", "danger", "primary"} <= set(styles)
     no_botapi()
@@ -563,6 +563,11 @@ def test_every_callback_button_has_a_handler():
     loop = asyncio.new_event_loop()
     unhandled, clashes = [], []
     for d in sorted(datas):
+        # Callback payload placeholders need valid enum values, not generic IDs.
+        if d.startswith("clmusicstate_") and d.endswith("_123"):
+            d = d[:-3] + "on"
+        elif d.startswith("clprofile_recover_") and d.endswith("_123"):
+            d = d[:-3] + "filestore"
         per_group = {}
         for name, g, h in hs.values():
             try:

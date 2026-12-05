@@ -23,6 +23,7 @@ from AoiMusic.utils.thumbnails import gen_thumb
 from AoiMusic.utils.rich_msg import reply_note, status_card
 
 
+from AoiMusic.core.bg import spawn
 async def _start_lyrics_for_skip(chat_id, title, duration):
     """Start synced lyrics for the track a skip just switched to.
 
@@ -132,7 +133,7 @@ async def skip(cli, message: Message, _, chat_id):
             return await reply_note(message, _["admin_11"].format(title))
         try:
             await AoiCall.skip_stream(chat_id, link, video=status)
-            asyncio.create_task(
+            spawn(
                 _start_lyrics_for_skip(chat_id, title, check[0]["dur"])
             )
         except Exception:
@@ -174,7 +175,7 @@ async def skip(cli, message: Message, _, chat_id):
                     LOGGER(__name__).error("[Skip] Autoplay retry also failed in %s: %s: %s", chat_id, type(retry_exc).__name__, retry_exc)
             if not recovered:
                 return await mystic.edit_text(_["call_7"])
-        asyncio.create_task(_start_lyrics_for_skip(chat_id, title, check[0]["dur"]))
+        spawn(_start_lyrics_for_skip(chat_id, title, check[0]["dur"]))
         mid_np = await spawn_now_playing(
             _, chat_id, videoid, title, duration_min, user, thumb=await gen_thumb(videoid),
         )

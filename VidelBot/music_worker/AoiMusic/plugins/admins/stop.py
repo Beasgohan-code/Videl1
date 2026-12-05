@@ -31,6 +31,8 @@ from AoiMusic.utils.rich_msg import (
     status_card,
 )
 
+from AoiMusic.core.bg import spawn
+
 
 @app.on_message(command("STOP_COMMAND") & filters.group & ~BANNED_USERS)
 async def stop_music(cli, message: Message):
@@ -53,7 +55,7 @@ async def stop_music(cli, message: Message):
                 await message.delete()
             except Exception:
                 pass
-        asyncio.create_task(_del_cmd())
+        spawn(_del_cmd())
     try:
         language = await get_lang(message.chat.id)
         _ = get_string(language)
@@ -105,7 +107,7 @@ async def stop_music(cli, message: Message):
                         await m.delete()
                     except Exception:
                         pass
-                asyncio.create_task(_del_old())
+                spawn(_del_old())
     except Exception:
         pass
     await AoiCall.stop_stream(chat_id)

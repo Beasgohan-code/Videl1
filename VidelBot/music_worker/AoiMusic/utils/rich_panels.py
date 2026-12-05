@@ -35,6 +35,7 @@ from AoiMusic.utils.rich_msg import (
     send_rich,
 )
 
+from AoiMusic.core.bg import spawn
 _TICK = 18
 
 _panel_content = {}
@@ -341,10 +342,10 @@ async def spawn_now_playing(
     if chat_id < 0:
         # Start-of-stream board bump for the per-chat /hot chart; fire-and-
         # forget so a slow mongo never delays the card.
-        asyncio.create_task(_board_bump(chat_id, title))
+        spawn(_board_bump(chat_id, title))
         # Optional AI fun-fact (one cached AI call per unique song title
         # ever) — fire-and-forget, never blocks or fails the card.
-    asyncio.create_task(
+    spawn(
         _ticker(chat_id, mid, videoid, body, _panel_content[(chat_id, mid)])
     )
     return mid
@@ -604,7 +605,7 @@ async def reattach_from_db(_, chat_id: int, mid: int) -> bool:
         _menu_page.pop((chat_id, mid), None)
         _panel_content[(chat_id, mid)] = (body, videoid, total_sec, time.time())
         _register(chat_id, mid, videoid, total_sec)
-        asyncio.create_task(
+        spawn(
             _ticker(chat_id, mid, videoid, body, _panel_content[(chat_id, mid)])
         )
     return ok

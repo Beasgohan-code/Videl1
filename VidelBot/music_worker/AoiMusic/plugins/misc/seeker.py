@@ -23,6 +23,7 @@ from AoiMusic.utils.inline import stream_markup_timer, telegram_markup_timer
 from ..admins.callback import wrong
 from .autoleave import autoend
 
+from AoiMusic.core.bg import spawn
 checker = {}
 muted = {}
 _call_presence_failures = {}
@@ -201,6 +202,6 @@ async def markup_timer():
                 continue
 
 
-asyncio.create_task(timer(), name="timer")
-asyncio.create_task(markup_timer(), name="markup_timer")
-asyncio.create_task(leave_if_muted(), name="leave_if_muted")
+spawn(timer(), name="timer")
+spawn(markup_timer(), name="markup_timer")
+spawn(leave_if_muted(), name="leave_if_muted")

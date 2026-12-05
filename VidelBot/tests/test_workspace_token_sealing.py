@@ -42,9 +42,14 @@ def test_workspace_token_failures_do_not_persist_credentials(monkeypatch, failur
                 if failure == "removed": monkeypatch.delenv("ENCRYPTION_KEY")
                 elif failure == "changed": monkeypatch.setenv("ENCRYPTION_KEY", Fernet.generate_key().decode())
                 else:
-                    cipher = security._get_fernet()
-                    def fail(_value): raise RuntimeError("private synthetic-secret")
-                    monkeypatch.setattr(cipher, "encrypt", fail)
+                    class FailingCipher:
+                        def encrypt(self, _value):
+                            raise RuntimeError("private synthetic-secret")
+
+                    # The Rust-backed Fernet instance can expose read-only methods;
+                    # replace the cached cipher instead of patching its instance.
+                    security._get_fernet()  # synchronize the key cache first
+                    monkeypatch.setattr(security, "_fernet", FailingCipher())
                 return diagnostic()
             monkeypatch.setattr(services_bots, "verify_telegram_token_diagnostic", verify)
             secret = "987654321:synthetic-secret"

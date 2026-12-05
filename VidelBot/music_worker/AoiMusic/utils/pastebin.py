@@ -5,7 +5,7 @@ BASE = "https://batbin.me/"
 
 
 async def post(url: str, *args, **kwargs):
-    async with aiohttp.ClientSession() as session:
+    async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=None, sock_connect=10, sock_read=30)) as session:
         async with session.post(url, *args, **kwargs) as resp:
             try:
                 data = await resp.json()

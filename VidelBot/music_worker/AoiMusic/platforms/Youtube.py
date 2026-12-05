@@ -17,6 +17,7 @@ from async_lru import alru_cache
 from py_yt import VideosSearch
 from pyrogram.enums import MessageEntityType
 from pyrogram.types import Message
+from AoiMusic.core.bg import spawn
 def _get_youtube_dl():
     from yt_dlp import YoutubeDL
     return YoutubeDL
@@ -429,7 +430,7 @@ async def shell_cmd(cmd):
             pass
         try:
             import asyncio as _aio
-            _aio.get_running_loop().create_task(
+            spawn(
                 notify_owner("Youtube.shell_cmd", Exception(f"shell subprocess timed out after {elapsed:.0f}s"), f"cmd={cmd[:120]}")
             )
         except Exception:
@@ -672,7 +673,7 @@ class YouTube:
                 pass
             try:
                 import asyncio as _aio
-                _aio.get_running_loop().create_task(
+                spawn(
                     notify_owner("Youtube.video", Exception(f"yt-dlp subprocess timed out after {elapsed:.0f}s"), f"link={link[:80]}")
                 )
             except Exception:
@@ -1013,7 +1014,7 @@ class YouTube:
                 pass
             try:
                 import asyncio as _aio
-                _aio.get_running_loop().create_task(
+                spawn(
                     notify_owner("Youtube.stream_url", Exception(f"yt-dlp subprocess timed out after {elapsed:.0f}s"), f"link={link[:80]} video={video}")
                 )
             except Exception:
@@ -1155,7 +1156,7 @@ class YouTube:
         cursor = None
         try:
             async with aiohttp.ClientSession(
-                timeout=aiohttp.ClientTimeout(total=30)
+                timeout=aiohttp.ClientTimeout(total=None, sock_connect=10, sock_read=30)
             ) as session:
                 while len(ids) < limit:
                     if cursor:
@@ -1227,7 +1228,7 @@ class YouTube:
                         # slower fallbacks with no user-visible trace: tell the
                         # owner (notify_owner dedups bursts).
                         e = Exception(f"/v1/search returned HTTP {resp.status}")
-                        asyncio.create_task(
+                        spawn(
                             notify_owner(
                                 "Media API search",
                                 e,
@@ -1239,7 +1240,7 @@ class YouTube:
                     payload = await resp.json()
         except Exception as e:
             _log("warning", "media API search failed: %s: %s", type(e).__name__, e)
-            asyncio.create_task(
+            spawn(
                 notify_owner(
                     "Media API search",
                     e,
@@ -1487,7 +1488,7 @@ class YouTube:
             _log("error", "_track() FAILED after %.1fs for: %s err=%s", elapsed, q[:80], e)
             try:
                 import asyncio as _aio
-                _aio.get_running_loop().create_task(
+                spawn(
                     notify_owner("Youtube._track(yt-dlp)", e, f"query={q[:80]} elapsed={elapsed:.1f}s")
                 )
             except Exception:
@@ -1760,7 +1761,7 @@ class YouTube:
             _log("error", "download() TIMEOUT after %.1fs", elapsed)
             try:
                 import asyncio as _aio
-                _aio.get_running_loop().create_task(
+                spawn(
                     notify_owner("Youtube.download", Exception(f"yt-dlp download timed out after {elapsed:.0f}s"), f"link={link[:80]} video={video} songaudio={songaudio} songvideo={songvideo}")
                 )
             except Exception:
@@ -1771,7 +1772,7 @@ class YouTube:
             _log("error", "download() FAILED after %.1fs err=%s", elapsed, e)
             try:
                 import asyncio as _aio
-                _aio.get_running_loop().create_task(
+                spawn(
                     notify_owner("Youtube.download", e, f"link={link[:80]} elapsed={elapsed:.1f}s video={video}")
                 )
             except Exception:

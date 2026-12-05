@@ -36,7 +36,7 @@ def test_all_plugins_import_and_register():
     assert n >= 150
     run(__import__("asyncio").sleep(0.2))
     groups = app.dispatcher.groups
-    assert sorted(k for k in groups if k < 0) == [-20, -10, -5, -4, -3, -2, -1]   # -20 replay guard · -5 senderless
+    assert sorted(k for k in groups if k < 0) == [-20, -10, -6, -5, -4, -3, -2, -1]  # owner tools · senderless
     from pyrogram.handlers import ErrorHandler
     err_handlers = getattr(app.dispatcher, "error_handlers", None) or [
         h for hs in groups.values() for h in hs if isinstance(h, ErrorHandler)

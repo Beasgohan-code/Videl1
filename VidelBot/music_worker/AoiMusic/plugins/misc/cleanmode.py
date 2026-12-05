@@ -35,6 +35,7 @@ from AoiMusic.utils.rich_msg import (
     status_card,
 )
 
+from AoiMusic.core.bg import spawn
 AUTO_DELETE = config.CLEANMODE_DELETE_MINS
 AUTO_SLEEP = 30
 IS_BROADCASTING = False
@@ -289,4 +290,4 @@ async def auto_clean():
             continue
 
 
-asyncio.create_task(auto_clean())
+spawn(auto_clean())

@@ -20,6 +20,7 @@ from AoiMusic.utils.manage_helpers import (
 )
 from AoiMusic.utils.premium_emoji import pe
 
+from AoiMusic.core.bg import spawn
 __MODULE__ = "Purge"
 __HELP__ = f"""
 {pe('TRASH_DELETE')} <b>ᴘᴜʀɢᴇ &amp; ᴀᴜᴛᴏ-ᴅᴇʟᴇᴛᴇ</b>
@@ -93,7 +94,7 @@ async def purge_messages_cmd(client, message: Message):
         f"<blockquote>{pe('TRASH_DELETE')} <b>ᴘᴜʀɢᴇ ᴄᴏᴍᴘʟᴇᴛᴇᴅ</b> — <code>{deleted}</code> ᴍᴇssᴀɢᴇs ᴄʟᴇᴀʀᴇᴅ.</blockquote>",
     )
     if notice:
-        asyncio.create_task(_delayed_delete(client, chat_id, notice.id, 5))
+        spawn(_delayed_delete(client, chat_id, notice.id, 5))
 
 
 @app.on_message(filters.command("mediadelete") & filters.group & ~BANNED_USERS)
@@ -212,6 +213,6 @@ async def auto_delete_watcher(client, message: Message):
         [message.photo, message.video, message.animation, message.sticker, message.document, message.video_note]
     )
     if media_on and is_media:
-        asyncio.create_task(_delayed_delete(client, chat_id, message.id, int(s.get("mediadelay", 60))))
+        spawn(_delayed_delete(client, chat_id, message.id, int(s.get("mediadelay", 60))))
     elif msg_on:
-        asyncio.create_task(_delayed_delete(client, chat_id, message.id, int(s.get("msgdelay", 60))))
+        spawn(_delayed_delete(client, chat_id, message.id, int(s.get("msgdelay", 60))))

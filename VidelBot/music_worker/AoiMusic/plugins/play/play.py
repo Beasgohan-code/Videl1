@@ -30,6 +30,7 @@ from AoiMusic.utils.rich_msg import rich_user_link, send_rich
 from AoiMusic.utils.stream.stream import stream
 from AoiMusic.utils.notify import notify_owner
 
+from AoiMusic.core.bg import spawn
 _PLAY_LOG = "Play"
 
 
@@ -489,7 +490,7 @@ async def play_commnd(
             except Exception:
                 return
             try:
-                asyncio.create_task(
+                spawn(
                     notify_owner(
                         "Play.track",
                         e,
@@ -582,7 +583,7 @@ async def play_commnd(
                 )
             except Exception:
                 pass
-        asyncio.create_task(_cleanup_and_log())
+        spawn(_cleanup_and_log())
         return
     else:
         if plist_type:

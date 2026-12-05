@@ -19,6 +19,7 @@ from AoiMusic.utils.database import (
 )
 from AoiMusic.utils.rich_msg import send_rich
 
+from AoiMusic.core.bg import spawn
 autoend = {}
 
 
@@ -76,4 +77,4 @@ async def do_and_do():
         await asyncio.sleep(15)
 
 
-asyncio.create_task(do_and_do())
+spawn(do_and_do())

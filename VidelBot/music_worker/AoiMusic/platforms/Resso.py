@@ -35,7 +35,7 @@ class Resso:
             url = self.base + url
         search = None
         try:
-            async with aiohttp.ClientSession(headers={"User-Agent": UA}) as session:
+            async with aiohttp.ClientSession(headers={"User-Agent": UA}, timeout=aiohttp.ClientTimeout(total=None, sock_connect=10, sock_read=30)) as session:
                 async with session.get(url, allow_redirects=True) as response:
                     if response.status == 200:
                         html = await response.text()

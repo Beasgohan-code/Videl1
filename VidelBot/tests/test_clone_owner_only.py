@@ -85,6 +85,9 @@ def _callback_data(pattern: str) -> str:
         return "rotate_tok_4242"
     ids = iter(["4242", "5151"])
 
+    pattern = re.sub(r"\(([^()|]+)\|[^()]+\)", lambda m: m.group(1), pattern)
+    pattern = pattern.replace("(?:_([A-Za-z0-9.]+))?", "")
+
     def fill(m):
         return {r"(-?\d+)": "-1001", r"(\w+)": "requests", "(do_)?": "do_"}.get(m.group(0)) or next(ids)
     return re.sub(r"\((?:-\?)?\\[dw]\+\)|\(do_\)\?", fill, pattern.strip("^$"))

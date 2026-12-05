@@ -80,7 +80,7 @@ class Carbon:
     async def generate(self, text: str, user_id):
         async with aiohttp.ClientSession(
             headers={"Content-Type": "application/json"},
-        ) as ses:
+         timeout=aiohttp.ClientTimeout(total=None, sock_connect=10, sock_read=30)) as ses:
             params = {
                 "code": text,
             }
