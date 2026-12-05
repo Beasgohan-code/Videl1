@@ -307,6 +307,5 @@ async def welcome(client, message: Message):
                     _["start_4"].format(app.mention, member.mention),
                 )
             return
-        except:
-
+        except Exception:
             return
