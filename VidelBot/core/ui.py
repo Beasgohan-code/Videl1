@@ -137,58 +137,107 @@ def styled_button(
 btn = styled_button
 
 
-def wzgram_markup(markup):
-    """Apply automatic ``ButtonStyle`` & ``DisabledButton`` to an ``InlineKeyboardMarkup`` for WzGram MTProto."""
-    if markup is None or not COLORED_BUTTONS:
+def wzgram_markup(markup, *, bot_id=None, premium_icons=True):
+    """Apply button styles/icons, preserving Unicode labels as the fallback."""
+    if markup is None:
         return markup
     inline = getattr(markup, "inline_keyboard", None)
     if inline is None:
         return markup
-    from core import botapi
+    from core import botapi, premium_icons as premium
+    auto_icons = premium_icons and premium.allowed_bot(bot_id)
+    has_explicit_icons = any(getattr(button, "icon_custom_emoji_id", None)
+                             for row in inline for button in row)
+    if not COLORED_BUTTONS and not auto_icons and not (not premium_icons and has_explicit_icons):
+        return markup
     out = []
     for row in inline:
         new_row = []
         for b in row:
             cur_style = getattr(b, "style", enums.ButtonStyle.DEFAULT)
+            icon_id = getattr(b, "icon_custom_emoji_id", None) if auto_icons else None
+            if not icon_id and auto_icons:
+                icon_id = premium.icon_for(b, bot_id)
             cb_raw = getattr(b, "callback_data", None)
             cb_str = (cb_raw.decode() if isinstance(cb_raw, bytes) else str(cb_raw)) if cb_raw is not None else ""
             if getattr(b, "disabled", None) is not None or (cb_str and botapi.is_noop(cb_str)):
-                new_row.append(
-                    InlineKeyboardButton(
-                        b.text,
-                        disabled=DisabledButton(),
-                        icon_custom_emoji_id=getattr(b, "icon_custom_emoji_id", None),
-                    )
-                )
+                label = premium.label_without_icon(b.text, icon_id) if icon_id else b.text
+                new_row.append(InlineKeyboardButton(
+                    label, disabled=DisabledButton(), icon_custom_emoji_id=icon_id))
                 continue
             if cur_style == enums.ButtonStyle.DEFAULT:
                 auto = botapi.style_for(b.text, cb_str)
                 if auto:
                     cur_style = button_style(auto)
-            if cur_style != getattr(b, "style", enums.ButtonStyle.DEFAULT):
-                new_row.append(
-                    InlineKeyboardButton(
-                        b.text,
-                        callback_data=b.callback_data,
-                        url=b.url,
-                        web_app=b.web_app,
-                        login_url=b.login_url,
-                        user_id=b.user_id,
-                        switch_inline_query=b.switch_inline_query,
-                        switch_inline_query_current_chat=b.switch_inline_query_current_chat,
-                        callback_game=b.callback_game,
-                        switch_inline_query_chosen_chat=b.switch_inline_query_chosen_chat,
-                        copy_text=b.copy_text,
-                        pay=b.pay,
-                        icon_custom_emoji_id=getattr(b, "icon_custom_emoji_id", None),
-                        style=cur_style,
-                        requires_password=getattr(b, "requires_password", None),
-                    )
-                )
+            original_icon = getattr(b, "icon_custom_emoji_id", None)
+            label = premium.label_without_icon(b.text, icon_id) if icon_id else b.text
+            if (cur_style != getattr(b, "style", enums.ButtonStyle.DEFAULT)
+                    or icon_id != original_icon or label != b.text):
+                new_row.append(InlineKeyboardButton(
+                    label,
+                    callback_data=b.callback_data,
+                    url=b.url,
+                    web_app=b.web_app,
+                    login_url=b.login_url,
+                    user_id=b.user_id,
+                    switch_inline_query=b.switch_inline_query,
+                    switch_inline_query_current_chat=b.switch_inline_query_current_chat,
+                    callback_game=b.callback_game,
+                    switch_inline_query_chosen_chat=b.switch_inline_query_chosen_chat,
+                    copy_text=b.copy_text,
+                    pay=b.pay,
+                    icon_custom_emoji_id=icon_id,
+                    style=cur_style,
+                    requires_password=getattr(b, "requires_password", None),
+                ))
             else:
                 new_row.append(b)
         out.append(new_row)
     return InlineKeyboardMarkup(out)
+
+
+def _custom_icon_in_markup(markup) -> bool:
+    return any(getattr(button, "icon_custom_emoji_id", None)
+               for row in (getattr(markup, "inline_keyboard", None) or [])
+               for button in row)
+
+
+def _premium_rejected(error) -> bool:
+    text = str(error).lower()
+    custom_emoji_error = ("button_icon" in text or "custom emoji" in text
+                          or "tg-emoji" in text or "emoji_id" in text)
+    rejected = any(word in text for word in (
+        "invalid", "not allowed", "not available", "forbidden", "premium",
+        "unsupported", "not supported", "can't parse", "cannot parse", "parse entities",
+    ))
+    return custom_emoji_error and rejected
+
+
+async def _wzgram_markup_call(client, operation, markup, *, text=None):
+    """Send/edit decorated text and buttons; retry with Unicode only on rejection."""
+    from core import premium_icons as premium
+    bot_id = getattr(getattr(client, "me", None), "id", None)
+    decorated_text = premium.premiumize_html(text, bot_id) if text is not None else None
+
+    async def invoke(kb, body):
+        return await operation(kb, body) if text is not None else await operation(kb)
+
+    try:
+        decorated = wzgram_markup(markup, bot_id=bot_id)
+    except (TypeError, ValueError):
+        if not premium.allowed_bot(bot_id):
+            raise
+        premium.mark_unsupported(bot_id)
+        return await invoke(wzgram_markup(markup, bot_id=bot_id, premium_icons=False), text)
+    try:
+        return await invoke(decorated, decorated_text)
+    except Exception as error:
+        has_custom = (_custom_icon_in_markup(decorated) or premium.has_premium_html(decorated_text))
+        if not has_custom or not _premium_rejected(error):
+            raise
+        premium.mark_unsupported(bot_id)
+        plain = wzgram_markup(markup, bot_id=bot_id, premium_icons=False)
+        return await invoke(plain, text)
 
 
 def contact_row(label: str = "📞 Contact Admin"):
@@ -336,34 +385,23 @@ async def send_with_preview(client, chat_id: int, text: str, reply_markup=None, 
     if is_wzgram_client(client):
         lpo = link_preview_options(pic, prefer_large_media=bool(pic), show_above_text=bool(pic))
         rp = reply_parameters(reply_to, quote=quote)
-        kb = wzgram_markup(reply_markup)
         try:
-            return await client.send_message(
-                chat_id,
-                text,
-                parse_mode=HTML,
-                link_preview_options=lpo,
-                reply_parameters=rp,
-                effect_id=effect_id if int(chat_id) > 0 else None,
-                reply_markup=kb,
+            return await _wzgram_markup_call(
+                client,
+                lambda kb, body: client.send_message(
+                    chat_id, body, parse_mode=HTML, link_preview_options=lpo,
+                    reply_parameters=rp, effect_id=effect_id if int(chat_id) > 0 else None,
+                    reply_markup=kb),
+                reply_markup, text=text,
             )
         except Exception:
-            if pic:
-                return await client.send_message(
-                    chat_id,
-                    text,
-                    parse_mode=HTML,
-                    link_preview_options=link_preview_options(is_disabled=True),
-                    reply_parameters=rp,
-                    reply_markup=kb,
-                )
-            return await client.send_message(
-                chat_id,
-                text,
-                parse_mode=HTML,
-                link_preview_options=lpo,
-                reply_parameters=rp,
-                reply_markup=kb,
+            fallback_preview = (link_preview_options(is_disabled=True) if pic else lpo)
+            return await _wzgram_markup_call(
+                client,
+                lambda kb, body: client.send_message(
+                    chat_id, body, parse_mode=HTML, link_preview_options=fallback_preview,
+                    reply_parameters=rp, reply_markup=kb),
+                reply_markup, text=text,
             )
     if pic:
         try:
@@ -401,13 +439,14 @@ async def edit_with_preview(client, message, text: str, reply_markup=None, pic: 
         return await smart_edit(message, text, reply_markup)
     if is_wzgram_client(client):
         try:
-            return await client.edit_message_text(
-                message.chat.id,
-                message.id,
-                text,
-                parse_mode=HTML,
-                link_preview_options=link_preview_options(pic, prefer_large_media=True, show_above_text=True),
-                reply_markup=wzgram_markup(reply_markup),
+            return await _wzgram_markup_call(
+                client,
+                lambda kb, body: client.edit_message_text(
+                    message.chat.id, message.id, body, parse_mode=HTML,
+                    link_preview_options=link_preview_options(
+                        pic, prefer_large_media=True, show_above_text=True),
+                    reply_markup=kb),
+                reply_markup, text=text,
             )
         except MessageNotModified:
             return
@@ -445,16 +484,17 @@ async def smart_edit(message, text: str, reply_markup=None, preview: bool = Fals
                     await botapi.edit_text(message.chat.id, message.id, text, reply_markup, preview=preview):
                 rich.mark(message.chat.id, message.id, False)
                 return message
-            kb = wzgram_markup(reply_markup) if is_wzgram_client(client) else reply_markup
+            kb = reply_markup
             if rich.is_rich(message.chat.id, message.id):
                 rich.mark(message.chat.id, message.id, False)
                 if is_wzgram_client(client):
-                    new = await message.reply_text(
-                        text,
-                        reply_markup=kb,
-                        parse_mode=HTML,
-                        link_preview_options=link_preview_options(is_disabled=not preview),
-                        quote=False,
+                    new = await _wzgram_markup_call(
+                        client,
+                        lambda kb, body: message.reply_text(
+                            body, reply_markup=kb, parse_mode=HTML,
+                            link_preview_options=link_preview_options(is_disabled=not preview),
+                            quote=False),
+                        reply_markup, text=text,
                     )
                 else:
                     new = await message.reply_text(text, reply_markup=kb, parse_mode=HTML,
@@ -465,24 +505,32 @@ async def smart_edit(message, text: str, reply_markup=None, preview: bool = Fals
                     pass
                 return new
             if is_wzgram_client(client):
-                return await message.edit_text(
-                    text,
-                    reply_markup=kb,
-                    parse_mode=HTML,
-                    link_preview_options=link_preview_options(is_disabled=not preview),
+                return await _wzgram_markup_call(
+                    client,
+                    lambda kb, body: message.edit_text(
+                        body, reply_markup=kb, parse_mode=HTML,
+                        link_preview_options=link_preview_options(is_disabled=not preview)),
+                    reply_markup, text=text,
                 )
             return await message.edit_text(text, reply_markup=kb, parse_mode=HTML,
                                            disable_web_page_preview=not preview)
-        kb = wzgram_markup(reply_markup) if is_wzgram_client(client) else reply_markup
         if len(text) <= 1024:
-            return await message.edit_caption(text, reply_markup=kb, parse_mode=HTML)
+            if is_wzgram_client(client):
+                return await _wzgram_markup_call(
+                    client,
+                    lambda kb, body: message.edit_caption(body, reply_markup=kb, parse_mode=HTML),
+                    reply_markup, text=text,
+                )
+            return await message.edit_caption(text, reply_markup=reply_markup, parse_mode=HTML)
+        kb = reply_markup
         if is_wzgram_client(client):
-            new = await message.reply_text(
-                text,
-                reply_markup=kb,
-                parse_mode=HTML,
-                link_preview_options=link_preview_options(is_disabled=not preview),
-                quote=False,
+            new = await _wzgram_markup_call(
+                client,
+                lambda kb, body: message.reply_text(
+                    body, reply_markup=kb, parse_mode=HTML,
+                    link_preview_options=link_preview_options(is_disabled=not preview),
+                    quote=False),
+                reply_markup, text=text,
             )
         else:
             new = await message.reply_text(text, reply_markup=kb, parse_mode=HTML,
@@ -515,14 +563,12 @@ async def edit_ephemeral(client, chat_id: int, user_id: int, message_id: int, te
         return True
     if EPHEMERAL_REPLIES and is_wzgram_client(client):
         try:
-            await client.edit_ephemeral_message_text(
-                chat_id,
-                user_id,
-                message_id,
-                text=text,
-                parse_mode=HTML,
-                link_preview_options=link_preview_options(is_disabled=True),
-                reply_markup=wzgram_markup(reply_markup),
+            await _wzgram_markup_call(
+                client,
+                lambda kb, body: client.edit_ephemeral_message_text(
+                    chat_id, user_id, message_id, text=body, parse_mode=HTML,
+                    link_preview_options=link_preview_options(is_disabled=True), reply_markup=kb),
+                reply_markup, text=text,
             )
             return True
         except MessageNotModified:
@@ -530,8 +576,16 @@ async def edit_ephemeral(client, chat_id: int, user_id: int, message_id: int, te
         except Exception as e:
             log.debug(f"wzgram edit_ephemeral fallback ({e})")
     try:
-        kb = wzgram_markup(reply_markup) if is_wzgram_client(client) else reply_markup
-        await client.edit_message_text(chat_id, message_id, text, reply_markup=kb, parse_mode=HTML)
+        if is_wzgram_client(client):
+            await _wzgram_markup_call(
+                client,
+                lambda kb, body: client.edit_message_text(
+                    chat_id, message_id, body, reply_markup=kb, parse_mode=HTML),
+                reply_markup, text=text,
+            )
+        else:
+            await client.edit_message_text(chat_id, message_id, text,
+                                           reply_markup=reply_markup, parse_mode=HTML)
         return True
     except MessageNotModified:
         return True
@@ -571,24 +625,27 @@ async def group_reply(message, text: str, reply_markup=None):
             return True
         if EPHEMERAL_REPLIES and is_wzgram_client(client):
             try:
-                kw = dict(
-                    parse_mode=HTML,
-                    link_preview_options=link_preview_options(is_disabled=True),
-                    reply_markup=wzgram_markup(reply_markup),
-                    ephemeral_message_parameters=EphemeralMessageParameters(receiver_user_id=u.id),
-                )
-                if tid:
-                    kw["message_thread_id"] = tid
-                await client.send_message(message.chat.id, text, **kw)
+                async def _send_ephemeral(kb, body):
+                    kw = dict(
+                        parse_mode=HTML,
+                        link_preview_options=link_preview_options(is_disabled=True),
+                        reply_markup=kb,
+                        ephemeral_message_parameters=EphemeralMessageParameters(receiver_user_id=u.id),
+                    )
+                    if tid:
+                        kw["message_thread_id"] = tid
+                    return await client.send_message(message.chat.id, body, **kw)
+                await _wzgram_markup_call(client, _send_ephemeral, reply_markup, text=text)
                 return True
             except Exception as e:
                 log.debug(f"wzgram ephemeral group reply failed ({e}), falling back")
     if is_wzgram_client(client):
-        return await message.reply_text(
-            text,
-            reply_markup=wzgram_markup(reply_markup),
-            parse_mode=HTML,
-            link_preview_options=link_preview_options(is_disabled=True),
+        return await _wzgram_markup_call(
+            client,
+            lambda kb, body: message.reply_text(
+                body, reply_markup=kb, parse_mode=HTML,
+                link_preview_options=link_preview_options(is_disabled=True)),
+            reply_markup, text=text,
         )
     return await message.reply_text(text, reply_markup=reply_markup, parse_mode=HTML, disable_web_page_preview=True)
 
