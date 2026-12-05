@@ -9,7 +9,9 @@ from filestore.worker_bot import engine
 
 class Status:
     def __init__(self): self.text = None
-    async def finish(self, text): self.text = text
+    async def finish(self, text, **kwargs):
+        self.text = text
+        self.reply_markup = kwargs.get('reply_markup')
 
 
 class Worker:

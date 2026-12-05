@@ -90,7 +90,9 @@ def test_owner_directory_and_health_accept_decoded_bson_ids(monkeypatch):
     run(owner_cmds.platform_stats(FakeClient(),FakeMsg('/clonestats',uid=111)))
     assert dict(next(block[1] for block in output[-1].blocks if block[0]=='table'))['🛡 Group Management records']=='1'
     class Status:
-        async def finish(self,text): self.text=text
+        async def finish(self,text,**kwargs):
+            self.text=text
+            self.reply_markup=kwargs.get('reply_markup')
     status=Status();run(owner_cmds._check_bots(FakeClient(),FakeMsg('/check',uid=111),status))
     assert 'matching identity: <code>1</code>' in status.text
     assert 'Unknown or changed: <code>0</code>' in status.text

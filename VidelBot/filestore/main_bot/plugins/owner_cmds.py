@@ -12,8 +12,8 @@ import time
 import psutil
 from datetime import datetime, timezone
 
-from pyrogram import Client, filters
-from pyrogram.types import Message, InlineKeyboardMarkup, InlineKeyboardButton
+from pyrogram import Client, StopPropagation, filters
+from pyrogram.types import CallbackQuery, Message, InlineKeyboardMarkup, InlineKeyboardButton
 
 from core import rich
 from core.rich import Doc
@@ -27,6 +27,34 @@ main_db = MainDB()
 
 _CLONE_PAGE_SIZE = 15
 _CLONE_MAX_PAGE = 1000
+_OWNER_TOOL_COMMANDS = [
+    "fsstats", "clonestats", "bots", "check", "checkbots",
+    "sys", "system", "sysstats", "systats",
+]
+
+
+@Client.on_message(filters.command(_OWNER_TOOL_COMMANDS) & filters.private, group=-6)
+async def owner_tools_access(client: Client, message: Message):
+    """Explain why clone-fleet commands are unavailable instead of silently ignoring them."""
+    user = getattr(message, "from_user", None)
+    if user and user.id in OWNERS:
+        return  # let the command's owner-only handler run in group 0
+    await message.reply_text(
+        "🔒 <b>These are owner-only tools.</b>\n\n"
+        "If you own this bot, check that your numeric Telegram user ID is included in "
+        "<code>OWNER_ID</code> or <code>OWNERS</code>, then restart the bot. "
+        "Run these tools in a private chat with the main bot."
+    )
+    raise StopPropagation
+
+
+@Client.on_message(filters.command(_OWNER_TOOL_COMMANDS) & ~filters.private, group=-6)
+async def owner_tools_private_only(client: Client, message: Message):
+    """Tell the configured owner to run fleet tools in private, never leak fleet data to groups."""
+    user = getattr(message, "from_user", None)
+    if user and user.id in OWNERS:
+        await message.reply_text("🔒 <b>Owner tools are private-only.</b> Send this command in a DM with the main bot.")
+    raise StopPropagation
 
 
 def _registry_view(records):
@@ -74,6 +102,12 @@ def _username(bot):
     return f'@{username}' if isinstance(username, str) and re.fullmatch(r'[A-Za-z][A-Za-z0-9_]{4,31}', username, flags=re.ASCII) else 'Username unavailable'
 
 
+def _fleet_buttons():
+    from core.ui import styled_button
+    return InlineKeyboardMarkup([[styled_button("📋 Browse clone records", style="primary",
+                                                callback_data="ownerbots:1")]])
+
+
 @Client.on_message(filters.command(["fsstats", "clonestats"]) & filters.private & filters.user(OWNERS))
 async def platform_stats(client: Client, message: Message):
     """Owner registry totals and process-local observations, without mutation."""
@@ -113,30 +147,33 @@ async def platform_stats(client: Client, message: Message):
         ('💤 Auto-off', f'{HIBERNATION_HOURS} hours' if HIBERNATION_HOURS else 'Off'),
     ], key_header='Metric', val_header='Value')
     doc.footer('Stored modes are not runtime health. Local clients do not prove availability or exclusive ownership. Music playback has not been live-verified.')
-    await rich.reply(message, doc)
+    await rich.reply(message, doc, reply_markup=_fleet_buttons())
 
 
-@Client.on_message(filters.command("bots") & filters.private & filters.user(OWNERS))
-async def list_all_bots(client: Client, message: Message):
-    """Paginated non-deleted registry records; state is process-local only."""
-    command = getattr(message, 'command', None)
-    if not isinstance(command, list) or len(command) > 2:
-        return await message.reply_text('Usage: <code>/bots [page]</code>')
-    page = 1
-    if len(command) == 2:
-        raw_page = command[1]
-        if not isinstance(raw_page, str) or not re.fullmatch(r'[1-9][0-9]{0,3}', raw_page, flags=re.ASCII) or int(raw_page) > _CLONE_MAX_PAGE:
-            return await message.reply_text('Use a page number from 1 to 1000: <code>/bots [page]</code>')
-        page = int(raw_page)
+def _directory_keyboard(page, pages):
+    if pages <= 1:
+        return None
+    from core.ui import styled_button
+    row = []
+    if page > 1:
+        row.append(styled_button("⬅️ Previous", style="primary", callback_data=f"ownerbots:{page - 1}"))
+    row.append(styled_button(f"📄 {page} / {pages}", disabled=True))
+    if page < pages:
+        row.append(styled_button("Next ➡️", style="success", callback_data=f"ownerbots:{page + 1}"))
+    return InlineKeyboardMarkup([row])
+
+
+async def _render_directory_page(client, message, page, *, edit=False):
     try:
         total = await main_db.count_clone_directory_records()
         invalid = await main_db.count_invalid_clone_directory_records()
     except Exception:
-        return await message.reply_text('⚠️ Clone registry is unavailable. No bot list is available.')
+        text = '⚠️ Clone registry is unavailable. No bot list is available.'
+        return await message.edit_text(text) if edit else await message.reply_text(text)
     if not total:
         doc = Doc('🤖', 'Clone bot records').status('empty', 'No valid non-deleted records',
                  f'{invalid} invalid record(s) excluded. No records were removed.')
-        return await rich.reply(message, doc)
+        return await rich.edit(message, doc) if edit else await rich.reply(message, doc)
     pages = max(1, (total + _CLONE_PAGE_SIZE - 1) // _CLONE_PAGE_SIZE)
     requested = page
     page = min(page, pages)
@@ -144,7 +181,8 @@ async def list_all_bots(client: Client, message: Message):
         page_records = await main_db.get_clone_directory_page(page, _CLONE_PAGE_SIZE)
         bots, _page_invalid = _registry_view(page_records)
     except Exception:
-        return await message.reply_text('⚠️ Clone registry is unavailable. No bot list is available.')
+        text = '⚠️ Clone registry is unavailable. No bot list is available.'
+        return await message.edit_text(text) if edit else await message.reply_text(text)
     try:
         from filestore.worker_bot.engine import worker_engine
     except Exception:
@@ -163,7 +201,37 @@ async def list_all_bots(client: Client, message: Message):
     page_limit = ' Pages after 1000 are not available here.' if pages > _CLONE_MAX_PAGE else ''
     doc.footer(f'{total} valid non-deleted records; {invalid} invalid excluded.{adjusted}{page_limit} '
                'Use /bots [page]. Pages can shift; local client presence is not health. Music playback has not been live-verified.')
-    await rich.reply(message, doc)
+    markup = _directory_keyboard(page, pages)
+    return await rich.edit(message, doc, reply_markup=markup) if edit else await rich.reply(message, doc, reply_markup=markup)
+
+
+@Client.on_message(filters.command("bots") & filters.private & filters.user(OWNERS))
+async def list_all_bots(client: Client, message: Message):
+    """Paginated non-deleted registry records; state is process-local only."""
+    command = getattr(message, 'command', None)
+    if not isinstance(command, list) or len(command) > 2:
+        return await message.reply_text('Usage: <code>/bots [page]</code>')
+    page = 1
+    if len(command) == 2:
+        raw_page = command[1]
+        if not isinstance(raw_page, str) or not re.fullmatch(r'[1-9][0-9]{0,3}', raw_page, flags=re.ASCII) or int(raw_page) > _CLONE_MAX_PAGE:
+            return await message.reply_text('Use a page number from 1 to 1000: <code>/bots [page]</code>')
+        page = int(raw_page)
+    return await _render_directory_page(client, message, page)
+
+
+@Client.on_callback_query(filters.regex(r"^ownerbots:([1-9][0-9]{0,3})$"))
+async def owner_bots_page(client: Client, query: CallbackQuery):
+    user = getattr(query, 'from_user', None)
+    message = getattr(query, 'message', None)
+    chat = getattr(message, 'chat', None)
+    if not user or user.id not in OWNERS or not chat or getattr(getattr(chat, 'type', None), 'value', None) != 'private':
+        return await query.answer('Owner-only private view.', show_alert=True)
+    page = int((query.data or '').split(':', 1)[1])
+    if page > _CLONE_MAX_PAGE:
+        return await query.answer('Page is outside the supported range.', show_alert=True)
+    await query.answer()
+    return await _render_directory_page(client, message, page, edit=True)
 
 
 @Client.on_message(filters.command(["sys", "system", "sysstats", "systats"]) & filters.private & filters.user(OWNERS))
@@ -307,4 +375,4 @@ async def _check_bots(client, message, status):
         + (fixed or ('\n\n<i>/check fix may stop clients and run a fleet-wide watchdog repair; '
                      'inspect state and coordinate workers first.</i>' if (dead or missing) else ''))
     )
-    await status.finish(text)
+    await status.finish(text, reply_markup=_fleet_buttons())

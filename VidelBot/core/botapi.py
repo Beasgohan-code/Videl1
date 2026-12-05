@@ -173,21 +173,33 @@ def version() -> str:
 _DANGER = ("❌", "🗑", "🚫", "🔴", "⛔", "➖", "🛑", "⏹")
 _SUCCESS = ("✅", "💎", "⭐", "🟢", "🎁", "🆓", "🎉", "♾", "🔁 Resume", "💳")
 _PRIMARY = ("⚡", "🚀", "🤖 Create", "🔑", "🤝", "📢 Select", "✨")
+_DANGER_CALLBACKS = (
+    "confirm_delete_", "delete_bot_", "do_delete_", "cancel_creation", "support_cancel",
+    "uadm:ban", "uadm:pdel", "sub_toggle:cancel", "xownok_",
+)
+_SUCCESS_CALLBACKS = (
+    "stars_buy:", "stars_sub", "gift_buy:", "buy_premium", "trial_btn", "create_bot", "uadm:p",
+    "sub_toggle:resume", "clone_mode_",
+)
+_PRIMARY_CALLBACKS = (
+    "dashboard_", "my_bots", "vx_home", "ownerbots:", "set_channel_", "auto_delete_", "restart_bot_", "backup_bot_",
+    "restore_bot_", "clone_settings_", "clprofile_", "fsub_", "shortener_", "admins_", "banned_list_",
+    "startcfg_", "captioncfg_", "stats_", "toggle_bot_", "toggle_maint_", "do_toggle_maint_",
+    "toggle_permanent_link_", "toggle_protect_", "transfer_", "clone_setup_",
+)
 
 
 def style_for(text: str, data: str = "") -> str | None:
-    """Pick a Bot API button style from the label / callback (None = default)."""
+    """Pick a semantic inline-button colour from its label or action callback."""
     if not COLORED_BUTTONS:
         return None
     t = (text or "").strip()
     d = data or ""
-    if d.startswith(("confirm_delete_", "do_delete_", "cancel_creation", "support_cancel", "uadm:ban", "uadm:pdel",
-                     "sub_toggle:cancel", "xownok_")) or t.startswith(_DANGER):
+    if d.startswith(_DANGER_CALLBACKS) or t.startswith(_DANGER):
         return "danger"
-    if d.startswith(("stars_buy:", "stars_sub", "gift_buy:", "buy_premium", "trial_btn", "create_bot", "uadm:p",
-                     "sub_toggle:resume")) or t.startswith(_SUCCESS):
+    if d.startswith(_SUCCESS_CALLBACKS) or t.startswith(_SUCCESS):
         return "success"
-    if t.startswith(_PRIMARY):
+    if d.startswith(_PRIMARY_CALLBACKS) or t.startswith(_PRIMARY):
         return "primary"
     return None
 

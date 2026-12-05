@@ -51,6 +51,37 @@ def setup(monkeypatch, records, *, workers=None, users=3):
 def rows(doc): return dict(next(block[1] for block in doc.blocks if block[0] == 'table'))
 
 
+def test_owner_fleet_commands_explain_access_and_private_only_rules():
+    from pyrogram import StopPropagation, enums
+
+    outsider = FakeMsg('/bots', uid=222)
+    with pytest.raises(StopPropagation):
+        run(commands.owner_tools_access(FakeClient(), outsider))
+    assert outsider.replies and 'owner-only' in outsider.replies[-1].lower()
+    assert 'OWNER_ID' in outsider.replies[-1] and 'OWNERS' in outsider.replies[-1]
+
+    owner = FakeMsg('/bots', uid=111)
+    assert run(commands.owner_tools_access(FakeClient(), owner)) is None
+    assert not owner.replies
+
+    group = FakeMsg('/check', uid=111, chat_type=enums.ChatType.SUPERGROUP)
+    with pytest.raises(StopPropagation):
+        run(commands.owner_tools_private_only(FakeClient(), group))
+    assert group.replies and 'private-only' in group.replies[-1]
+
+
+def test_owner_button_actions_get_semantic_colours():
+    from core import botapi
+
+    assert botapi.style_for('Open clone', 'dashboard_123') == 'primary'
+    assert botapi.style_for('Delete clone', 'delete_bot_123') == 'danger'
+    assert botapi.style_for('Create clone', 'create_bot') == 'success'
+    markup = commands._directory_keyboard(2, 3)
+    assert [button.callback_data for button in markup.inline_keyboard[0]] == ['ownerbots:1', None, 'ownerbots:3']
+    assert [button.style.name.lower() for button in markup.inline_keyboard[0]] == ['primary', 'default', 'success']
+    assert commands.rich.markup_ok(markup)
+
+
 def test_stats_break_down_registry_modes_without_claiming_live_state(monkeypatch, capture):
     docs = [
         {'_id':10,'owner_id':1,'bot_username':'filestore_bot','is_active':True},

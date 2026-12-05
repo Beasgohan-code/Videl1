@@ -53,7 +53,7 @@ add_html_hook = rg.add_html_hook
 
 # Callback data whose handlers are safe on a rich message (Bot API / WzGram edits, new messages, answers).
 SAFE_CALLBACKS = re.compile(
-    r"^(close_btn|start_btn|help_btn|about_btn|settings_btn|v_settings|hub_save|buy_premium|back_menu|my_bots|create_bot|vx_home|help_enc|"
+    r"^(close_btn|start_btn|help_btn|about_btn|settings_btn|v_settings|hub_save|buy_premium|back_menu|my_bots|create_bot|vx_home|ownerbots:\d+|help_enc|"
     r"help_tools|help_admin|help_clone|clone_help|clone_about|help_saver|help_rename|cmd_list_btn|"
     r"premium_plans_btn|myplan_back_btn|settings_back_btn|dump_chat_btn|thumb_btn|caption_btn|user_stats_btn|"
     r"rn:[\w:]+|rnlb:\w+|status( (ref|page \d+ \w+|filter \w+|cancel \w+))?|refer_btn|noop(:.*)?|stars_buy:\d+|stars_sub|sub_toggle:(cancel|resume)|"
@@ -468,6 +468,13 @@ def _wzgram_rich_enabled(client) -> bool:
     return bool(WZGRAM_NATIVE_RICH and RICH_AVAILABLE and is_wzgram_client(client))
 
 
+def _wzgram_html(doc: Doc, client) -> str:
+    """Decorate rich-message text nodes with registered premium emoji when supported."""
+    from core import premium_icons
+    bot_id = getattr(getattr(client, "me", None), "id", None)
+    return premium_icons.premiumize_html(doc.rich(), bot_id)
+
+
 # (chat_id, message_id) of messages we sent / edited as rich messages – lets the classic edit
 # helpers (core.ui.smart_edit / edit_with_preview) replace them if Telegram refuses a rich → text edit.
 _RICH_IDS: "OrderedDict[tuple, None]" = OrderedDict()
@@ -495,7 +502,7 @@ async def _wzgram_send_rich(client, chat_id: int, doc: Doc, reply_markup=None, r
     from core.ui import reply_parameters, wzgram_markup
     try:
         irm = InputRichMessage(
-            html=doc.rich(),
+            html=_wzgram_html(doc, client),
             skip_entity_detection=True if doc.skip_entities else None,
             media=doc.media or None,
         )
@@ -519,7 +526,7 @@ async def _wzgram_edit_rich(client, message, doc: Doc, reply_markup=None) -> boo
     from core.ui import wzgram_markup
     try:
         irm = InputRichMessage(
-            html=doc.rich(),
+            html=_wzgram_html(doc, client),
             skip_entity_detection=True if doc.skip_entities else None,
             media=doc.media or None,
         )

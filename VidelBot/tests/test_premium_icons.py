@@ -43,6 +43,16 @@ def test_opt_out_and_optional_bot_allowlist(monkeypatch):
     assert botapi.convert_markup(kb, premium_icons=True).inline_keyboard[0][0].icon_custom_emoji_id is None
 
 
+def test_wzgram_native_rich_text_uses_premium_emoji_registry(monkeypatch):
+    from types import SimpleNamespace
+    from core.rich import Doc, _wzgram_html
+
+    enable(monkeypatch)
+    text = _wzgram_html(Doc("📊", "Clone statistics"), SimpleNamespace(me=SimpleNamespace(id=42)))
+    icon_id = premium_icons.emoji_id_for("📊")
+    assert f'<tg-emoji emoji-id="{icon_id}">📊</tg-emoji>' in text
+
+
 def test_premium_button_icon_replaces_matching_leading_glyph():
     from core import premium_icons
     icon_id = premium_icons.emoji_id_for("✅")
