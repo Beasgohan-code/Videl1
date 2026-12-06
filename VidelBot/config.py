@@ -276,6 +276,8 @@ TG_BOT_WORKERS = env_int("TG_BOT_WORKERS", 16)
 # ==============================
 # 🎬 Encoder Pro: priority queue, more queued tasks, AV1, 2-pass, logo watermark, bigger /leech.
 ENC_PRO_STARS = env_int("ENC_PRO_STARS", 75, empty=0)            # ⭐ per 30 days · 0 = not sold
+# Premium includes 2 clone slots; Clone Plus / Pro raise that cap.
+CLONE_PREMIUM_BOTS = env_int("CLONE_PREMIUM_BOTS", 2)
 # 🤖 Clone Plus / 🚀 Clone Pro: more clone bots, longer / no idle auto-off.
 CLONE_PLUS_STARS = env_int("CLONE_PLUS_STARS", 100, empty=0)
 CLONE_PRO_STARS = env_int("CLONE_PRO_STARS", 250, empty=0)

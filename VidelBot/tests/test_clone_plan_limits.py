@@ -2,10 +2,11 @@
 from tests.harness import run
 
 
-def test_clone_limit_gives_regular_premium_clone_plus_allowance(monkeypatch):
+def test_clone_limit_caps_regular_premium_below_clone_plus_and_pro(monkeypatch):
     from core import plans
 
     monkeypatch.setattr(plans.config, "MAX_BOTS_PER_USER", 1)
+    monkeypatch.setattr(plans.config, "CLONE_PREMIUM_BOTS", 2)
     monkeypatch.setattr(plans.config, "CLONE_PLUS_BOTS", 3)
     monkeypatch.setattr(plans.config, "CLONE_PRO_BOTS", 10)
     monkeypatch.setattr(plans.config, "OWNERS", set())
@@ -21,7 +22,7 @@ def test_clone_limit_gives_regular_premium_clone_plus_allowance(monkeypatch):
 
     async def check():
         assert await plans.clone_limit(10) == 1       # no paid entitlement
-        assert await plans.clone_limit(20) == 3       # regular Videl Premium
+        assert await plans.clone_limit(20) == 2       # regular Videl Premium
         assert await plans.clone_limit(30) == 3       # Clone Plus
         assert await plans.clone_limit(40) == 10      # Clone Pro still takes precedence
 
