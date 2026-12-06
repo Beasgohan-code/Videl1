@@ -217,10 +217,16 @@ def test_home_keyboard_has_the_requested_small_caps_actions_and_verified_emoji(m
     import core.menus as menus
     monkeypatch.setattr(menus, "OWNERS", [99])
     monkeypatch.setattr(menus, "SUPPORT_ENABLED", True)
+    monkeypatch.setattr(menus, "SUPPORT_URL", "")
+    monkeypatch.setattr(menus, "UPDATES_URL", "")
     markup = menus.home_kb("en", "VidelBot")
     buttons = [button for row in markup.inline_keyboard for button in row]
     labels = {button.text for button in buttons}
-    assert {"➕ ᴀᴅᴅ ᴍᴇ", "💬 sᴜᴘᴘᴏʀᴛ", "❓ ʜᴇʟᴘ", "🌐 ʟᴀɴɢᴜᴀɢᴇ", "🤖 ᴅᴇᴠ"} <= labels
+    assert labels == {
+        "➕ ᴀᴅᴅ ᴍᴇ", "💬 sᴜᴘᴘᴏʀᴛ", "❓ ʜᴇʟᴘ", "🌐 ʟᴀɴɢᴜᴀɢᴇ", "🤖 ᴅᴇᴠ", "ℹ️ ᴀʙᴏᴜᴛ",
+        "⚡ ᴄʟᴏɴᴇ ʙᴏᴛ", "🎬 ᴇɴᴄᴏᴅᴇʀ", "✏️ ᴀᴜᴛᴏ-ʀᴇɴᴀᴍᴇ", "🧰 ᴛᴏᴏʟꜱ", "⚙️ ꜱᴇᴛᴛɪɴɢꜱ",
+        "💎 ᴘʀᴇᴍɪᴜᴍ", "🤝 ʀᴇꜰᴇʀ & ᴇᴀʀɴ",
+    }
     assert "https://t.me/VidelBot?startgroup=true" in {button.url for button in buttons if button.url}
     assert "tg://user?id=99" in {button.url for button in buttons if button.url}
     from core import premium_icons

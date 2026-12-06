@@ -185,34 +185,47 @@ def channels_text() -> str:
 # ════════════════════════════════════════════════════════════════
 # Keyboards
 # ════════════════════════════════════════════════════════════════
+_SMALL_CAPS = str.maketrans(
+    "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ",
+    "ᴀʙᴄᴅᴇꜰɢʜɪᴊᴋʟᴍɴᴏᴘǫʀꜱᴛᴜᴠᴡxʏᴢᴀʙᴄᴅᴇꜰɢʜɪᴊᴋʟᴍɴᴏᴘǫʀꜱᴛᴜᴠᴡxʏᴢ",
+)
+
+
+def _small_caps(label: str) -> str:
+    """Use compact Latin small caps while leaving emoji and other scripts intact."""
+    return str(label).translate(_SMALL_CAPS)
+
+
 def home_kb(lang: str = "en", username: str | None = None) -> InlineKeyboardMarkup:
     """Render the requested start shortcuts first, then keep every module shortcut available."""
     import re
     from core.i18n import t
 
+    label = lambda key: _small_caps(t(key, lang))
+
     username = str(username or "")
     can_add = bool(re.fullmatch(r"[A-Za-z][A-Za-z0-9_]{4,31}", username))
-    add_me = Btn(t("b.add_me", lang), url=f"https://t.me/{username}?startgroup=true") if can_add else None
+    add_me = Btn(label("b.add_me"), url=f"https://t.me/{username}?startgroup=true") if can_add else None
     support = None
     if SUPPORT_ENABLED and OWNERS:
-        support = Btn(t("b.support", lang), callback_data="support_btn")
+        support = Btn(label("b.support"), callback_data="support_btn")
     elif SUPPORT_URL:
-        support = Btn(t("b.support", lang), url=SUPPORT_URL)
+        support = Btn(label("b.support"), url=SUPPORT_URL)
     owner_id = OWNERS[0] if OWNERS else 0
-    dev = Btn(t("b.dev", lang), url=f"tg://user?id={owner_id}") if owner_id else None
+    dev = Btn(label("b.dev"), url=f"tg://user?id={owner_id}") if owner_id else None
 
-    info = [Btn(t("b.about", lang), callback_data="about_btn")]
+    info = [Btn(label("b.about"), callback_data="about_btn")]
     if UPDATES_URL or SUPPORT_URL:
-        info.append(Btn(t("b.channels", lang), callback_data="channels_info"))
+        info.append(Btn(label("b.channels"), callback_data="channels_info"))
     rows_ = [
         [button for button in (add_me, support) if button],
-        [Btn(t("b.help", lang), callback_data="help_btn"),
-         Btn(t("b.language", lang), callback_data="lang_menu")],
+        [Btn(label("b.help"), callback_data="help_btn"),
+         Btn(label("b.language"), callback_data="lang_menu")],
         [button for button in (dev, *info) if button],
-        [Btn(t("b.clone", lang), callback_data="back_menu"), Btn(t("b.encoder", lang), callback_data="help_enc")],
-        [Btn(t("b.rename", lang), callback_data="help_rename"), Btn(t("b.tools", lang), callback_data="help_tools")],
-        [Btn(t("b.settings", lang), callback_data="settings_btn"), Btn(t("b.premium", lang), callback_data="buy_premium")],
-        [Btn(t("b.refer", lang), callback_data="refer_btn")],
+        [Btn(label("b.clone"), callback_data="back_menu"), Btn(label("b.encoder"), callback_data="help_enc")],
+        [Btn(label("b.rename"), callback_data="help_rename"), Btn(label("b.tools"), callback_data="help_tools")],
+        [Btn(label("b.settings"), callback_data="settings_btn"), Btn(label("b.premium"), callback_data="buy_premium")],
+        [Btn(label("b.refer"), callback_data="refer_btn")],
     ]
     return InlineKeyboardMarkup([row for row in rows_ if row])
 
