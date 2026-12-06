@@ -304,9 +304,27 @@ class _BotHandlers:
         """Classic HTML compatibility view; Rich Doc is the single source."""
         return self._start_doc(page).classic()
 
-    def _start_doc(self, page: str = "home"):
+    def _start_doc(self, page: str = "home", first_name: str = ""):
         from core.rich import Doc
 
+        if page == "setup":
+            return (Doc("🚀", "Quick setup", "Get your group protected in a few steps")
+                    .status("success", "Ready when you are", "Settings are isolated per group and per clone.")
+                    .h("1️⃣", "Add the bot")
+                    .text("Use <b>Add me to your group</b>, choose the chat, and confirm.")
+                    .h("2️⃣", "Grant only the permissions you need")
+                    .items([
+                        "Delete messages for spam cleanup, shield rules and service cleanup.",
+                        "Restrict members for mutes, CAPTCHA and quiet hours.",
+                        "Ban users for bans, anti-raid and federation enforcement.",
+                        "Pin messages only if you plan to use /pin.",
+                    ])
+                    .h("3️⃣", "Open group settings")
+                    .text("Run <code>/settings</code> in the group as an administrator. Start with the content shield, "
+                          "then configure greetings, warnings and flood controls.")
+                    .quote("<b>Safety tip:</b> Keep only the admin permissions your enabled features require. "
+                           "The bot cannot enforce actions Telegram does not permit.")
+                    .footer("Need a command? Tap Browse commands or send /commands in the bot chat."))
         if page == "help":
             return (Doc("📖", "Help center", f"{len(GROUP_WORKER_COMMANDS)} registered commands")
                     .text("Browse the complete command directory or get a quick feature tour. "
@@ -370,16 +388,25 @@ class _BotHandlers:
                         ("📩 DM alerts", "Admin notifications with moderation actions"),
                     ], header=("Feature", "Overview"))
                     .footer("Open /settings in your group to configure the bot."))
+        greeting = (f"👋 <b>Welcome, {_esc(first_name)}!</b> " if first_name else "👋 <b>Welcome!</b> ")
         return (Doc("🛡️", "Group Management",
-                    f"A safer, friendlier group · {len(GROUP_WORKER_COMMANDS)} commands · per-group settings")
-                .text("👋 <b>Hey! I help keep your groups safe and welcoming.</b>")
+                    f"Group safety center · {len(GROUP_WORKER_COMMANDS)} commands · scoped controls")
+                .text(greeting + "I help keep your chats safer, calmer and easier to manage.")
+                .status("success", "Your assistant is ready", "Choose a setup path below; settings stay isolated per group.")
+                .h("🚀", "Get started")
                 .table([
                     ("1 · Add", "Add me to a group"),
-                    ("2 · Admin", "Grant the permissions I need"),
+                    ("2 · Permissions", "Grant only what your chosen tools need"),
                     ("3 · Configure", "Open /settings in the group"),
-                ], header=("Step", "Get started"), caption="Quick setup")
-                .text("🛡 Spam, floods, raids and bad members are easier to manage with the right permissions.")
-                .footer("Tap Help for a feature tour, /commands for the full command list, or Support for assistance."))
+                ], header=("Step", "Quick setup"), caption="Three steps")
+                .h("🧰", "One bot, the essentials covered")
+                .table([
+                    ("🛡 Protection", "Links, media, spam, raids and unwanted posts"),
+                    ("⚖️ Moderation", "Warnings, timed mutes, kicks, bans and reports"),
+                    ("👋 Community", "Rules, welcomes, notes and approved members"),
+                    ("⚙️ Automation", "Flood controls, filters, federations and logs"),
+                ], header=("Area", "Tools"))
+                .footer("Tap Setup guide for permissions, Help for a feature tour, or /commands to browse all commands."))
 
     def _settings_doc(self, page: str, s: dict, chat_title: str = ""):
         from core.rich import Doc
@@ -436,24 +463,34 @@ class _BotHandlers:
             kinds = ", ".join(s.get("guard_kinds") or []) or "None"
             flood = (f"{s.get('flood_limit')} msgs / {s.get('flood_window', 10):g}s"
                      if s.get("flood_limit") else "Off")
+            blocked_count = (len(s.get("blacklist_words") or [])
+                             + len(s.get("blocked_stickers") or []))
+            doc.h("🛡", "Protection")
             doc.table([
-                ("🛡 Shield", f"{_onoff(s.get('shield'))} · {kinds}"),
-                ("👋 Greetings", _onoff(s.get("greetings"))),
-                ("⚠️ Warning policy", f"{s.get('warn_limit', 3)} → {s.get('warn_action', 'mute')}"),
-                ("🌊 Flood watch", f"{flood} → {s.get('flood_action', 'mute')}"),
-                ("🌙 Night mode", _onoff(s.get("night_on"))),
-                ("🤖 CAPTCHA", _onoff(s.get("captcha_on"))),
-                ("🚨 Anti-raid", _onoff(s.get("raid_on"))),
-                ("📜 Rules", "Set" if s.get("rules") else "Not set"),
-                ("💬 Auto-replies", len(s.get("replies") or {})),
-                ("📝 Notes", len(s.get("notes") or {})),
-                ("🤝 Approved", len(s.get("approved") or {})),
-                ("📋 Log chat", "Set" if s.get("log_chat") else "Off"),
-                ("🧹 Clean service", _onoff(s.get("clean_service"))),
-                ("📩 DM alerts", _onoff(s.get("dm_alerts"))),
-                ("🌐 Language", s.get("lang", "en").upper()),
-            ], header=("Control", "Current setting"))
-            doc.text(f"{tr(s, 'admins_only')} Use the buttons below to tune this group.")
+                ("Shield", f"{_onoff(s.get('shield'))} · {kinds}"),
+                ("Warning policy", f"{s.get('warn_limit', 3)} → {s.get('warn_action', 'mute')}"),
+                ("Flood watch", f"{flood} → {s.get('flood_action', 'mute')}"),
+                ("Night mode", _onoff(s.get("night_on"))),
+                ("Join CAPTCHA", _onoff(s.get("captcha_on"))),
+                ("Anti-raid", _onoff(s.get("raid_on"))),
+                ("Blocked words / stickers", blocked_count),
+            ], header=("Control", "Current state"))
+            doc.h("👥", "Community")
+            doc.table([
+                ("Greetings", _onoff(s.get("greetings"))),
+                ("Rules", "Set" if s.get("rules") else "Not set"),
+                ("Approved members", len(s.get("approved") or [])),
+                ("Auto-replies", len(s.get("replies") or {})),
+                ("Saved notes", len(s.get("notes") or {})),
+            ], header=("Feature", "Status"))
+            doc.h("⚙️", "Tools & notifications")
+            doc.table([
+                ("Moderation log", "Set" if s.get("log_chat") else "Off"),
+                ("Clean service messages", _onoff(s.get("clean_service"))),
+                ("DM alerts", _onoff(s.get("dm_alerts"))),
+                ("Language", s.get("lang", "en").upper()),
+            ], header=("Tool", "Status"))
+            doc.text(f"{tr(s, 'admins_only')} Tap a category or quick toggle below to manage this group.")
         doc.footer("Changes apply to this group only. Access to Telegram controls depends on bot permissions.")
         return doc
 
@@ -486,13 +523,19 @@ class _BotHandlers:
         if page == "home":
             rows.extend([
                 [
+                    _btn("🚀 Setup guide", f"gw:{self.bot_id}:nav:setup", style="success"),
                     _btn("📖 Help", f"gw:{self.bot_id}:nav:help", style="primary"),
-                    _btn("✨ Features", f"gw:{self.bot_id}:nav:features", style="primary"),
                 ],
                 [
-                    _btn("📚 Browse commands", f"gw:{self.bot_id}:nav:commands", style="success"),
-                    _btn("ℹ️ About", f"gw:{self.bot_id}:nav:about", style="primary"),
+                    _btn("✨ Features", f"gw:{self.bot_id}:nav:features", style="primary"),
+                    _btn("📚 Browse commands", f"gw:{self.bot_id}:nav:commands", style="primary"),
                 ],
+                [_btn("ℹ️ About", f"gw:{self.bot_id}:nav:about", style="primary")],
+            ])
+        elif page == "setup":
+            rows.extend([
+                [_btn("📚 Browse commands", f"gw:{self.bot_id}:nav:commands", style="primary"),
+                 _btn("🛡 Feature guide", f"gw:{self.bot_id}:nav:features", style="primary")],
             ])
         elif page == "help":
             rows.append([
@@ -559,14 +602,56 @@ class _BotHandlers:
         return InlineKeyboardMarkup(rows)
 
     # ── moderation core ────────────────────────────────────────────
+    async def _moderation_card(self, message: Message, *, success: bool, action: str,
+                               target_id: int, label: str, reason: str = "",
+                               duration: str = "", detail: str = ""):
+        """Send a consistent rich result card for moderation commands."""
+        from core import rich
+        from core.rich import Doc
+
+        titles = {
+            "warn": "Warning issued", "unwarn": "Warnings cleared", "mute": "Member muted",
+            "tmute": "Member timed out", "unmute": "Member unmuted", "kick": "Member removed",
+            "ban": "Member banned", "tban": "Member temporarily banned", "unban": "Member unbanned",
+        }
+        title = titles.get(action, action.replace("_", " ").title())
+        doc = Doc("⚖️" if success else "🛡️", "Moderation update",
+                  "Completed" if success else "Needs attention")
+        if success:
+            doc.status("success", title, detail or f"{label} · {target_id}")
+        else:
+            doc.status("danger", "No action completed", detail or "Telegram did not apply the requested change.")
+        rows = [("Action", title), ("Member", f"{label} · {target_id}")]
+        if duration:
+            rows.append(("Duration", duration))
+        if reason:
+            rows.append(("Reason", reason))
+        doc.table(rows, header=("Details", "Value"))
+        if not success:
+            checks = [
+                "Check that I have the Telegram permission required for this action.",
+                "I cannot moderate another group administrator.",
+            ]
+            if action in ("tmute", "tban"):
+                checks.append("Use a duration such as 30m, 12h or 7d.")
+            doc.items(checks)
+        doc.footer("Changes apply only to this group. Use /commands for command examples.")
+        return await rich.reply(message, doc)
+
     async def _act(self, client: Client, message: Message, action: str):
         silent = action.startswith("s")
         base = action[1:] if silent and action != "sban" else action
         if action == "sban":
             base = "ban"
-        chat_id = chat_id
+        actor = message.from_user
+        if actor is None:
+            return await message.reply_text(
+                "🔒 <b>I couldn't verify who sent this command.</b> "
+                "Run moderation commands from your personal admin account.",
+                parse_mode=enums.ParseMode.HTML)
+        chat_id = int(message.chat.id)
         if message.chat.type == enums.ChatType.PRIVATE:
-            chat_id = self.connections.get(message.from_user.id)
+            chat_id = self.connections.get(actor.id)
             if chat_id is None:
                 return await message.reply_text(
                     "🔌 <b>Not connected.</b> Use /connect &lt;group_id&gt; first, then run "
@@ -583,11 +668,20 @@ class _BotHandlers:
             return await message.reply_text("🛡 That member is an admin — I won't act on them.")
         settings = await self.store.get_settings(self.bot_id, chat_id)
         duration = None
+        duration_label = ""
+        if base in ("tban", "tmute") and not rest:
+            example = "/tban 7d" if base == "tban" else "/tmute 30m"
+            return await message.reply_text(
+                f"⏱ <b>A duration is required.</b> Example: <code>{example}</code>.",
+                parse_mode=enums.ParseMode.HTML)
         if rest and base in ("tban", "tmute"):
-            duration = parse_duration(rest[0])
+            duration_label = rest[0]
+            duration = parse_duration(duration_label)
             if duration is None:
-                return await message.reply_text("⏱ Give a duration like <code>30m</code>, <code>12h</code> or <code>7d</code>.",
-                                                parse_mode=enums.ParseMode.HTML)
+                return await message.reply_text(
+                    "⏱ <b>That duration doesn't look right.</b> Use <code>30m</code>, "
+                    "<code>12h</code> or <code>7d</code> — for example, <code>/tmute 30m</code>.",
+                    parse_mode=enums.ParseMode.HTML)
             rest = rest[1:]
         reason = " ".join(rest)[:200]
         until = datetime.now(timezone.utc) + duration if duration else None
@@ -597,18 +691,31 @@ class _BotHandlers:
                 count, reached = await self.store.add_warn(
                     self.bot_id, chat_id, target_id, settings.get("warn_limit", 3))
                 if not reached:
+                    try:
+                        await self.store.log_action(self.bot_id, chat_id, "warn", target_id,
+                                                    actor.id, reason)
+                    except Exception:
+                        pass
+                    await self._notify_owner(client, message, "warn", target_id, label,
+                                             reason, chat_id=chat_id)
                     if not silent:
-                        await message.reply_text(
-                            f"⚠️ <b>{_esc(label)}</b> warned — {count}/{settings.get('warn_limit', 3)}."
-                            + (f"\n📝 {_esc(reason)}" if reason else ""),
-                            parse_mode=enums.ParseMode.HTML)
+                        await self._moderation_card(
+                            message, success=True, action="warn", target_id=target_id,
+                            label=label, reason=reason,
+                            detail=f"Warning {count} of {settings.get('warn_limit', 3)} issued.")
                     return
                 base = settings.get("warn_action", "mute")
                 note = "Warning limit reached."
             if base == "unwarn":
                 await self.store.reset_warns(self.bot_id, chat_id, target_id)
-                return await message.reply_text(f"✅ Warnings cleared for <b>{_esc(label)}</b>.",
-                                                parse_mode=enums.ParseMode.HTML)
+                try:
+                    await self.store.log_action(self.bot_id, chat_id, "unwarn", target_id,
+                                                actor.id, reason)
+                except Exception:
+                    pass
+                return await self._moderation_card(
+                    message, success=True, action="unwarn", target_id=target_id,
+                    label=label, reason=reason)
             if base in ("ban", "tban"):
                 await client.ban_chat_member(chat_id, target_id, until_date=until)
             elif base == "kick":
@@ -627,9 +734,12 @@ class _BotHandlers:
             else:
                 return await message.reply_text("Unknown action.")
         except Exception as exc:
-            return await message.reply_text(
-                f"❌ <b>Telegram refused that.</b>\n{_esc(str(exc)[:120])}",
-                parse_mode=enums.ParseMode.HTML)
+            log.info("moderation action %s failed in %s (%s)",
+                     base, chat_id, type(exc).__name__)
+            return await self._moderation_card(
+                message, success=False, action=base, target_id=target_id,
+                label=label, reason=reason,
+                detail="Telegram refused the action. Check my permissions and the target's status.")
         try:
             await client.send_reaction(message.chat.id, message.id,
                                        {"warn": "⚠️", "ban": "🔨", "tban": "🔨", "sban": "🔨",
@@ -648,12 +758,10 @@ class _BotHandlers:
             except Exception:
                 pass
             return
-        when = f" · {duration}" if duration else ""
-        await message.reply_text(
-            f"✅ <b>{_esc(base)}</b> → {_esc(label)}{when}."
-            + (f" {note}" if note else "")
-            + (f"\n📝 {_esc(reason)}" if reason else ""),
-            parse_mode=enums.ParseMode.HTML)
+        await self._moderation_card(
+            message, success=True, action=base, target_id=target_id,
+            label=label, reason=reason, duration=duration_label,
+            detail=note or f"Action applied to {label}.")
 
     async def _notify_owner(self, client: Client, message: Message, action: str,
                             target_id: int, label: str, reason: str = "",
@@ -704,7 +812,7 @@ class _BotHandlers:
             me = getattr(c, "me", None)
             username = getattr(me, "username", "") or ""
             from core import rich
-            await rich.reply(m, self._start_doc("home"),
+            await rich.reply(m, self._start_doc("home", getattr(m.from_user, "first_name", "")),
                              reply_markup=self._start_markup(username, "home"))
 
         @app.on_message(filters.private & filters.command("help"))

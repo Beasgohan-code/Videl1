@@ -199,6 +199,15 @@ in the moderation log.
 - Rich UI kit: heading bars plus aligned monospace `<pre>` tables.
   Settings home, /chatinfo, /whois, /locks, /stats and the start
   Help/About pages now render as clean tables under bold headings.
+- The private `/start` welcome is personalized, with an interactive
+  quick-setup guide, feature map and command center. Settings are grouped
+  into Protection, Community, and Tools/Notifications dashboard cards.
+  Start and settings keyboards use native button colors and registry-backed
+  custom emoji icons when supported, and fall back to Unicode labels.
+- Moderation results use consistent rich cards with action, member, duration
+  and reason details. Failure cards give permission checks without presenting
+  a failed action as successful. Every warning is logged; `/tban` and `/tmute`
+  require an explicit valid duration.
 - `/disable <command>` / `/enable <command>` / `/disabled`: per-group
   command disabling for members (a group -1 gate deletes the message
   and stops propagation; admins always bypass). Core commands

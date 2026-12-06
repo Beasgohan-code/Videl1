@@ -476,10 +476,15 @@ def test_group_worker_rich_start_pages_and_buttons(monkeypatch):
     monkeypatch.setattr(config, "SUPPORT_URL", "https://t.me/videl_support")
     monkeypatch.setattr(config, "UPDATES_URL", "https://t.me/videl_updates")
     handlers = _BotHandlers(bot_id=42, owner_id=777, store=None)
-    home = handlers._start_doc("home")
+    home = handlers._start_doc("home", "A <B & C>")
+    setup_doc = handlers._start_doc("setup")
     help_doc = handlers._start_doc("help")
     about = handlers._start_doc("about")
-    assert "Add me to a group" in home.classic() and "Tap Help" in home.classic()
+    assert "Add me to a group" in home.classic() and "Setup guide" in home.classic()
+    assert "Welcome, A &lt;B &amp; C&gt;!" in home.classic()
+    assert "Tap Setup guide" in home.classic()
+    assert setup_doc.title == "Quick setup"
+    assert "<ul>" in setup_doc.rich() and "<blockquote>" in setup_doc.rich()
     assert "registered commands" in help_doc.sub
     assert "/commands" in help_doc.rich()
     assert "Group Management clone" in about.title
@@ -487,9 +492,20 @@ def test_group_worker_rich_start_pages_and_buttons(monkeypatch):
     markup = handlers._start_markup("MyGroupBot")
     rows = markup.inline_keyboard
     assert rows[0][0].url == "https://t.me/MyGroupBot?startgroup=true"
+    from core import premium_icons
+    from core.ui import wzgram_markup
+    monkeypatch.setattr(premium_icons.config, "PREMIUM_BUTTON_ICONS", True)
+    monkeypatch.setattr(premium_icons.config, "PREMIUM_BUTTON_ICON_BOT_IDS", [42])
+    premium_start = wzgram_markup(markup, bot_id=42)
+    assert premium_start.inline_keyboard[0][0].icon_custom_emoji_id == premium_icons.emoji_id_for("➕")
+    assert premium_start.inline_keyboard[0][0].text == "Add me to your group"
     callbacks = [b.callback_data for row in rows for b in row if b.callback_data]
-    assert {"gw:42:nav:help", "gw:42:nav:about", "gw:42:nav:features",
-            "gw:42:nav:commands"}.issubset(set(callbacks))
+    assert {"gw:42:nav:setup", "gw:42:nav:help", "gw:42:nav:about",
+            "gw:42:nav:features", "gw:42:nav:commands"}.issubset(set(callbacks))
+    setup_markup = handlers._start_markup("MyGroupBot", "setup")
+    setup_callbacks = [b.callback_data for row in setup_markup.inline_keyboard
+                       for b in row if b.callback_data]
+    assert {"gw:42:nav:commands", "gw:42:nav:features", "gw:42:nav:home"}.issubset(set(setup_callbacks))
     assert not any(button.callback_data == "gw:42:nav:home"
                    for row in rows for button in row)
     help_markup = handlers._start_markup("MyGroupBot", "help")
@@ -637,6 +653,8 @@ def test_group_worker_rich_ui_tables_and_new_commands():
     handlers = _BotHandlers(bot_id=42, owner_id=1, store=None)
     main = handlers._settings_doc("main", default_settings(), "G").rich()
     assert "<table bordered striped>" in main and "Shield" in main and "Language" in main
+    assert main.count("<table bordered striped>") == 3
+    assert main.count("<h3>") == 3
     help_doc = handlers._start_doc("help")
     assert "<table bordered striped>" in help_doc.rich()
     from group_worker.handlers import _command_help_categories
