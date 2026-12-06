@@ -499,6 +499,8 @@ def test_group_worker_rich_start_pages_and_buttons(monkeypatch):
     assert "<blockquote>" in safety_commands.rich() and "<blockquote>" in about.rich()
     assert "/commands" in help_doc.rich()
     assert "Group Management clone" in about.title
+    language_doc = handlers._start_doc("language")
+    assert "<blockquote>" in language_doc.rich() and "/language hi" in language_doc.rich()
 
     markup = handlers._start_markup("MyGroupBot")
     rows = markup.inline_keyboard
@@ -511,12 +513,20 @@ def test_group_worker_rich_start_pages_and_buttons(monkeypatch):
     assert premium_start.inline_keyboard[0][0].icon_custom_emoji_id == premium_icons.emoji_id_for("➕")
     assert premium_start.inline_keyboard[0][0].text == "Add me to your group"
     callbacks = [b.callback_data for row in rows for b in row if b.callback_data]
-    assert {"gw:42:nav:setup", "gw:42:nav:help", "gw:42:nav:about",
-            "gw:42:nav:features", "gw:42:nav:commands"}.issubset(set(callbacks))
+    assert callbacks == ["gw:42:nav:language", "gw:42:nav:help"]
+    assert [button.text for button in rows[1]] == ["👑 Clone bot owner"]
+    assert [button.text for button in rows[2]] == ["💬 Support", "📢 Updates"]
+    assert [button.text for button in rows[3]] == ["🌐 Language", "📖 Help"]
+    assert rows[1][0].url == "tg://user?id=777"
     setup_markup = handlers._start_markup("MyGroupBot", "setup")
     setup_callbacks = [b.callback_data for row in setup_markup.inline_keyboard
                        for b in row if b.callback_data]
     assert {"gw:42:nav:commands", "gw:42:nav:features", "gw:42:nav:home"}.issubset(set(setup_callbacks))
+    language_markup = handlers._start_markup("MyGroupBot", "language", current_language="hi")
+    language_buttons = [button for row in language_markup.inline_keyboard for button in row]
+    language_callbacks = [button.callback_data for button in language_buttons if button.callback_data]
+    assert language_callbacks[:3] == ["gw:42:langset:en", "gw:42:langset:hi", "gw:42:langset:es"]
+    assert next(button for button in language_buttons if button.callback_data == "gw:42:langset:hi").style.name == "SUCCESS"
     assert not any(button.callback_data == "gw:42:nav:home"
                    for row in rows for button in row)
     help_markup = handlers._start_markup("MyGroupBot", "help")
@@ -577,6 +587,67 @@ def test_group_management_command_result_uses_status_card_and_blockquote(monkeyp
     rendered = captured["doc"].rich()
     assert "<blockquote>" in rendered and "Next step:" in rendered
     assert "<table bordered striped>" in rendered and "Group ID" in rendered
+
+
+def test_private_start_language_picker_changes_connected_group_setting(monkeypatch):
+    from pyrogram import enums
+    from tests.harness import FakeClient, FakeMsg, FakeQuery
+    from group_worker.handlers import _BotHandlers
+    from group_worker.logic import default_settings
+
+    class Store:
+        def __init__(self):
+            self.settings = default_settings()
+
+        async def get_settings(self, *_args):
+            return dict(self.settings)
+
+        async def update_settings(self, _bot_id, _chat_id, updates):
+            self.settings.update(updates)
+            return dict(self.settings)
+
+    class App:
+        def __init__(self):
+            self.callbacks = {}
+
+        def on_message(self, *_args, **_kwargs):
+            return lambda callback: callback
+
+        def on_callback_query(self, *_args, **_kwargs):
+            return lambda callback: self.callbacks.__setitem__(callback.__name__, callback) or callback
+
+    async def scenario():
+        store, app = Store(), App()
+        worker = _BotHandlers(bot_id=42, owner_id=777, store=store)
+        worker.connections[5] = -100123
+        worker.attach(app)
+        client = FakeClient()
+        client.members[(-100123, 5)] = enums.ChatMemberStatus.ADMINISTRATOR
+        captured = {}
+
+        async def capture_edit(message, doc, reply_markup=None):
+            captured.update(doc=doc, markup=reply_markup)
+            return message
+
+        from core import rich
+        monkeypatch.setattr(rich, "edit", capture_edit)
+        menu_message = FakeMsg("start", uid=5, chat_type=enums.ChatType.PRIVATE, chat_id=5, client=client)
+        query = FakeQuery("gw:42:nav:language", uid=5, message=menu_message)
+        await app.callbacks["_settings_cb"](client, query)
+        assert query.answers[-1] == (None, False)
+        assert "English selected" in captured["doc"].classic()
+        picker_callbacks = [button.callback_data for row in captured["markup"].inline_keyboard
+                            for button in row if button.callback_data]
+        assert [value for value in picker_callbacks if value.startswith("gw:42:langset:")] == [
+            "gw:42:langset:en", "gw:42:langset:hi", "gw:42:langset:es"]
+
+        query = FakeQuery("gw:42:langset:es", uid=5, message=menu_message)
+        await app.callbacks["_settings_cb"](client, query)
+        assert store.settings["lang"] == "es"
+        assert query.answers[-1] == ("Language set to Español ✅", False)
+        assert "Español selected" in captured["doc"].classic()
+
+    run(scenario())
 
 
 def test_group_worker_start_links_fail_closed_and_support_falls_back_to_owner(monkeypatch):

@@ -60,6 +60,7 @@ _ADMIN_STATUSES = (enums.ChatMemberStatus.OWNER, enums.ChatMemberStatus.ADMINIST
 
 _ON = "🟢"
 _OFF = "🔴"
+_LANGUAGE_LABELS = {"en": "English", "hi": "हिन्दी", "es": "Español"}
 
 
 def _esc(text) -> str:
@@ -329,6 +330,14 @@ class _BotHandlers:
                     .quote("<b>Safety tip:</b> Keep only the admin permissions your enabled features require. "
                            "The bot cannot enforce actions Telegram does not permit.")
                     .footer("Need a command? Tap Browse commands or send /commands in the bot chat."))
+        if page == "language":
+            return (Doc("🌐", "Group language", "Choose the language for this group's management UI")
+                    .status("info", "Language is per group", "It is not a personal account setting.")
+                    .items(["English · /language en", "हिन्दी · /language hi", "Español · /language es"])
+                    .quote("<b>To choose here:</b> Connect to a group with <code>/connect &lt;group_id&gt;</code>, "
+                           "then tap a language. Or run <code>/language en</code>, <code>/language hi</code> "
+                           "or <code>/language es</code> in the group.")
+                    .footer("Only group admins can change the language."))
         if page == "help":
             return (Doc("📖", "Help center", f"{len(GROUP_WORKER_COMMANDS)} commands · quick routes below")
                     .status("info", "What do you need?", "Choose a category or search /commands <word>.")
@@ -423,6 +432,19 @@ class _BotHandlers:
                     ("⚙️ Automation", "Flood controls, filters, federations and moderation logs"),
                 ], header=("Area", "Tools"))
                 .footer("Choose Setup guide for permissions, Help for a tour, or Browse commands to find a command."))
+
+    def _language_doc(self, current: str = "", chat_title: str = ""):
+        from core.rich import Doc
+
+        current = current if current in LANGUAGES else ""
+        if not current:
+            return self._start_doc("language")
+        label = _LANGUAGE_LABELS.get(current, current.upper())
+        return (Doc("🌐", "Group language", chat_title or "Current group preference")
+                .status("success", f"{label} selected", "Choose another language below to update this group.")
+                .items(["English · en", "हिन्दी · hi", "Español · es"])
+                .quote("<b>Scope:</b> This changes the group-level language setting. It does not translate member messages or change moderation rules.")
+                .footer("Only group admins can change this setting."))
 
     def _settings_doc(self, page: str, s: dict, chat_title: str = ""):
         from core.rich import Doc
@@ -528,7 +550,7 @@ class _BotHandlers:
         except (TypeError, ValueError):
             return ""
 
-    def _start_markup(self, bot_username: str, page: str = "home") -> InlineKeyboardMarkup:
+    def _start_markup(self, bot_username: str, page: str = "home", *, current_language: str = "") -> InlineKeyboardMarkup:
         import config
 
         username = (bot_username.strip().lstrip("@") if isinstance(bot_username, str) else "")
@@ -540,17 +562,17 @@ class _BotHandlers:
                               f"https://t.me/{username}?startgroup=true",
                               style="success", url=True)])
         if page == "home":
-            rows.extend([
-                [
-                    _btn("🚀 Setup guide", f"gw:{self.bot_id}:nav:setup", style="success"),
-                    _btn("📖 Help", f"gw:{self.bot_id}:nav:help", style="primary"),
-                ],
-                [
-                    _btn("✨ Features", f"gw:{self.bot_id}:nav:features", style="primary"),
-                    _btn("📚 Browse commands", f"gw:{self.bot_id}:nav:commands", style="primary"),
-                ],
-                [_btn("ℹ️ About", f"gw:{self.bot_id}:nav:about", style="primary")],
-            ])
+            # The home keyboard stays intentionally short and predictable.
+            pass
+        elif page == "language":
+            if current_language in LANGUAGES:
+                for code, label in _LANGUAGE_LABELS.items():
+                    selected = code == current_language
+                    rows.append([_btn(
+                        f"{'✅' if selected else '🌐'} {label}",
+                        f"gw:{self.bot_id}:langset:{code}",
+                        style="success" if selected else "primary",
+                    )])
         elif page == "setup":
             rows.extend([
                 [_btn("📚 Browse commands", f"gw:{self.bot_id}:nav:commands", style="primary"),
@@ -558,9 +580,10 @@ class _BotHandlers:
             ])
         elif page == "help":
             rows.append([
-                _btn("📚 Browse commands", f"gw:{self.bot_id}:nav:commands", style="success"),
-                _btn("✨ Feature guide", f"gw:{self.bot_id}:nav:features", style="primary"),
+                _btn("🚀 Setup guide", f"gw:{self.bot_id}:nav:setup", style="success"),
+                _btn("📚 Browse commands", f"gw:{self.bot_id}:nav:commands", style="primary"),
             ])
+            rows.append([_btn("✨ Feature guide", f"gw:{self.bot_id}:nav:features", style="primary")])
         elif page == "features":
             rows.append([
                 _btn("📚 Browse commands", f"gw:{self.bot_id}:nav:commands", style="success"),
@@ -603,21 +626,25 @@ class _BotHandlers:
                 if nav:
                     rows.append(nav)
                 rows.append([_btn("📚 All categories", f"gw:{self.bot_id}:nav:commands", style="primary")])
-        footer_actions = [_btn("👤 Owner", f"tg://user?id={self.owner_id}", url=True)]
-        if page != "home":
-            footer_actions.append(_btn("🏠 Home", f"gw:{self.bot_id}:nav:home"))
-        rows.append(footer_actions)
+        owner_button = _btn("👑 Clone bot owner", f"tg://user?id={self.owner_id}", url=True)
         support_url = (self._public_start_link(getattr(config, "SUPPORT_URL", ""))
                        or self._public_start_link(getattr(config, "CONTACT_URL", "")))
-        if support_url:
-            support_button = _btn("💬 Support", support_url, style="primary", url=True)
-        else:
-            support_button = _btn("💬 Support", f"tg://user?id={self.owner_id}", url=True)
-        links = [support_button]
+        support_button = (_btn("💬 Support", support_url, style="primary", url=True)
+                          if support_url else _btn("💬 Support", f"tg://user?id={self.owner_id}", url=True))
         updates_url = (self._public_start_link(getattr(config, "UPDATES_URL", ""))
                        or "https://github.com/Beasgohan-code/Videl1/releases")
-        links.append(_btn("📢 Updates", updates_url, style="primary", url=True))
-        rows.append(links)
+        updates_button = _btn("📢 Updates", updates_url, style="primary", url=True)
+        if page == "home":
+            rows.extend([
+                [owner_button],
+                [support_button, updates_button],
+                [_btn("🌐 Language", f"gw:{self.bot_id}:nav:language", style="primary"),
+                 _btn("📖 Help", f"gw:{self.bot_id}:nav:help", style="success")],
+            ])
+            return InlineKeyboardMarkup(rows)
+        footer_actions = [owner_button, _btn("🏠 Home", f"gw:{self.bot_id}:nav:home")]
+        rows.append(footer_actions)
+        rows.append([support_button, updates_button])
         return InlineKeyboardMarkup(rows)
 
     async def _management_card(self, message: Message, *, title: str, detail: str,
@@ -989,13 +1016,52 @@ class _BotHandlers:
                 page = parts[3] if len(parts) > 3 else "home"
                 me = getattr(c, "me", None)
                 username = getattr(me, "username", "") or ""
+                doc = self._start_doc(page)
+                current_language = ""
+                if page == "language" and q.message.chat.type == enums.ChatType.PRIVATE:
+                    connected_chat = self.connections.get(getattr(q.from_user, "id", None))
+                    if connected_chat is not None and q.from_user is not None:
+                        if await _is_admin(c, connected_chat, q.from_user.id):
+                            settings = await store.get_settings(bot_id, connected_chat)
+                            current_language = settings.get("lang") or "en"
+                            if current_language not in LANGUAGES:
+                                current_language = "en"
+                            doc = self._language_doc(current_language, str(connected_chat))
+                        else:
+                            self.connections.pop(q.from_user.id, None)
+                            await q.answer("Admin access could not be confirmed. Reconnect after restoring admin rights.",
+                                           show_alert=True)
+                            return
                 try:
                     from core import rich
-                    await rich.edit(q.message, self._start_doc(page),
-                                    reply_markup=self._start_markup(username, page))
+                    await rich.edit(q.message, doc,
+                                    reply_markup=self._start_markup(username, page,
+                                                                    current_language=current_language))
                 except Exception:
                     pass
                 return await q.answer()
+            if action == "langset":
+                language = parts[3] if len(parts) > 3 else ""
+                actor = getattr(q, "from_user", None)
+                msg = getattr(q, "message", None)
+                if (language not in LANGUAGES or actor is None or msg is None
+                        or getattr(getattr(msg, "chat", None), "type", None) != enums.ChatType.PRIVATE):
+                    return await q.answer("Open Language from the bot's private start menu.", show_alert=True)
+                connected_chat = self.connections.get(actor.id)
+                if connected_chat is None:
+                    return await q.answer("Connect to a group with /connect first.", show_alert=True)
+                if not await _is_admin(c, connected_chat, actor.id):
+                    self.connections.pop(actor.id, None)
+                    return await q.answer("Admin access could not be confirmed. Reconnect after restoring admin rights.",
+                                          show_alert=True)
+                settings = await store.update_settings(bot_id, connected_chat, {"lang": language})
+                me = getattr(c, "me", None)
+                username = getattr(me, "username", "") or ""
+                from core import rich
+                await rich.edit(msg, self._language_doc(settings.get("lang"), str(connected_chat)),
+                                reply_markup=self._start_markup(username, "language",
+                                                                current_language=settings.get("lang", "en")))
+                return await q.answer(f"Language set to {_LANGUAGE_LABELS[language]} ✅")
             if action == "rules":
                 try:
                     target_chat = int(parts[3])
