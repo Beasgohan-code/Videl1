@@ -285,6 +285,9 @@ async def render_settings(query_or_msg, user_id: int, edit: bool = True):
     text, kb = saver_settings_view(user_id, await db.check_premium(user_id))
     if edit:
         return await smart_edit(query_or_msg.message, text, kb)
+    client = getattr(query_or_msg, "_client", None)
+    if client is not None:
+        return await send_with_preview(client, query_or_msg.chat.id, text, kb, reply_to=query_or_msg.id)
     return await query_or_msg.reply_text(text, reply_markup=kb, parse_mode=HTML)
 
 

@@ -55,6 +55,11 @@ def _load_registry():
 
 REGISTRY, _IDS_BY_EMOJI = _load_registry()
 
+# Explicit visual substitutes for requested glyphs absent from the verified
+# catalog. Keep the source glyph as the text/Unicode fallback; only the premium
+# custom-emoji artwork uses the mapped catalog glyph's verified ID.
+_EMOJI_SUBSTITUTES = {"📜": "📋", "🧰": "🔧", "📥": "📤"}
+
 
 def _pattern_for_emoji(emoji: str) -> str:
     """Match emoji with optional presentation selectors seen across platforms."""
@@ -72,6 +77,9 @@ _EMOJI_FORMS: dict[str, str] = {}
 for _glyph in _IDS_BY_EMOJI:
     _EMOJI_FORMS[_glyph] = _glyph
     _EMOJI_FORMS[_glyph + "\ufe0f"] = _glyph
+for _source, _target in _EMOJI_SUBSTITUTES.items():
+    _EMOJI_FORMS[_source] = _source
+    _EMOJI_FORMS[_source + "\ufe0f"] = _source
 _EMOJI_RE = re.compile("|".join(
     _pattern_for_emoji(glyph)
     for glyph in sorted(_EMOJI_FORMS, key=len, reverse=True)
@@ -99,8 +107,12 @@ def reset_runtime():
 
 
 def emoji_id_for(emoji: str) -> str | None:
-    """Return the preferred catalog ID for a glyph, retaining all variants in REGISTRY."""
-    return next(iter(_IDS_BY_EMOJI.get(_normalize_emoji(emoji), ())), None)
+    """Return a verified catalog ID, using an explicit visual substitute if needed."""
+    glyph = _normalize_emoji(emoji)
+    ids = _IDS_BY_EMOJI.get(glyph, ())
+    if not ids and glyph in _EMOJI_SUBSTITUTES:
+        ids = _IDS_BY_EMOJI.get(_normalize_emoji(_EMOJI_SUBSTITUTES[glyph]), ())
+    return next(iter(ids), None)
 
 
 def label_without_icon(label: str, emoji_id) -> str:
@@ -117,8 +129,7 @@ def label_without_icon(label: str, emoji_id) -> str:
     if not match:
         return label
     glyph = match.group(0)
-    ids = _IDS_BY_EMOJI.get(_normalize_emoji(glyph), ())
-    if str(emoji_id) not in ids:
+    if str(emoji_id) != emoji_id_for(glyph):
         return label
     remainder = (label[:leading] + label[leading + len(glyph):]).strip()
     return remainder or label
@@ -132,6 +143,78 @@ def _render_text_segment(text: str) -> str:
             return glyph
         return f'<tg-emoji emoji-id="{emoji_id}">{glyph}</tg-emoji>'
     return _EMOJI_RE.sub(wrap, text)
+
+
+def _rich_text_parts(text: str, bot_id):
+    """Split a rich-message text value into plain strings and premium emoji entities."""
+    if not allowed_bot(bot_id):
+        return text
+    matches = list(_EMOJI_RE.finditer(text))
+    if not matches:
+        return text
+    from aiogram.types import RichTextCustomEmoji
+
+    parts = []
+    cursor = 0
+    changed = False
+    for match in matches:
+        glyph = match.group(0)
+        emoji_id = emoji_id_for(glyph)
+        if not emoji_id:
+            continue
+        if match.start() > cursor:
+            parts.append(text[cursor:match.start()])
+        parts.append(RichTextCustomEmoji(custom_emoji_id=emoji_id, alternative_text=glyph))
+        cursor = match.end()
+        changed = True
+    if not changed:
+        return text
+    if cursor < len(text):
+        parts.append(text[cursor:])
+    return parts
+
+
+def premiumize_rich_blocks(value, bot_id):
+    """Apply custom emoji entities recursively to Bot API rich-message block objects.
+
+    Rich-message ``sendRichMessage`` accepts custom emoji as ``RichTextCustomEmoji``
+    objects, not as HTML markup. Only rich-text fields are transformed; URLs,
+    callback data, styles, and other structural values remain untouched.
+    """
+    if not allowed_bot(bot_id):
+        return value
+    if isinstance(value, str):
+        return _rich_text_parts(value, bot_id)
+    if isinstance(value, list):
+        return [premiumize_rich_blocks(item, bot_id) for item in value]
+    if isinstance(value, tuple):
+        return tuple(premiumize_rich_blocks(item, bot_id) for item in value)
+
+    fields = getattr(type(value), "model_fields", None)
+    if not fields or not hasattr(value, "model_copy"):
+        return value
+    updates = {}
+    for name in fields:
+        current = getattr(value, name, None)
+        if name in ("text", "summary"):
+            transformed = premiumize_rich_blocks(current, bot_id)
+        elif name in ("blocks", "cells", "buttons", "items"):
+            transformed = premiumize_rich_blocks(current, bot_id)
+        else:
+            continue
+        if transformed is not current:
+            updates[name] = transformed
+    return value.model_copy(update=updates) if updates else value
+
+
+def has_premium_rich(value) -> bool:
+    """Whether a structured rich-message payload contains custom emoji entities."""
+    if type(value).__name__ == "RichTextCustomEmoji":
+        return True
+    if isinstance(value, (list, tuple)):
+        return any(has_premium_rich(item) for item in value)
+    fields = getattr(type(value), "model_fields", None)
+    return bool(fields and any(has_premium_rich(getattr(value, name, None)) for name in fields))
 
 
 class _PremiumHTML(HTMLParser):

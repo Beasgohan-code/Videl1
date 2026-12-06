@@ -21,5 +21,8 @@ plugin sends that bypass the shared UI and Bot API helpers are not rewritten.
 Fiona's semantic registry and emoji packs, plus the supplied News Emoji and
 Telegram iOS lists. Multiple IDs for a glyph are preserved; the renderer chooses
 a preferred ID, while retaining the other catalog entries. Telegram may still
-reject IDs or restrict where they render. Offline tests validate the registry,
+reject IDs or restrict where they render. For the exact glyphs 📜, 🧰, and 📥,
+which have no verified entries in this catalog, premium rendering intentionally
+uses the verified 📋, 🔧, and 📤 custom-emoji artwork respectively; Unicode
+fallbacks remain the original glyphs. Offline tests validate the registry,
 markup and fallback logic, not live eligibility or rendering.

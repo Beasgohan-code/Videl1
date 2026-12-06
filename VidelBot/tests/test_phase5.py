@@ -170,8 +170,20 @@ def test_rich_guide_blocks_and_fallback():
     rich = _j(s.last("SendRichMessage")["rich_message"])
     types_ = [b["type"] for b in rich["blocks"]]
     assert types_[0] == "heading" and "table" in types_ and "details" in types_ and types_[-1] == "footer"
+    assert "custom_emoji" in json.dumps(rich, ensure_ascii=False)
     table = next(b for b in rich["blocks"] if b["type"] == "table")
-    assert table["cells"][0][0]["is_header"] and "⭐ 100" in json.dumps(table, ensure_ascii=False)
+
+    def plain_rich_text(value):
+        if isinstance(value, dict):
+            if value.get("type") == "custom_emoji":
+                return value.get("alternative_text", "")
+            return "".join(plain_rich_text(part) for part in value.values())
+        if isinstance(value, list):
+            return "".join(plain_rich_text(part) for part in value)
+        return value if isinstance(value, str) else ""
+
+    assert table["cells"][0][0]["is_header"]
+    assert "⭐ 100" in plain_rich_text(table)
     no_botapi()
     c2 = FakeClient()
     run(guide_cmd(c2, FakeMsg("/guide", uid=5)))

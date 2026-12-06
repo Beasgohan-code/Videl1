@@ -563,15 +563,21 @@ async def send(client, chat_id: int, doc: Doc, reply_markup=None, reply_to: int 
         res = await send_with_preview(client, chat_id, doc.classic()[:4096], reply_markup=reply_markup,
                                       pic=doc.preview_url, reply_to=reply_to)
         return getattr(res, "id", None)
-    from core.ui import HTML, is_wzgram_client, link_preview_options, reply_parameters, wzgram_markup
+    from core.ui import HTML, _wzgram_markup_call, is_wzgram_client, link_preview_options, reply_parameters
     if is_wzgram_client(client):
-        m = await client.send_message(
-            chat_id,
-            doc.classic()[:4096],
-            reply_markup=wzgram_markup(reply_markup),
-            parse_mode=HTML,
-            link_preview_options=link_preview_options(is_disabled=True),
-            reply_parameters=reply_parameters(reply_to),
+        html_text = doc.classic()[:4096]
+        m = await _wzgram_markup_call(
+            client,
+            lambda kb, body: client.send_message(
+                chat_id,
+                body,
+                reply_markup=kb,
+                parse_mode=HTML,
+                link_preview_options=link_preview_options(is_disabled=True),
+                reply_parameters=reply_parameters(reply_to),
+            ),
+            reply_markup,
+            text=html_text,
         )
         return getattr(m, "id", None)
     m = await client.send_message(chat_id, doc.classic()[:4096], reply_markup=reply_markup, parse_mode=HTML,
@@ -629,14 +635,20 @@ async def reply(message, doc: Doc, reply_markup=None, quote: bool = False):
             reply_to=message.id if quote else None,
         )
         return getattr(res, "id", None)
-    from core.ui import HTML, is_wzgram_client, link_preview_options, wzgram_markup
+    from core.ui import HTML, _wzgram_markup_call, is_wzgram_client, link_preview_options
     if is_wzgram_client(client):
-        m = await message.reply_text(
-            doc.classic()[:4096],
-            reply_markup=wzgram_markup(reply_markup),
-            parse_mode=HTML,
-            link_preview_options=link_preview_options(is_disabled=True),
-            quote=quote,
+        html_text = doc.classic()[:4096]
+        m = await _wzgram_markup_call(
+            client,
+            lambda kb, body: message.reply_text(
+                body,
+                reply_markup=kb,
+                parse_mode=HTML,
+                link_preview_options=link_preview_options(is_disabled=True),
+                quote=quote,
+            ),
+            reply_markup,
+            text=html_text,
         )
         return getattr(m, "id", None)
     m = await message.reply_text(doc.classic()[:4096], reply_markup=reply_markup, parse_mode=HTML,

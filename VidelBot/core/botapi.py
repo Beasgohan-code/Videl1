@@ -330,7 +330,7 @@ def _premium_icon_rejected(error) -> bool:
     if not isinstance(error, TelegramBadRequest):
         return False
     text = str(error).lower()
-    custom_emoji_error = ("button_icon" in text or "custom emoji" in text
+    custom_emoji_error = ("button_icon" in text or "custom emoji" in text or "custom_emoji" in text
                           or "tg-emoji" in text or "emoji_id" in text)
     rejected = any(word in text for word in (
         "invalid", "not allowed", "forbidden", "not available", "premium",
@@ -348,7 +348,12 @@ async def _call_markup_with_fallback(factory, reply_markup, *, default=None, tex
         bot_id = int(BOT_TOKEN.split(":", 1)[0])
     except (TypeError, ValueError):
         bot_id = None
-    decorated_text = premium_icons.premiumize_html(text, bot_id) if text is not None else None
+    if isinstance(text, str):
+        decorated_text = premium_icons.premiumize_html(text, bot_id)
+    elif text is not None:
+        decorated_text = premium_icons.premiumize_rich_blocks(text, bot_id)
+    else:
+        decorated_text = None
 
     def operation(bot, markup, body):
         return factory(bot, markup, body) if text is not None else factory(bot, markup)
@@ -358,7 +363,10 @@ async def _call_markup_with_fallback(factory, reply_markup, *, default=None, tex
     except Exception as error:
         if "not modified" in str(error).lower():
             return True
-        has_premium = decorated != plain or premium_icons.has_premium_html(decorated_text)
+        text_has_premium = (premium_icons.has_premium_html(decorated_text)
+                            if isinstance(decorated_text, str)
+                            else premium_icons.has_premium_rich(decorated_text))
+        has_premium = decorated != plain or text_has_premium
         if has_premium and _premium_icon_rejected(error):
             premium_icons.mark_unsupported(bot_id)
             return await try_call(lambda b: operation(b, plain, text), default=default)
@@ -584,9 +592,9 @@ async def send_rich(chat_id: int, blocks: list, reply_markup=None) -> bool:
     if reply_markup is not None and plain is None:
         return False
     res = await _call_markup_with_fallback(
-        lambda b, kb: b.send_rich_message(
-            chat_id=chat_id, rich_message=at.InputRichMessage(blocks=blocks), reply_markup=kb),
-        reply_markup,
+        lambda b, kb, content: b.send_rich_message(
+            chat_id=chat_id, rich_message=at.InputRichMessage(blocks=content), reply_markup=kb),
+        reply_markup, text=blocks,
     )
     return res is not None
 

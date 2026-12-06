@@ -71,6 +71,82 @@ def test_icon_only_for_simple_actions(monkeypatch):
     assert premium_icons.icon_for(Button('Unknown', callback_data='ok'), 42) is None
 
 
+def test_requested_glyphs_use_verified_visual_substitutes_with_unicode_fallback(monkeypatch):
+    enable(monkeypatch)
+    requested = '📜🧰📥'
+    substitutes = {'📜': '📋', '🧰': '🔧', '📥': '📤'}
+    expected_ids = [premium_icons.emoji_id_for(substitute) for substitute in substitutes.values()]
+    assert all(expected_ids)
+    assert [premium_icons.emoji_id_for(glyph) for glyph in substitutes] == expected_ids
+    decorated = premium_icons.premiumize_html(requested, 42)
+    for glyph, emoji_id in zip(substitutes, expected_ids):
+        assert f'<tg-emoji emoji-id="{emoji_id}">{glyph}</tg-emoji>' in decorated
+    assert premium_icons.plain_html(decorated) == requested
+
+    from aiogram.types import InputRichBlockSectionHeading, RichTextCustomEmoji
+    block = InputRichBlockSectionHeading(text=requested, size=1)
+    rich_parts = premium_icons.premiumize_rich_blocks([block], 42)[0].text
+    custom_parts = [part for part in rich_parts if isinstance(part, RichTextCustomEmoji)]
+    assert [part.alternative_text for part in custom_parts] == list(substitutes)
+    assert [part.custom_emoji_id for part in custom_parts] == expected_ids
+
+
+def test_settings_panel_buttons_are_decorated_by_shared_markup_path(monkeypatch):
+    from saver.settings import saver_settings_view
+    from core.ui import wzgram_markup
+
+    enable(monkeypatch)
+    _, markup = saver_settings_view(5, False)
+    decorated = wzgram_markup(markup, bot_id=42)
+    buttons = [button for row in decorated.inline_keyboard for button in row]
+
+    # Registry-backed glyphs become custom button icons, with the glyph removed
+    # from the label to avoid displaying it twice.
+    assert buttons[1].icon_custom_emoji_id == premium_icons.emoji_id_for('📊')
+    assert buttons[1].text == 'Usage Stats'
+    assert buttons[2].icon_custom_emoji_id == premium_icons.emoji_id_for('🗑')
+    assert buttons[2].text == 'Dump Chat Settings'
+    assert all(button.icon_custom_emoji_id for button in buttons[1:])
+    # 📜 uses the verified 📋 artwork while the label keeps Unicode on fallback.
+    assert buttons[0].icon_custom_emoji_id == premium_icons.emoji_id_for('📋')
+    assert buttons[0].text == 'Command List'
+    assert all(button.icon_custom_emoji_id for button in buttons)
+
+
+def test_settings_command_sends_premium_markup_through_shared_sender(monkeypatch):
+    from types import SimpleNamespace
+    from core import menus, ui
+    from database.db import db
+    from tests.harness import FakeMsg, run
+
+    enable(monkeypatch)
+    captured = {}
+    class FakeWzgramClient:
+        me = SimpleNamespace(id=42)
+        async def send_message(self, chat_id, text, **kwargs):
+            captured.update(chat_id=chat_id, text=text, **kwargs)
+            return True
+
+    monkeypatch.setattr(db, 'is_user_exist', lambda uid: _async_value(True)())
+    monkeypatch.setattr(db, 'check_premium', lambda uid: _async_value(False)())
+    monkeypatch.setattr(ui, 'is_wzgram_client', lambda client: True)
+    client = FakeWzgramClient()
+    message = FakeMsg('/settings', uid=5, client=client)
+    run(menus.render_settings(message, 5, edit=False))
+    sent_markup = captured['reply_markup']
+    assert sent_markup.inline_keyboard[0][0].text == 'Command List'
+    assert sent_markup.inline_keyboard[0][0].icon_custom_emoji_id == premium_icons.emoji_id_for('📋')
+    assert sent_markup.inline_keyboard[1][0].text == 'Usage Stats'
+    assert sent_markup.inline_keyboard[1][0].icon_custom_emoji_id == premium_icons.emoji_id_for('📊')
+    assert sent_markup.inline_keyboard[1][0].callback_data == 'user_stats_btn'
+
+
+def _async_value(value):
+    async def result(*args, **kwargs):
+        return value
+    return result
+
+
 def test_retry_only_confirmed_emoji_bad_request(monkeypatch):
     from aiogram.exceptions import TelegramBadRequest, TelegramNetworkError
     enable(monkeypatch)
@@ -209,6 +285,55 @@ def test_shared_wzgram_send_decorates_body_and_falls_back(monkeypatch):
     assert calls[1][1] == "<b>✅ Ready</b>"
     assert calls[0][0].inline_keyboard[0][0].icon_custom_emoji_id
     assert calls[1][0].inline_keyboard[0][0].icon_custom_emoji_id is None
+
+
+def test_rich_doc_classic_fallback_still_decorates_body(monkeypatch):
+    from core import rich, ui
+    from core.rich import Doc
+    from tests.harness import FakeClient
+
+    enable(monkeypatch)
+    client = FakeClient()
+    client.me.id = 42
+    monkeypatch.setattr(botapi, "enabled", lambda: False)
+    monkeypatch.setattr(rich, "_wzgram_rich_enabled", lambda _client: False)
+    monkeypatch.setattr(ui, "is_wzgram_client", lambda _client: True)
+
+    assert harness.run(rich.send(client, 5, Doc("💎", "Guide")))
+    call = client.called("send_message")[-1]
+    assert "<tg-emoji" in call[1][1]
+
+
+def test_structured_rich_blocks_use_custom_emoji_and_fall_back(monkeypatch):
+    from aiogram.exceptions import TelegramBadRequest
+    from aiogram.types import InputRichBlockSectionHeading, RichTextCustomEmoji
+
+    enable(monkeypatch)
+    heading = InputRichBlockSectionHeading(text="💎 Videl · Guide", size=1)
+    decorated = premium_icons.premiumize_rich_blocks([heading], 42)
+    icon = decorated[0].text[0]
+    assert isinstance(icon, RichTextCustomEmoji)
+    assert icon.custom_emoji_id == premium_icons.emoji_id_for("💎")
+    assert icon.alternative_text == "💎"
+
+    calls = []
+
+    class FakeBot:
+        async def send_rich_message(self, **kwargs):
+            calls.append(kwargs["rich_message"].blocks)
+            if len(calls) == 1:
+                raise TelegramBadRequest(method=None, message="CUSTOM_EMOJI_INVALID")
+            return object()
+
+    async def call(factory):
+        return await factory(FakeBot())
+
+    monkeypatch.setattr(botapi, "enabled", lambda: True)
+    monkeypatch.setattr(botapi, "call", call)
+    assert harness.run(botapi.send_rich(5, [heading]))
+    assert isinstance(calls[0][0].text[0], RichTextCustomEmoji)
+    assert calls[1][0].text == "💎 Videl · Guide"
+    assert not premium_icons.allowed_bot(42)
 
 
 def test_text_custom_emoji_rejection_retries_plain_html(monkeypatch):

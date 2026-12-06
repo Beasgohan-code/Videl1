@@ -204,7 +204,7 @@ def _custom_icon_in_markup(markup) -> bool:
 
 def _premium_rejected(error) -> bool:
     text = str(error).lower()
-    custom_emoji_error = ("button_icon" in text or "custom emoji" in text
+    custom_emoji_error = ("button_icon" in text or "custom emoji" in text or "custom_emoji" in text
                           or "tg-emoji" in text or "emoji_id" in text)
     rejected = any(word in text for word in (
         "invalid", "not allowed", "not available", "forbidden", "premium",
