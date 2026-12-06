@@ -326,19 +326,21 @@ class _BotHandlers:
                            "The bot cannot enforce actions Telegram does not permit.")
                     .footer("Need a command? Tap Browse commands or send /commands in the bot chat."))
         if page == "help":
-            return (Doc("📖", "Help center", f"{len(GROUP_WORKER_COMMANDS)} registered commands")
-                    .text("Browse the complete command directory or get a quick feature tour. "
-                          "The directory is generated from the worker's registered commands, so it stays in sync.")
+            return (Doc("📖", "Help center", f"{len(GROUP_WORKER_COMMANDS)} commands · quick routes below")
+                    .status("info", "What do you need?", "Choose a category or search /commands <word>.")
                     .table([
-                        ("🛡 Moderation", "Warnings, timed actions, cleanup, pins and admin tools"),
-                        ("⚙️ Group care", "Settings, shields, rules, welcomes and command controls"),
-                        ("📝 Automation", "Notes, text/media filters, approvals and moderation logs"),
-                        ("🌐 Federations", "Shared bans and membership across groups"),
-                        ("✨ AniList", "Anime, manga, characters, airing and browse tools"),
+                        ("🛡 Safety & settings", "Content shield, join checks, locks and group controls"),
+                        ("⚖️ Moderation", "Warnings, timed actions, cleanup, pins and reports"),
+                        ("👋 Community", "Rules, welcomes, notes, filters and trusted members"),
+                        ("📋 Admin tools", "Management, logs, backups and group stats"),
+                        ("✨ AniList", "Read-only anime, manga, character and airing cards"),
                         ("🔌 Private tools", "Connect to a group and run approved admin commands by ID"),
-                    ], header=("Area", "What you can do"))
-                    .text("Use /commands for the full, paginated command list. Most group controls require admin rights.")
-                    .footer("Add the bot to your group, grant required permissions, then open /settings."))
+                    ], header=("Choose a section", "Includes"))
+                    .quote("<b>Quick start:</b> Add me to your group, grant only the admin rights you need, "
+                           "then run <code>/settings</code>. Settings are separate for every group.")
+                    .text("Browse all registered commands with <code>/commands</code>, or search by name: "
+                          "<code>/commands ban</code>, <code>/commands welcome</code>.")
+                    .footer("Need setup permissions? Tap Setup guide. Need an example? Search the command directory."))
         if page == "features":
             return (Doc("✨", "Feature guide", "Group protection, moderation and automation")
                     .table([
@@ -351,17 +353,21 @@ class _BotHandlers:
                         ("Federations", "Coordinate bans across groups that join the same federation."),
                         ("AniList", "Read-only anime/manga search and browse cards using the public AniList API."),
                     ], header=("Feature", "Summary"))
-                    .text("All settings are scoped to this clone and group. Enforcement depends on Telegram admin permissions.")
-                    .footer("Music voice-chat playback is not part of the Group worker. Use /commands for every command."))
+                    .quote("<b>Good to know:</b> Settings belong to this clone and group. Telegram permissions still "
+                           "decide whether an action can be enforced.")
+                    .footer("Browse exact syntax and access notes with /commands."))
         if page == "commands":
             categories = _command_help_categories()
             return (Doc("📚", "Command directory",
                         f"{len(GROUP_WORKER_COMMANDS)} commands · {len(categories)} categories")
-                    .text("Pick a category to explore, or search with <code>/commands ban</code>. "
-                          "Each list is built from the commands registered by this worker.")
+                    .text("Pick a section to browse. Search all names and descriptions with "
+                          "<code>/commands ban</code> or <code>/commands welcome</code>.")
                     .table([(title, f"{len(commands)} commands")
-                            for _, title, commands in categories], header=("Category", "Available"))
-                    .footer("Use /commands anytime to return to this directory."))
+                            for _, title, commands in categories], header=("Category", "Commands"))
+                    .quote("<b>Before you run a command:</b> Check its access note. Admin controls need "
+                           "group admin rights; timed actions accept values like <code>30m</code>, "
+                           "<code>12h</code> or <code>7d</code>.")
+                    .footer("Tap a category below. Use /commands any time to return here."))
         command_match = re.fullmatch(r"commands_([a-z_]+)", page or "")
         if command_match:
             categories = _command_help_categories()
@@ -372,8 +378,10 @@ class _BotHandlers:
                 rows = [(f"/{name}", description) for name, description in commands]
                 return (Doc("📚", title,
                             f"Category {index + 1} of {len(categories)} · {len(commands)} commands")
-                        .table(rows, header=("Command", "What it does"))
-                        .footer("Times use 30m, 12h, 7d or 2w. Check each command's access note before using it."))
+                        .table(rows, header=("Command", "Purpose & access"))
+                        .quote("<b>Tip:</b> Use <code>/commands &lt;word&gt;</code> to search this directory. "
+                               "Timed moderation accepts <code>30m</code>, <code>12h</code>, <code>7d</code> or <code>2w</code>.")
+                        .footer("Use the category buttons to move around, or /commands to see every section."))
         if page == "about":
             return (Doc("ℹ️", "About this Group Management clone", "A practical group safety assistant")
                     .text("A full group safety toolkit you can configure from buttons.")
@@ -387,7 +395,9 @@ class _BotHandlers:
                         ("🌐 Federations", "Shared bans across groups"),
                         ("📩 DM alerts", "Admin notifications with moderation actions"),
                     ], header=("Feature", "Overview"))
-                    .footer("Open /settings in your group to configure the bot."))
+                    .quote("<b>Built for group admins:</b> Each clone has its own settings and data. "
+                           "Telegram permissions remain the final authority for moderation.")
+                    .footer("Open /settings in your group to manage controls, or /commands to browse."))
         greeting = (f"👋 <b>Welcome, {_esc(first_name)}!</b> " if first_name else "👋 <b>Welcome!</b> ")
         return (Doc("🛡️", "Group Management",
                     f"Group safety · {len(GROUP_WORKER_COMMANDS)} commands · settings stay scoped to each group")
@@ -414,7 +424,8 @@ class _BotHandlers:
         from core.rich import Doc
 
         title = tr(s, "settings")
-        doc = Doc("⚙️", title, chat_title or "Group controls")
+        doc = (Doc("⚙️", title, chat_title or "Group controls")
+               .status("info", "Group management", "Changes are isolated to this group"))
         if page == "security":
             doc.h("🤖", "Security")
             doc.table([
@@ -493,7 +504,9 @@ class _BotHandlers:
                 ("Language", s.get("lang", "en").upper()),
             ], header=("Tool", "Status"))
             doc.text(f"{tr(s, 'admins_only')} Tap a category or quick toggle below to manage this group.")
-        doc.footer("Changes apply to this group only. Access to Telegram controls depends on bot permissions.")
+        doc.quote("<b>Admin note:</b> Changes apply to this group only. Some controls need specific "
+                  "Telegram admin rights; a setting cannot grant the bot permissions it does not have.")
+        doc.footer("Tap a section or quick toggle below to manage this group.")
         return doc
 
     @staticmethod
@@ -602,6 +615,21 @@ class _BotHandlers:
         links.append(_btn("📢 Updates", updates_url, style="primary", url=True))
         rows.append(links)
         return InlineKeyboardMarkup(rows)
+
+    async def _management_card(self, message: Message, *, title: str, detail: str,
+                               success: bool = True, next_step: str = "", rows=(), icon: str = "⚙️"):
+        """Consistent, block-quoted result card for setup and group-management commands."""
+        from core import rich
+        from core.rich import Doc
+
+        doc = Doc(icon, title, "Group management")
+        doc.status("success" if success else "warning", title, detail)
+        if rows:
+            doc.table(rows, header=("Item", "Details"))
+        if next_step:
+            doc.quote(f"<b>Next step:</b> {_esc(next_step)}")
+        doc.footer("Group controls are scoped to this clone. Telegram permissions still apply.")
+        return await rich.reply(message, doc)
 
     # ── moderation core ────────────────────────────────────────────
     async def _moderation_card(self, message: Message, *, success: bool, action: str,
@@ -831,46 +859,52 @@ class _BotHandlers:
             uid = m.from_user.id
             if cmd == "disconnect":
                 self.connections.pop(uid, None)
-                return await m.reply_text("🔌 Disconnected.", parse_mode=enums.ParseMode.HTML)
+                return await self._management_card(
+                    m, title="Group disconnected", detail="This private chat no longer controls a group.",
+                    icon="🔌", next_step="Use /connect <group_id> to link a group again.")
             if cmd == "connection":
                 chat_id = self.connections.get(uid)
-                return await m.reply_text(
-                    f"🔌 Connected to group <code>{chat_id}</code>." if chat_id
-                    else "🔌 Not connected. Use /connect &lt;group_id&gt;.",
-                    parse_mode=enums.ParseMode.HTML)
+                if chat_id:
+                    return await self._management_card(
+                        m, title="Connection active", detail="This private chat is linked to your group.",
+                        icon="🔌", rows=[("Group ID", chat_id)],
+                        next_step="Use /settings for a snapshot or /disconnect to unlink.")
+                return await self._management_card(
+                    m, title="No group connected", detail="Private moderation is not active yet.",
+                    success=False, icon="🔌", next_step="Send /connect -1001234567890 with your group's ID.")
             args = (m.command or [])[1:]
             if len(args) != 1 or not args[0].lstrip("-").isdigit():
-                return await m.reply_text(
-                    "Usage: <code>/connect -1001234567890</code>\n"
-                    "<i>Tip: open /settings in the group to see its ID, or forward a group message to @userinfobot-style tools.</i>",
-                    parse_mode=enums.ParseMode.HTML)
+                return await self._management_card(
+                    m, title="Connect a group", detail="A numeric group ID is required.",
+                    success=False, icon="🔌",
+                    next_step="Example: /connect -1001234567890. Find the ID with /id in the group.")
             chat_id = int(args[0])
             if not await _is_admin(c, chat_id, uid):
-                return await m.reply_text(
-                    "🔒 I couldn't confirm you're an admin there (make sure I'm in the group too).",
-                    parse_mode=enums.ParseMode.HTML)
+                return await self._management_card(
+                    m, title="Admin check failed", detail="I couldn't confirm you are an admin in that group.",
+                    success=False, icon="🔒", next_step="Make sure I'm in the group, then try again.")
             self.connections[uid] = chat_id
-            await m.reply_text(
-                f"🔌 <b>Connected to {chat_id}.</b>\n"
-                "Now moderation commands here act on that group (use user IDs): "
-                "/warn, /mute, /kick, /ban, /unwarn…\n"
-                "Check settings with /settings here · /disconnect to stop.",
-                parse_mode=enums.ParseMode.HTML)
+            await self._management_card(
+                m, title="Group connected", detail="Admin access confirmed for this private session.",
+                icon="🔌", rows=[("Group ID", chat_id)],
+                next_step="Run moderation commands here with member IDs. Use /settings for controls or /disconnect to unlink.")
 
         @app.on_message(filters.private & filters.command("settings"))
         async def _dm_settings(c, m: Message):
             chat_id = self.connections.get(m.from_user.id)
             if chat_id is None:
-                return await m.reply_text("🔌 Not connected. Use /connect &lt;group_id&gt; first.",
-                                          parse_mode=enums.ParseMode.HTML)
+                return await self._management_card(
+                    m, title="No group connected", detail="Open a private admin session first.",
+                    success=False, icon="🔌", next_step="Use /connect -1001234567890 with the group ID.")
             if not await _is_admin(c, chat_id, m.from_user.id):
                 self.connections.pop(m.from_user.id, None)
-                return await m.reply_text("🔒 You're no longer an admin there — disconnected.",
-                                          parse_mode=enums.ParseMode.HTML)
+                return await self._management_card(
+                    m, title="Connection cleared", detail="Your admin rights could not be confirmed, so I disconnected this session.",
+                    success=False, icon="🔒", next_step="Restore admin access in the group, then use /connect again.")
             s = await store.get_settings(bot_id, chat_id)
             from core import rich
             doc = self._settings_doc("main", s, str(chat_id))
-            doc.text("ℹ️ For interactive controls, open /settings in the group.")
+            doc.quote("<b>Interactive controls:</b> Open <code>/settings</code> in the group to change settings.")
             await rich.reply(m, doc)
 
         @app.on_message(filters.group & filters.command("help"))
@@ -897,10 +931,10 @@ class _BotHandlers:
                                for name, category, description in shown],
                               header=("Command", "Category · what it does"))
                     if len(results) > len(shown):
-                        doc.text(f"Showing the first {len(shown)} matches. Add another word to narrow the search.")
+                        doc.quote(f"<b>Showing {len(shown)} of {len(results)} matches.</b> Add another word to narrow the search.")
                 else:
-                    doc.text("No commands matched. Try a feature name such as <code>ban</code>, "
-                             "<code>welcome</code> or <code>anime</code>.")
+                    doc.status("empty", "No matching commands", "Try a command or feature name.")
+                    doc.quote("<b>Try:</b> <code>/commands ban</code>, <code>/commands welcome</code> or <code>/commands anime</code>.")
                 doc.footer("Use /commands to browse every category.")
                 return await rich.reply(m, doc,
                                         reply_markup=self._start_markup(username, "commands_search"))
@@ -912,25 +946,32 @@ class _BotHandlers:
         @app.on_message(filters.group & filters.command("antichannel"))
         async def _antichannel(c, m: Message):
             if m.from_user is None or not await _is_admin(c, m.chat.id, m.from_user.id):
-                return await m.reply_text("🔒 <b>Admins only.</b>", parse_mode=enums.ParseMode.HTML)
+                return await self._management_card(
+                    m, title="Admin rights required", detail="Only a group admin can change this control.",
+                    success=False, icon="🔒", next_step="Ask an admin to run /antichannel on or /antichannel off.")
             args = (m.command or [])[1:]
             settings = await store.get_settings(bot_id, m.chat.id)
             if len(args) > 1 or (args and args[0].lower() not in ("on", "off")):
-                return await m.reply_text("Use <code>/antichannel</code>, <code>/antichannel on</code> or <code>/antichannel off</code>.",
-                                          parse_mode=enums.ParseMode.HTML)
+                return await self._management_card(
+                    m, title="Anti-channel usage", detail="Choose whether external channel posts are removed.",
+                    success=False, icon="🛡️", next_step="Use /antichannel to toggle, or /antichannel on or /antichannel off.")
             enabled = (not bool(settings.get("anti_channel")) if not args
                        else args[0].lower() == "on")
             settings = await store.update_settings(bot_id, m.chat.id, {"anti_channel": enabled})
-            state = "enabled" if settings.get("anti_channel") else "disabled"
-            await m.reply_text(
-                f"🛡 <b>Anti-channel {state}.</b> The bot will try to remove external channel-profile posts. "
-                "Anonymous posts made as this group are exempt; deletion requires bot delete-message rights.",
-                parse_mode=enums.ParseMode.HTML)
+            enabled = bool(settings.get("anti_channel"))
+            await self._management_card(
+                m, title="Anti-channel updated",
+                detail="External channel-profile posts will be removed." if enabled
+                       else "External channel-profile posts will be allowed.",
+                success=True, icon="🛡️", rows=[("Anti-channel", "On" if enabled else "Off")],
+                next_step="Anonymous posts made as this group are exempt. Removing posts requires delete-message rights.")
 
         @app.on_message(filters.group & filters.command("settings"))
         async def _settings(c, m: Message):
-            if not await _is_admin(c, m.chat.id, m.from_user.id):
-                return await m.reply_text("🔒 <b>Admins only.</b>", parse_mode=enums.ParseMode.HTML)
+            if m.from_user is None or not await _is_admin(c, m.chat.id, m.from_user.id):
+                return await self._management_card(
+                    m, title="Admin rights required", detail="Only group admins can open management controls.",
+                    success=False, icon="🔒", next_step="Ask an admin to run /settings in this group.")
             s = await store.get_settings(bot_id, m.chat.id)
             from core import rich
             await rich.reply(m, self._settings_doc("main", s, m.chat.title or ""),

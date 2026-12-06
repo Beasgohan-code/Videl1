@@ -479,6 +479,9 @@ def test_group_worker_rich_start_pages_and_buttons(monkeypatch):
     home = handlers._start_doc("home", "A <B & C>")
     setup_doc = handlers._start_doc("setup")
     help_doc = handlers._start_doc("help")
+    features = handlers._start_doc("features")
+    commands = handlers._start_doc("commands")
+    safety_commands = handlers._start_doc("commands_safety")
     about = handlers._start_doc("about")
     home_text = home.classic()
     assert "Add me to a group" in home_text and "Setup guide" in home_text
@@ -490,7 +493,10 @@ def test_group_worker_rich_start_pages_and_buttons(monkeypatch):
     assert "Tap Setup guide" not in home_text
     assert setup_doc.title == "Quick setup"
     assert "<ul>" in setup_doc.rich() and "<blockquote>" in setup_doc.rich()
-    assert "registered commands" in help_doc.sub
+    assert "commands" in help_doc.sub
+    assert "<blockquote>" in help_doc.rich()
+    assert "<blockquote>" in features.rich() and "<blockquote>" in commands.rich()
+    assert "<blockquote>" in safety_commands.rich() and "<blockquote>" in about.rich()
     assert "/commands" in help_doc.rich()
     assert "Group Management clone" in about.title
 
@@ -541,9 +547,33 @@ def test_group_worker_start_and_settings_use_rich_docs_and_colored_buttons():
     assert "<h1>🛡️ Group Management</h1>" in home.rich()
     assert "<table bordered striped>" in help_doc.rich()
     assert settings.sub == "Garden group"
+    assert "<blockquote>" in settings.rich()
+    assert "Group management" in settings.classic()
     buttons = [button for row in handlers._settings_markup("main", default_settings()).inline_keyboard
                for button in row]
     assert buttons and all(button.style != ButtonStyle.DEFAULT for button in buttons)
+
+
+def test_group_management_command_result_uses_status_card_and_blockquote(monkeypatch):
+    from core import rich
+    from group_worker.handlers import _BotHandlers
+
+    captured = {}
+
+    async def capture(message, doc):
+        captured["doc"] = doc
+        return "sent"
+
+    monkeypatch.setattr(rich, "reply", capture)
+    handlers = _BotHandlers(bot_id=42, owner_id=777, store=None)
+    result = run(handlers._management_card(
+        object(), title="Group connected", detail="Admin access confirmed.",
+        rows=[("Group ID", -10042)], next_step="Use /settings to manage controls."))
+
+    assert result == "sent"
+    rendered = captured["doc"].rich()
+    assert "<blockquote>" in rendered and "Next step:" in rendered
+    assert "<table bordered striped>" in rendered and "Group ID" in rendered
 
 
 def test_group_worker_start_links_fail_closed_and_support_falls_back_to_owner(monkeypatch):
