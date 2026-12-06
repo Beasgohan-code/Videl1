@@ -104,21 +104,23 @@ def test_icon_only_for_simple_actions(monkeypatch):
 def test_requested_glyphs_use_verified_visual_substitutes_with_unicode_fallback(monkeypatch):
     enable(monkeypatch)
     requested = '📜🧰📥'
-    substitutes = {'📜': '📋', '🧰': '🔧', '📥': '📤'}
-    expected_ids = [premium_icons.emoji_id_for(substitute) for substitute in substitutes.values()]
-    assert all(expected_ids)
-    assert [premium_icons.emoji_id_for(glyph) for glyph in substitutes] == expected_ids
+    substitutes = {'📜': '📋', '🧰': '🔧'}
+    substitute_ids = [premium_icons.emoji_id_for(substitute) for substitute in substitutes.values()]
+    inbox_id = premium_icons.emoji_id_for('📥')
+    assert all(substitute_ids) and inbox_id
+    assert [premium_icons.emoji_id_for(glyph) for glyph in substitutes] == substitute_ids
     decorated = premium_icons.premiumize_html(requested, 42)
-    for glyph, emoji_id in zip(substitutes, expected_ids):
+    for glyph, emoji_id in zip(substitutes, substitute_ids):
         assert f'<tg-emoji emoji-id="{emoji_id}">{glyph}</tg-emoji>' in decorated
+    assert f'<tg-emoji emoji-id="{inbox_id}">📥</tg-emoji>' in decorated
     assert premium_icons.plain_html(decorated) == requested
 
     from aiogram.types import InputRichBlockSectionHeading, RichTextCustomEmoji
     block = InputRichBlockSectionHeading(text=requested, size=1)
     rich_parts = premium_icons.premiumize_rich_blocks([block], 42)[0].text
     custom_parts = [part for part in rich_parts if isinstance(part, RichTextCustomEmoji)]
-    assert [part.alternative_text for part in custom_parts] == list(substitutes)
-    assert [part.custom_emoji_id for part in custom_parts] == expected_ids
+    assert [part.alternative_text for part in custom_parts] == list(requested)
+    assert [part.custom_emoji_id for part in custom_parts] == [*substitute_ids, inbox_id]
 
 
 def test_settings_panel_buttons_are_decorated_by_shared_markup_path(monkeypatch):
@@ -289,8 +291,11 @@ def test_registry_contains_fiona_and_user_sources_and_valid_ids():
     assert {
         "fiona_registry", "fiona_custom_pack", "fiona_rijif", "fiona_summon",
         "fiona_nyxa", "news_emoji", "user_news_list", "user_telegram_ios_list",
+        "user_telegram_android_list",
     } <= sources
-    assert len(premium_icons.REGISTRY) == 857
+    assert len(premium_icons.REGISTRY) == 957
+    assert premium_icons.emoji_id_for("🍔") == "5875271289605722323"
+    assert premium_icons.emoji_id_for("🛜") == "5967432491684860012"
     assert all(record["id"].isascii() and record["id"].isdigit()
                and 0 < int(record["id"]) < 2**63 for record in premium_icons.REGISTRY)
 

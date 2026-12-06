@@ -21,12 +21,12 @@ forwarded source messages, and APIs that do not accept message entities remain
 unchanged. Low-level raw MTProto calls that bypass Pyrogram's text parser are
 outside the automatic hook.
 
-`VidelBot/core/premium_emoji_ids.json` includes 857 distinct source records from
-Fiona's semantic registry and emoji packs, plus the supplied News Emoji and
-Telegram iOS lists. Multiple IDs for a glyph are preserved; the renderer chooses
-a preferred ID, while retaining the other catalog entries. Telegram may still
-reject IDs or restrict where they render. For the exact glyphs 📜, 🧰, and 📥,
-which have no verified entries in this catalog, premium rendering intentionally
-uses the verified 📋, 🔧, and 📤 custom-emoji artwork respectively; Unicode
-fallbacks remain the original glyphs. Offline tests validate the registry,
-markup and fallback logic, not live eligibility or rendering.
+`VidelBot/core/premium_emoji_ids.json` includes 957 source records from Fiona's
+semantic registry and emoji packs, plus the supplied News Emoji and Telegram
+iOS and Android lists. Multiple IDs for a glyph are preserved; the renderer
+chooses a preferred ID, while retaining the other catalog entries. Telegram may still
+reject IDs or restrict where they render. The glyphs 📜 and 🧰 have no direct
+verified entries, so premium rendering uses verified 📋 and 🔧 artwork for them;
+Unicode fallback remains the original glyph. 📥 now has a directly supplied
+Telegram Android ID. Offline tests validate the registry, markup and fallback
+logic, not live eligibility or rendering.

@@ -25,17 +25,18 @@ def _normalize_emoji(value: str) -> str:
 
 def _load_registry():
     records = json.loads(_DATA_PATH.read_text(encoding="utf-8"))
-    # Prefer the exact News list supplied in the request, then its Telegram iOS
-    # list, then Fiona's larger registry and packs. Preserve every ID in records.
+    # Prefer the exact News list supplied in the request, then Telegram iOS
+    # and Android lists, then Fiona's larger registry and packs. Preserve every ID.
     priority = {
         "user_news_list": 0,
         "user_telegram_ios_list": 1,
-        "news_emoji": 2,
-        "fiona_registry": 3,
-        "fiona_custom_pack": 4,
-        "fiona_rijif": 5,
-        "fiona_summon": 6,
-        "fiona_nyxa": 7,
+        "user_telegram_android_list": 2,
+        "news_emoji": 3,
+        "fiona_registry": 4,
+        "fiona_custom_pack": 5,
+        "fiona_rijif": 6,
+        "fiona_summon": 7,
+        "fiona_nyxa": 8,
     }
     records.sort(key=lambda row: priority.get(row.get("source"), 99))
     by_emoji: dict[str, list[str]] = defaultdict(list)
@@ -58,7 +59,7 @@ REGISTRY, _IDS_BY_EMOJI = _load_registry()
 # Explicit visual substitutes for requested glyphs absent from the verified
 # catalog. Keep the source glyph as the text/Unicode fallback; only the premium
 # custom-emoji artwork uses the mapped catalog glyph's verified ID.
-_EMOJI_SUBSTITUTES = {"📜": "📋", "🧰": "🔧", "📥": "📤"}
+_EMOJI_SUBSTITUTES = {"📜": "📋", "🧰": "🔧"}
 
 
 def _pattern_for_emoji(emoji: str) -> str:
