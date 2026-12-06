@@ -9,25 +9,19 @@ import re
 
 from pyrogram import enums, filters
 from pyrogram.errors import MessageNotModified
-from pyrogram.types import InlineKeyboardMarkup
+from pyrogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 
 log = logging.getLogger(__name__)
 PAGES = {
     "home": (
         "<b>🛡 Group Management</b>\n"
-        "<i>Your group safety and community dashboard</i>\n\n"
-        "<blockquote>👋 Welcome! I help your admins manage moderation, messages, rules and group notes. "
-        "Choose a section below for examples, limits and the permissions each tool needs.</blockquote>\n"
-        "<b>🚀 Get started</b>\n"
-        "<b>1.</b> Add me to your group and grant only the admin rights you plan to use.\n"
-        "<b>2.</b> Run <code>/gcheck</code> there for a read-only snapshot of my permissions.\n"
-        "<b>3.</b> Send <code>/help</code> in the group whenever you need this guide.\n\n"
-        "<b>What I can help with</b>\n"
-        "🛡 Member moderation and warnings\n"
-        "📌 Message cleanup, pins and text filters\n"
-        "👋 Group rules and welcome messages\n"
-        "📝 Shared notes and setup checks\n\n"
-        "<i>Controls and permissions are group-specific. Telegram confirms each action when you use it.</i>"
+        "━━━━━━━━━━━━━━━━━━\n"
+        "A practical toolkit for your group. Choose a section below for commands and limits.\n\n"
+        "<b>Get started</b>\n"
+        "① Add this bot to your group and grant the rights you need.\n"
+        "② Run <code>/gcheck</code> in the group to inspect its current bot permissions.\n"
+        "③ Use <code>/help</code> in the group to return to this guide.\n\n"
+        "File Store commands and links are not served in this mode. Music voice-chat playback is unavailable."
     ),
     "moderate": (
         "<b>🛡 Moderation</b>\n━━━━━━━━━━━━━━━━━━\n"
@@ -83,49 +77,23 @@ PAGES = {
         "Run <code>/groupid</code> for the group ID.\n\n"
         "Telegram is the final authority: actor rights, target status, bot privacy, update delivery "
         "and permissions can change or prevent an action. A check cannot guarantee success.\n\n"
-        "Commands also accept a dot prefix, for example <code>.ban</code>.\n\n"
-        "<b>Profile scope:</b> this bot is running in Group Management mode. File Store link delivery and "
-        "Music voice-chat playback belong to separate clone profiles; automatic warning punishments and antiflood "
-        "are not enabled here."
+        "Commands also accept a dot prefix, for example <code>.ban</code>. "
+        "Music, automatic warning punishments, advanced filters and antiflood are not available in this worker yet."
     ),
 }
 BUTTONS = (("home", "🏠 Home"), ("moderate", "🛡 Moderation"), ("messages", "📌 Messages"),
-           ("welcome", "👋 Rules & welcomes"), ("notes", "📝 Notes"), ("setup", "🔎 Setup help"))
+           ("welcome", "👋 Welcome"), ("notes", "📝 Notes"), ("setup", "🔎 Setup"))
 _CALLBACK = re.compile(r"cgh:(home|moderate|messages|welcome|notes|setup)\Z", re.ASCII)
 
 
-_USERNAME = re.compile(r"[A-Za-z][A-Za-z0-9_]{4,31}\Z", re.ASCII)
-
-
-def keyboard(active, bot_username="", *, add_link=False):
-    """Compact, stateful menu; shared sender adds custom icons with Unicode fallback."""
-    from core.ui import styled_button
-
-    rows = []
-    username = str(bot_username or "").strip().lstrip("@")
-    if add_link and _USERNAME.fullmatch(username):
-        rows.append([styled_button("➕ Add to another group", style="success",
-                                   url=f"https://t.me/{username}?startgroup=true")])
-    buttons = [styled_button(label, style="success" if key == active else "primary",
-                             callback_data="cgh:" + key)
+def keyboard(active):
+    buttons = [InlineKeyboardButton(("• " if key == active else "") + label, callback_data="cgh:" + key)
                for key, label in BUTTONS]
-    rows.extend([buttons[:2], buttons[2:4], buttons[4:]])
-    return InlineKeyboardMarkup(rows)
+    return InlineKeyboardMarkup([buttons[:2], buttons[2:4], buttons[4:]])
 
 
 async def show_guide(message):
-    from core.ui import _wzgram_markup_call
-
-    client = getattr(message, "_client", None)
-    username = getattr(getattr(client, "me", None), "username", "") or ""
-    is_private = getattr(getattr(message, "chat", None), "type", None) == enums.ChatType.PRIVATE
-    return await _wzgram_markup_call(
-        client,
-        lambda markup, body: message.reply_text(body, parse_mode=enums.ParseMode.HTML,
-                                                 reply_markup=markup),
-        keyboard("home", username, add_link=is_private),
-        text=PAGES["home"],
-    )
+    return await message.reply_text(PAGES["home"], parse_mode=enums.ParseMode.HTML, reply_markup=keyboard("home"))
 
 
 async def guide_callback(client, query):
@@ -146,17 +114,8 @@ async def guide_callback(client, query):
             or type(actor_id) is not int or actor_id <= 0 or getattr(actor, "is_bot", False)):
         return await query.answer("This guide is unavailable here.", show_alert=True)
     page = match.group(1)
-    username = getattr(getattr(client, "me", None), "username", "") or ""
-    is_private = kind == enums.ChatType.PRIVATE
-    from core.ui import _wzgram_markup_call
     try:
-        await _wzgram_markup_call(
-            client,
-            lambda markup, body: msg.edit_text(body, parse_mode=enums.ParseMode.HTML,
-                                                reply_markup=markup),
-            keyboard(page, username, add_link=is_private),
-            text=PAGES[page],
-        )
+        await msg.edit_text(PAGES[page], parse_mode=enums.ParseMode.HTML, reply_markup=keyboard(page))
     except MessageNotModified:
         pass
     except Exception:
@@ -209,15 +168,7 @@ async def group_check(client, message):
             f"Group: <b>{group_type}</b>\nBot role: <b>{role}</b>\n\n{rows}\n\n{restriction}\n\n"
             "Read-only snapshot: actor and target rights, bot privacy and update delivery were not checked. "
             "Rights can change; Telegram decides each action. No settings were changed.")
-    from core.ui import _wzgram_markup_call
-    username = getattr(getattr(client, "me", None), "username", "") or ""
-    return await _wzgram_markup_call(
-        client,
-        lambda markup, body: message.reply_text(body, parse_mode=enums.ParseMode.HTML,
-                                                 reply_markup=markup),
-        keyboard("setup", username),
-        text=text,
-    )
+    return await message.reply_text(text, parse_mode=enums.ParseMode.HTML)
 
 
 def setup_group_ui(app):

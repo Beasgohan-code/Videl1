@@ -134,10 +134,7 @@ def test_group_runtime_is_exclusive_and_uses_fresh_profile(monkeypatch):
         await eng.start_worker(stale);app=eng.get_worker(4242);await asyncio.sleep(.05)
         c=WorkerClient({});m=Msg('/start something',uid=9,client=c)
         await _dispatch(app,c,m)
-        from core import premium_icons
-        welcome = premium_icons.plain_html(m.replies[-1])
-        assert 'Group Management' in welcome and 'Your group safety and community dashboard' in welcome
-        assert 'File Store commands' not in welcome
+        assert 'Group Management' in m.replies[-1] and 'File Store commands' in m.replies[-1]
         assert not c.fetched
         m=Msg('/genlink',uid=5,client=c);await _dispatch(app,c,m)
         assert not m.replies

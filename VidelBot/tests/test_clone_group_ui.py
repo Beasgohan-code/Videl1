@@ -48,42 +48,15 @@ def query_for(page='home', *, bot_id=4242, chat_type=enums.ChatType.PRIVATE, uid
     return q
 
 
-def plain(text):
-    from core import premium_icons
-    return premium_icons.plain_html(text)
-
-
-def test_start_and_group_help_show_navigable_ui(application, monkeypatch):
-    from core import premium_icons
-    monkeypatch.setattr(premium_icons.config, "PREMIUM_BUTTON_ICONS", True)
-    monkeypatch.setattr(premium_icons.config, "PREMIUM_BUTTON_ICON_BOT_IDS", [4242])
-
+def test_start_and_group_help_show_navigable_ui(application):
     async def go():
         c=RecordingClient()
-        private_start = CaptureMsg('/start')
-        group_help = CaptureMsg('/help', chat_type=enums.ChatType.SUPERGROUP, chat_id=-100)
-        private_start._client = c
-        group_help._client = c
-        for m in (private_start, group_help):
+        for m in (CaptureMsg('/start'), CaptureMsg('/help', chat_type=enums.ChatType.SUPERGROUP, chat_id=-100)):
             await _dispatch(application, c, m)
-            from core import premium_icons
-            text = premium_icons.plain_html(m.replies[-1])
-            assert 'Group Management' in text and 'Your group safety and community dashboard' in text
-            assert 'Get started' in text and 'Members' not in text
+            assert 'Group Management' in m.replies[-1] and 'File Store commands' in m.replies[-1]
             kb = m.reply_options[-1]['reply_markup']
-            buttons = [b for row in kb.inline_keyboard for b in row]
-            assert [b.callback_data for b in buttons if b.callback_data] == ['cgh:home', 'cgh:moderate', 'cgh:messages', 'cgh:welcome', 'cgh:notes', 'cgh:setup']
+            assert [b.callback_data for row in kb.inline_keyboard for b in row] == ['cgh:home', 'cgh:moderate', 'cgh:messages', 'cgh:welcome', 'cgh:notes', 'cgh:setup']
             assert m.reply_options[-1]['parse_mode'] == enums.ParseMode.HTML
-        add_buttons = [b for row in private_start.reply_options[-1]['reply_markup'].inline_keyboard for b in row if b.url]
-        assert add_buttons[0].url == 'https://t.me/CloneBot?startgroup=true'
-        assert add_buttons[0].icon_custom_emoji_id == premium_icons.emoji_id_for('➕')
-        assert add_buttons[0].text == 'Add to another group'
-        home_button = next(b for row in private_start.reply_options[-1]['reply_markup'].inline_keyboard
-                           for b in row if b.callback_data == 'cgh:home')
-        assert home_button.icon_custom_emoji_id == premium_icons.emoji_id_for('🏠')
-        assert home_button.text == 'Home'
-        assert not any(b.url for row in group_help.reply_options[-1]['reply_markup'].inline_keyboard for b in row)
-        assert not c.calls
         assert not c.calls
     run(go())
 
@@ -93,14 +66,10 @@ def test_real_callback_filters_navigate_static_pages(application, page):
     async def go():
         c=RecordingClient();q=query_for(page, chat_type=enums.ChatType.SUPERGROUP)
         assert await dispatch_callback(application, c, q)
-        from core import premium_icons
-        assert premium_icons.plain_html(q.message.edits[0]) == group_ui.PAGES[page]
+        assert q.message.edits == [group_ui.PAGES[page]]
         assert q.answers == [(None, False)]
         kb=q.message.edit_options[-1]['reply_markup']
-        buttons = [b for row in kb.inline_keyboard for b in row]
-        assert sum(b.style == enums.ButtonStyle.SUCCESS for b in buttons) == 1
-        assert [b.callback_data for b in buttons if b.callback_data] == [
-            'cgh:home', 'cgh:moderate', 'cgh:messages', 'cgh:welcome', 'cgh:notes', 'cgh:setup']
+        assert sum(b.text.startswith('• ') for row in kb.inline_keyboard for b in row) == 1
         assert not c.calls
     run(go())
 
@@ -138,7 +107,7 @@ def test_group_check_rights_and_no_mutating_calls(application):
         c=RecordingClient();c.members[4242]=admin(can_restrict_members=True, can_delete_messages=False,
                                                     can_pin_messages=None, can_change_info=True)
         m=group('/gcheck');await _dispatch(application,c,m)
-        out=plain(m.replies[-1])
+        out=m.replies[-1]
         assert 'Administrator' in out and 'Restrict members: ✅ Granted' in out
         assert 'Delete messages: ❌ Missing' in out and 'Pin messages: ❔ Unknown' in out
         assert 'actor and target rights' in out and 'No settings were changed' in out
@@ -146,11 +115,10 @@ def test_group_check_rights_and_no_mutating_calls(application):
         c.calls.clear();m=group('.gcheck');m.chat.type=enums.ChatType.GROUP
         c.members[4242]=status(enums.ChatMemberStatus.MEMBER)
         await _dispatch(application,c,m)
-        out=plain(m.replies[-1])
-        assert 'Basic group' in out and 'require a supergroup' in out
-        assert out.count('❌ Missing')==4
+        assert 'Basic group' in m.replies[-1] and 'require a supergroup' in m.replies[-1]
+        assert m.replies[-1].count('❌ Missing')==4
         c.calls.clear();c.members[4242]=status(enums.ChatMemberStatus.OWNER);m=group('/gcheck')
-        await _dispatch(application,c,m);assert plain(m.replies[-1]).count('✅ Granted')==4
+        await _dispatch(application,c,m);assert m.replies[-1].count('✅ Granted')==4
     run(go())
 
 
