@@ -101,7 +101,7 @@ def test_group_worker_uses_standard_commands_and_settings_ui():
                      "rules", "setrules", "filter", "mfilter", "stop", "filters", "stopall", "report",
                      "setwelcome", "setgoodbye", "save", "get", "notes", "clear", "whois",
                      "anime", "manga", "character", "gettags", "browse", "anisettings",
-                     "airing", "topanime", "antichannel"):
+                     "airing", "topanime", "antichannel", "grouphelp"):
         assert expected in names
 
     handlers = _BotHandlers(bot_id=42, owner_id=1, store=None)
@@ -243,7 +243,7 @@ def test_group_worker_no_plugin_style_commands_and_log_defaults():
     from group_worker.logic import default_settings
 
     names = [n for n, _ in GROUP_WORKER_COMMANDS]
-    assert not any(n.startswith("g") and n not in ("get", "gettags") for n in names), names
+    assert not any(n.startswith("g") and n not in ("get", "gettags", "grouphelp") for n in names), names
     assert "gsettings" not in names and "gban" not in names and "gcheck" not in names
     for cmd in ("setlog", "logchannel", "unsetlog"):
         assert cmd in names
@@ -546,7 +546,35 @@ def test_group_worker_rich_start_pages_and_buttons(monkeypatch):
     assert any("Updates" in label for label in labels)
 
 
+def test_interactive_group_management_guide_uses_registered_commands_and_safe_navigation():
+    from group_worker.handlers import _BotHandlers, _GROUP_HELP_SECTIONS
+    from group_worker.logic import NEVER_DISABLE
+
+    worker = _BotHandlers(bot_id=42, owner_id=777, store=None)
+    home = worker._group_help_doc()
+    assert "<blockquote>" in home.rich() and "matching Telegram rights" in home.classic()
+    home_markup = worker._group_help_markup()
+    home_callbacks = {button.callback_data for row in home_markup.inline_keyboard
+                      for button in row if button.callback_data}
+    assert home_callbacks == {f"gw:42:grouphelp:{slug}" for slug, _, _, _ in _GROUP_HELP_SECTIONS}
+    from core.rich import markup_ok, SAFE_CALLBACKS
+    assert markup_ok(home_markup)
+    assert not SAFE_CALLBACKS.match("gw:42:unsafe:action")
+    assert "grouphelp" in NEVER_DISABLE
+
+    for slug, _, _, _ in _GROUP_HELP_SECTIONS:
+        doc = worker._group_help_doc(slug)
+        markup = worker._group_help_markup(slug)
+        callbacks = {button.callback_data for row in markup.inline_keyboard for button in row if button.callback_data}
+        assert "<blockquote>" in doc.rich()
+        assert "<table bordered striped>" in doc.rich()
+        assert markup_ok(markup)
+        assert f"gw:42:grouphelp:home" in callbacks
+        assert "gw:42:nav:commands" in callbacks
+
+
 def test_group_worker_start_and_settings_use_rich_docs_and_colored_buttons():
+
     from group_worker.handlers import _BotHandlers
     from group_worker.logic import default_settings
     from pyrogram.enums import ButtonStyle
@@ -565,7 +593,8 @@ def test_group_worker_start_and_settings_use_rich_docs_and_colored_buttons():
     assert buttons and all(button.style != ButtonStyle.DEFAULT for button in buttons)
     callbacks = {button.callback_data for button in buttons if button.callback_data}
     assert {"gw:42:nav:commands_admin", "gw:42:nav:commands_logs",
-            "gw:42:nav:commands_automation", "gw:42:nav:commands"}.issubset(callbacks)
+            "gw:42:nav:commands_automation", "gw:42:nav:commands",
+            "gw:42:grouphelp:home"}.issubset(callbacks)
 
 
 def test_group_management_command_result_uses_status_card_and_blockquote(monkeypatch):
@@ -773,7 +802,7 @@ def test_group_worker_rich_ui_tables_and_new_commands():
     registered_names = [name for name, _ in GROUP_WORKER_COMMANDS]
     assert sorted(categorized_names) == sorted(registered_names)
     assert len(categorized_names) == len(set(categorized_names))
-    assert "91 commands" in handlers._start_doc("commands").sub
+    assert f"{len(GROUP_WORKER_COMMANDS)} commands" in handlers._start_doc("commands").sub
     from group_worker.handlers import _command_search_results
     search_matches = _command_search_results("/ban timed")
     assert any(name == "tban" for name, _, _ in search_matches)

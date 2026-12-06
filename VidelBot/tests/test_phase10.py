@@ -213,6 +213,37 @@ def test_home_keyboard_keeps_every_callback():
             "buy_premium", "refer_btn", "about_btn"} <= data
 
 
+def test_home_keyboard_has_the_requested_small_caps_actions_and_verified_emoji(monkeypatch):
+    import core.menus as menus
+    monkeypatch.setattr(menus, "OWNERS", [99])
+    monkeypatch.setattr(menus, "SUPPORT_ENABLED", True)
+    markup = menus.home_kb("en", "VidelBot")
+    buttons = [button for row in markup.inline_keyboard for button in row]
+    labels = {button.text for button in buttons}
+    assert {"➕ ᴀᴅᴅ ᴍᴇ", "💬 sᴜᴘᴘᴏʀᴛ", "❓ ʜᴇʟᴘ", "🌐 ʟᴀɴɢᴜᴀɢᴇ", "🤖 ᴅᴇᴠ"} <= labels
+    assert "https://t.me/VidelBot?startgroup=true" in {button.url for button in buttons if button.url}
+    assert "tg://user?id=99" in {button.url for button in buttons if button.url}
+    from core import premium_icons
+    for emoji in ("➕", "💬", "❓", "🌐", "🤖"):
+        assert premium_icons.emoji_id_for(emoji)
+
+
+def test_help_button_answers_and_opens_the_same_help_document(monkeypatch):
+    from core import rich
+    from core.menus import help_doc, menu_callbacks
+    edits = []
+
+    async def record_edit(message, doc, reply_markup=None):
+        edits.append((message, doc, reply_markup))
+
+    monkeypatch.setattr(rich, "edit", record_edit)
+    query = FakeQuery("help_btn")
+    run(menu_callbacks(FakeClient(), query))
+    assert query.answers and query.answers[0] == (None, False)
+    assert len(edits) == 1
+    assert edits[0][1].classic() == help_doc().classic()
+
+
 def test_start_sends_one_draft_and_no_typewriter_delay():
     import time
     from core.menus import start_cmd

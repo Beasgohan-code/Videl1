@@ -61,6 +61,13 @@ _ADMIN_STATUSES = (enums.ChatMemberStatus.OWNER, enums.ChatMemberStatus.ADMINIST
 _ON = "🟢"
 _OFF = "🔴"
 _LANGUAGE_LABELS = {"en": "English", "hi": "हिन्दी", "es": "Español"}
+_GROUP_HELP_SECTIONS = (
+    ("moderation", "⚖️ Moderation", "Warnings, timed actions, cleanup, pins and reports", ("moderation",)),
+    ("setup", "⚙️ Setup & community", "Group controls, rules, greetings, notes and replies", ("safety", "automation")),
+    ("safety", "🛡 Safety", "Content locks, blacklists, flood controls and join protection", ("safety",)),
+    ("utilities", "🧰 Admin utilities", "Team, logs, backups, stats, trust and federations",
+     ("admin", "logs", "trust", "federation", "private")),
+)
 
 
 def _esc(text) -> str:
@@ -298,6 +305,7 @@ class _BotHandlers:
              _button("📋 Logs & backups", callback_data=f"gw:{bot}:nav:commands_logs")],
             [_button("👋 Rules & automation", callback_data=f"gw:{bot}:nav:commands_automation"),
              _button("📚 All commands", callback_data=f"gw:{bot}:nav:commands")],
+            [_button("📖 Group management guide", callback_data=f"gw:{bot}:grouphelp:home")],
         ])
 
     def _settings_text(self, page: str, s: dict, chat_title: str = "") -> str:
@@ -353,6 +361,8 @@ class _BotHandlers:
                            "then run <code>/settings</code>. Settings are separate for every group.")
                     .text("Browse all registered commands with <code>/commands</code>, or search by name: "
                           "<code>/commands ban</code>, <code>/commands welcome</code>.")
+                    .quote("<b>In a group:</b> Send <code>/grouphelp</code> for a tap-through guide to moderation, "
+                           "safety, setup and admin utilities.")
                     .footer("Need setup permissions? Tap Setup guide. Need an example? Search the command directory."))
         if page == "features":
             return (Doc("✨", "Feature guide", "Group protection, moderation and automation")
@@ -445,6 +455,43 @@ class _BotHandlers:
                 .items(["English · en", "हिन्दी · hi", "Español · es"])
                 .quote("<b>Scope:</b> This changes the group-level language setting. It does not translate member messages or change moderation rules.")
                 .footer("Only group admins can change this setting."))
+
+    def _group_help_doc(self, section: str = "home"):
+        from core.rich import Doc
+
+        categories = {slug: (title, commands) for slug, title, commands in _command_help_categories()}
+        if section == "home":
+            return (Doc("🛡️", "Group management guide", "Quick paths for admins and moderators")
+                    .status("info", "Pick a tool", "Open a section to see its commands and access notes.")
+                    .quote("<b>Permission check:</b> Admin commands need the matching Telegram rights. "
+                           "The bot also needs its own required permissions for actions to succeed.")
+                    .table([(title, summary) for _, title, summary, _ in _GROUP_HELP_SECTIONS],
+                           header=("Section", "What you'll find"))
+                    .footer("Tap a section below. Use /commands to search the full command directory."))
+        spec = next((item for item in _GROUP_HELP_SECTIONS if item[0] == section), None)
+        if spec is None:
+            return self._group_help_doc("home")
+        _, title, summary, category_slugs = spec
+        rows = [(f"/{name}", description)
+                for slug in category_slugs
+                for name, description in categories.get(slug, ("", []))[1]]
+        return (Doc("🧰", title, summary)
+                .table(rows, header=("Command", "Purpose & access"))
+                .quote("<b>Before you act:</b> Confirm you have the right target and permissions. "
+                       "Telegram may reject actions when member roles or bot rights change.")
+                .footer("Use the buttons to go back or browse all commands with /commands."))
+
+    def _group_help_markup(self, section: str = "home") -> InlineKeyboardMarkup:
+        bot = self.bot_id
+        if section == "home":
+            buttons = [_btn(title, f"gw:{bot}:grouphelp:{slug}",
+                            style="danger" if slug == "moderation" else "primary")
+                       for slug, title, _, _ in _GROUP_HELP_SECTIONS]
+            rows = [buttons[:2], buttons[2:]]
+        else:
+            rows = [[_btn("⬅️ Back to guide", f"gw:{bot}:grouphelp:home", style="primary"),
+                     _btn("📚 All commands", f"gw:{bot}:nav:commands", style="success")]]
+        return InlineKeyboardMarkup(rows)
 
     def _settings_doc(self, page: str, s: dict, chat_title: str = ""):
         from core.rich import Doc
@@ -949,6 +996,12 @@ class _BotHandlers:
             await rich.reply(m, self._start_doc("help"),
                              reply_markup=self._start_markup(username, "help"))
 
+        @app.on_message(filters.group & filters.command("grouphelp"))
+        async def _grouphelp(c, m: Message):
+            from core import rich
+            await rich.reply(m, self._group_help_doc(),
+                             reply_markup=self._group_help_markup())
+
         @app.on_message((filters.private | filters.group) & filters.command("commands"))
         async def _commands(c, m: Message):
             me = getattr(c, "me", None)
@@ -1065,6 +1118,18 @@ class _BotHandlers:
                                 reply_markup=self._start_markup(username, "language",
                                                                 current_language=settings.get("lang", "en")))
                 return await q.answer(f"Language set to {_LANGUAGE_LABELS[language]} ✅")
+            if action == "grouphelp":
+                msg = getattr(q, "message", None)
+                section = parts[3] if len(parts) > 3 else "home"
+                allowed = {"home", *(slug for slug, _, _, _ in _GROUP_HELP_SECTIONS)}
+                chat = getattr(msg, "chat", None)
+                if (msg is None or getattr(chat, "type", None)
+                        not in (enums.ChatType.GROUP, enums.ChatType.SUPERGROUP) or section not in allowed):
+                    return await q.answer("Open the group guide in a group chat.", show_alert=True)
+                from core import rich
+                await rich.edit(msg, self._group_help_doc(section),
+                                reply_markup=self._group_help_markup(section))
+                return await q.answer()
             if action == "rules":
                 try:
                     target_chat = int(parts[3])
@@ -2569,6 +2634,7 @@ def attach_group_handlers(app: Client, *, bot_id: int, owner_id: int, store) -> 
 GROUP_WORKER_COMMANDS = [
     ("start", "About this group-management clone"),
     ("help", "Browse commands and features"),
+    ("grouphelp", "Interactive group-management guide"),
     ("commands", "Browse every command (paginated)"),
     ("anime", "Search AniList for anime"),
     ("manga", "Search AniList for manga"),
@@ -2662,7 +2728,7 @@ GROUP_WORKER_COMMANDS = [
 
 
 GROUP_WORKER_COMMAND_CATEGORIES = (
-    ("start", "🚀 Getting started", ("start", "help", "commands")),
+    ("start", "🚀 Getting started", ("start", "help", "grouphelp", "commands")),
     ("anilist", "✨ AniList", ("anime", "manga", "character", "gettags", "browse", "anisettings",
                                "airing", "topanime")),
     ("safety", "🛡 Safety & settings", ("settings", "antichannel", "cleaner", "blacklist", "addblacklist",

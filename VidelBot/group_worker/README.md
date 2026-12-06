@@ -18,10 +18,13 @@ codebase:
 - Settings and warns live in `group_worker_settings` /
   `group_worker_warns`, scoped by (clone bot, chat), so clones are
   isolated from each other and from File Store data.
-- Private `/start` and `/help`, group `/help`, interactive `/settings`, and
-  list/report screens (`/notes`, `/approved`, `/blacklist`, `/blsticker`,
-  `/whois`, `/locks`, `/chatinfo`, `/adminlist`, `/stats`, `/modlog`,
-  `/disabled`) use structured Rich UI with a classic HTML fallback. Buttons
+- Private `/start` and `/help`, group `/help` and `/grouphelp`, interactive
+  `/settings`, and list/report screens (`/notes`, `/approved`, `/blacklist`,
+  `/blsticker`, `/whois`, `/locks`, `/chatinfo`, `/adminlist`, `/stats`,
+  `/modlog`, `/disabled`) use structured Rich UI with a classic HTML fallback.
+  `/grouphelp` presents a tap-through guide to moderation, setup, safety and
+  admin utilities, with command details sourced from the worker's registered
+  command catalogue. Buttons
   use consistent success/primary/danger styles when supported. Start pages
   provide Add me, Help, Owner, Support, and Updates buttons. Support uses `SUPPORT_URL`
   then `CONTACT_URL`, with the clone owner as a fallback; Updates uses

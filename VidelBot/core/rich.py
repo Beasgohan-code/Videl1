@@ -66,7 +66,8 @@ SAFE_CALLBACKS = re.compile(
     r"(clmusic|startcfg|set_startmsg|set_startpic|set_botphoto|dashboard|"
     r"set_channel|auto_delete|toggle_permanent_link|fsub|shortener|admins|captioncfg|stats|"
     r"toggle_protect|transfer|restart_bot|banned_list|clone_settings|backup_bot|restore_bot|"
-    r"toggle_maint|clprofile|xtr|xan|confirm_delete|toggle_bot|rotate_tok)_[0-9]+)$"
+    r"toggle_maint|clprofile|xtr|xan|confirm_delete|toggle_bot|rotate_tok)_[0-9]+|"
+    r"gw:\d+:(?:nav:commands|grouphelp:(?:home|moderation|setup|safety|utilities)))$"
 )
 
 
