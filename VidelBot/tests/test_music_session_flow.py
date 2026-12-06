@@ -55,6 +55,12 @@ def test_session_helpers():
     assert mask_session("1234567890abcdef") == "123456…cdef"
 
 
+def test_result_markup_offers_dashboard_and_profile_review():
+    markup = music_session._result_markup(4242)
+    callbacks = {button.callback_data for row in markup.inline_keyboard for button in row}
+    assert callbacks == {"dashboard_4242", "clprofile_4242"}
+
+
 def test_prompt_offers_paste_and_create():
     async def go():
         await _bot()
@@ -62,6 +68,7 @@ def test_prompt_offers_paste_and_create():
         await music_session.music_prompt(FakeClient(), q)
         shown = " ".join(str(e) for e in q.message.edits + q.message.replies)
         assert "assistant account" in shown and "Paste" in shown
+        assert "invite users" in shown and "/play" in shown and "worker must be deployed" in shown
         assert 5 not in music_session.PENDING  # prompt alone starts no flow
 
     run(go())
@@ -155,6 +162,65 @@ def test_guided_login_flow_with_fake_client(monkeypatch):
         await music_session.music_session_message(FakeClient(), duplicate_code)
         assert duplicate_code.deleted is True
         assert any("not processed" in text.lower() for text in duplicate_code.replies)
+
+    run(go())
+
+
+def test_failed_code_send_disconnects_temporary_client_before_retry(monkeypatch):
+    class FakeLogin:
+        def __init__(self):
+            self.disconnected = False
+
+        async def connect(self):
+            pass
+
+        async def send_code(self, phone):
+            raise RuntimeError("Telegram rejected code request")
+
+        async def disconnect(self):
+            self.disconnected = True
+
+    login = FakeLogin()
+    monkeypatch.setattr(music_session, "_make_login_client", lambda: login)
+
+    async def go():
+        await _bot()
+        await music_session.music_session_action(FakeClient(), _query("clmsess_create_4242"))
+        phone = FakeMsg("+919876543210", uid=5)
+        await music_session.music_session_message(FakeClient(), phone)
+        assert phone.deleted is True
+        assert login.disconnected is True
+        assert music_session.PENDING[5]["step"] == "phone"
+        assert "login_client" not in music_session.PENDING[5]
+        assert 5 not in music_session.UNCERTAIN_LOGIN_CLIENTS
+        assert any("Couldn't send the code" in text for text in phone.replies)
+
+    run(go())
+
+
+def test_uncertain_cleanup_after_code_send_failure_closes_flow_and_blocks_retry(monkeypatch):
+    class FakeLogin:
+        async def connect(self):
+            pass
+
+        async def send_code(self, phone):
+            raise RuntimeError("send failed")
+
+        async def disconnect(self):
+            raise RuntimeError("disconnect uncertain")
+
+    login = FakeLogin()
+    monkeypatch.setattr(music_session, "_make_login_client", lambda: login)
+
+    async def go():
+        await _bot()
+        await music_session.music_session_action(FakeClient(), _query("clmsess_create_4242"))
+        phone = FakeMsg("+919876543210", uid=5)
+        await music_session.music_session_message(FakeClient(), phone)
+        assert 5 not in music_session.PENDING
+        assert 5 in music_session.UNCERTAIN_LOGIN_CLIENTS
+        assert music_session.EXPIRED_FLOW_MARKERS[5][0] == "phone"
+        assert any("cleanup could not be confirmed" in text for text in phone.replies)
 
     run(go())
 

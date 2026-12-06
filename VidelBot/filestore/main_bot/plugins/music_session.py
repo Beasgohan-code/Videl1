@@ -181,11 +181,14 @@ async def save_session_and_select(bot_id: int, owner_id: int, session: str) -> s
 
 
 _RESULT_TEXT = {
-    "saved": "✅ <b>Music mode is ready for this clone.</b>\n\nThe Music clone worker "
-             "will pick it up on its next sync (about 10 seconds) if that service is running. "
-             "The controller records desired state; the dedicated worker runs Music clones.",
-    "unchanged": "✅ This clone is already active in Music mode; the session was updated. "
-                 "The Music clone worker will refresh it on its next sync.",
+    "saved": "✅ <b>Music mode is ready — assistant session saved.</b>\n\n"
+             "Open the Music dashboard to review the worker report. Then add the clone bot to a group "
+             "as an admin with permission to invite users, start a voice chat, and send <code>/play &lt;song&gt;</code>.\n\n"
+             "The dedicated Music worker must be deployed and running. A fresh worker report is a local observation, "
+             "not proof that playback succeeded.",
+    "unchanged": "✅ <b>Assistant session updated.</b> Open the Music dashboard to review the worker report. "
+                 "A fresh report is a local observation, not proof that playback succeeded.",
+
     "stop_first": "⏸ Session saved, but the clone is running. Stop it first, then pick Music again.",
     "disabled": "⚠️ Profile switching is disabled by the operator right now. The session was saved.",
     "denied": "❌ Bot not found or access denied!",
@@ -207,6 +210,14 @@ def _prompt_markup(bot_id: int, has_saved: bool) -> Kb:
                  Btn("🤖 Create with main bot", callback_data=f"clmsess_create_{bot_id}")])
     rows.append([Btn("🔙 Profiles", callback_data=f"clprofile_{bot_id}")])
     return Kb(rows)
+
+
+def _result_markup(bot_id: int) -> Kb:
+    """Give every setup result a safe path back to owner-only controls."""
+    return Kb([
+        [Btn("🎵 Music dashboard", callback_data=f"dashboard_{bot_id}")],
+        [Btn("🧩 Clone profile", callback_data=f"clprofile_{bot_id}")],
+    ])
 
 
 @Client.on_callback_query(filters.regex(r"^clmusicstate_(\d+)_(on|off)$"))
@@ -256,6 +267,8 @@ async def music_prompt(client, query):
         + saved_line
         + "<b>📋 Paste</b> — send a Pyrogram session string you already have.\n"
           "<b>🤖 Create with main bot</b> — log in here with phone + OTP and I'll make one.\n\n"
+          "<b>After setup:</b> the Music worker must be deployed; add the clone bot to your group as an admin "
+          "with permission to invite users, start a voice chat, then use <code>/play &lt;song&gt;</code>.\n\n"
           "<i>🔒 Sessions are stored encrypted, never shared, and give full access to "
           "the assistant account — use a spare account you trust for this.</i>"
     )
@@ -283,7 +296,7 @@ async def _music_session_action_impl(client, query):
             return await query.answer("No saved session yet.", show_alert=True)
         result = await select_music_profile(bot_id, user_id)
         await smart_edit(query.message, _RESULT_TEXT.get(result, _RESULT_TEXT["changed"]),
-                         Kb([[Btn("🔙 Profiles", callback_data=f"clprofile_{bot_id}")]]))
+                         _result_markup(bot_id))
         return await query.answer()
     if len(PENDING) + len(UNCERTAIN_LOGIN_CLIENTS) >= MAX_PENDING_FLOWS:
         return await query.answer("Too many assistant setup flows are open right now. Try again shortly.",
@@ -331,7 +344,8 @@ async def _finish_flow(client, message, state: dict, session: str) -> None:
             "⚠️ Login cleanup could not be confirmed, so the assistant session was not saved. "
             "Retry after reconnecting the main bot.")
     result = await save_session_and_select(state["bot_id"], user_id, session)
-    await message.reply_text(_RESULT_TEXT.get(result, _RESULT_TEXT["changed"]))
+    await message.reply_text(_RESULT_TEXT.get(result, _RESULT_TEXT["changed"]),
+                             reply_markup=_result_markup(state["bot_id"]))
 
 
 async def _music_session_message_impl(client, message):
@@ -395,12 +409,21 @@ async def _music_session_message_impl(client, message):
         phone = text.replace(" ", "")
         if not phone.startswith("+") or not phone[1:].isdigit() or len(phone) < 8:
             return await message.reply_text("📱 Send the number with country code, e.g. +919876543210.")
+        login = None
         try:
             login = _make_login_client()
             await login.connect()
             sent = await login.send_code(phone)
         except Exception as exc:
             log.warning("music session login start failed: %s", type(exc).__name__)
+            if login is not None:
+                cleaned = await _drop_login_client({"user_id": user.id, "login_client": login})
+                if not cleaned:
+                    PENDING.pop(user.id, None)
+                    _mark_flow_expired(user.id, state)
+                    return await message.reply_text(
+                        "⚠️ Couldn't send the code and login cleanup could not be confirmed. "
+                        "This setup was closed; reconnect the main bot before retrying.")
             return await message.reply_text("❌ Couldn't send the code — check the number and try again, or /cancel.")
         state.update({"login_client": login, "phone": phone,
                       "phone_code_hash": sent.phone_code_hash, "step": "code"})
