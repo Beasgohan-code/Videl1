@@ -579,11 +579,15 @@ class _BotHandlers:
                  _btn("🛡 Feature guide", f"gw:{self.bot_id}:nav:features", style="primary")],
             ])
         elif page == "help":
-            rows.append([
-                _btn("🚀 Setup guide", f"gw:{self.bot_id}:nav:setup", style="success"),
-                _btn("📚 Browse commands", f"gw:{self.bot_id}:nav:commands", style="primary"),
+            rows.extend([
+                [_btn("🚀 Setup guide", f"gw:{self.bot_id}:nav:setup", style="success"),
+                 _btn("🛡 Safety & settings", f"gw:{self.bot_id}:nav:commands_safety", style="primary")],
+                [_btn("⚖️ Moderation", f"gw:{self.bot_id}:nav:commands_moderation", style="danger"),
+                 _btn("👋 Community", f"gw:{self.bot_id}:nav:commands_automation", style="primary")],
+                [_btn("👑 Admin tools", f"gw:{self.bot_id}:nav:commands_admin", style="primary"),
+                 _btn("📚 All commands", f"gw:{self.bot_id}:nav:commands", style="success")],
+                [_btn("✨ Feature guide", f"gw:{self.bot_id}:nav:features", style="primary")],
             ])
-            rows.append([_btn("✨ Feature guide", f"gw:{self.bot_id}:nav:features", style="primary")])
         elif page == "features":
             rows.append([
                 _btn("📚 Browse commands", f"gw:{self.bot_id}:nav:commands", style="success"),
@@ -636,10 +640,9 @@ class _BotHandlers:
         updates_button = _btn("📢 Updates", updates_url, style="primary", url=True)
         if page == "home":
             rows.extend([
-                [owner_button],
                 [support_button, updates_button],
-                [_btn("🌐 Language", f"gw:{self.bot_id}:nav:language", style="primary"),
-                 _btn("📖 Help", f"gw:{self.bot_id}:nav:help", style="success")],
+                [_btn("🌐 Language", f"gw:{self.bot_id}:nav:language", style="primary")],
+                [owner_button, _btn("📖 Help", f"gw:{self.bot_id}:nav:help", style="success")],
             ])
             return InlineKeyboardMarkup(rows)
         footer_actions = [owner_button, _btn("🏠 Home", f"gw:{self.bot_id}:nav:home")]

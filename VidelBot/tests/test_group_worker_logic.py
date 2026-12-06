@@ -514,10 +514,10 @@ def test_group_worker_rich_start_pages_and_buttons(monkeypatch):
     assert premium_start.inline_keyboard[0][0].text == "Add me to your group"
     callbacks = [b.callback_data for row in rows for b in row if b.callback_data]
     assert callbacks == ["gw:42:nav:language", "gw:42:nav:help"]
-    assert [button.text for button in rows[1]] == ["👑 Clone bot owner"]
-    assert [button.text for button in rows[2]] == ["💬 Support", "📢 Updates"]
-    assert [button.text for button in rows[3]] == ["🌐 Language", "📖 Help"]
-    assert rows[1][0].url == "tg://user?id=777"
+    assert [button.text for button in rows[1]] == ["💬 Support", "📢 Updates"]
+    assert [button.text for button in rows[2]] == ["🌐 Language"]
+    assert [button.text for button in rows[3]] == ["👑 Clone bot owner", "📖 Help"]
+    assert rows[3][0].url == "tg://user?id=777"
     setup_markup = handlers._start_markup("MyGroupBot", "setup")
     setup_callbacks = [b.callback_data for row in setup_markup.inline_keyboard
                        for b in row if b.callback_data]
@@ -532,7 +532,8 @@ def test_group_worker_rich_start_pages_and_buttons(monkeypatch):
     help_markup = handlers._start_markup("MyGroupBot", "help")
     help_callbacks = [b.callback_data for row in help_markup.inline_keyboard
                       for b in row if b.callback_data]
-    assert "gw:42:nav:features" in help_callbacks
+    assert {"gw:42:nav:features", "gw:42:nav:commands_safety", "gw:42:nav:commands_moderation",
+            "gw:42:nav:commands_automation", "gw:42:nav:commands_admin"}.issubset(set(help_callbacks))
     assert any("commands" in button.text.lower()
                for row in help_markup.inline_keyboard for button in row)
     assert "/commands" in handlers._start_doc("help").rich()
