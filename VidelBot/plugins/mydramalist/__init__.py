@@ -1,1 +1,0 @@
-"""MyDramaList modular plugin."""

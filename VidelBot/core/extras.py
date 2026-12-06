@@ -92,7 +92,7 @@ def guide_blocks(bot_username: str) -> list:
                     "Force-sub, auto-delete, shortener, custom start & caption",
                     "Backup / restore, maintenance mode, transfer ownership")]),
         at.InputRichBlockDetails(summary="🧩 Rich tools & plugins", blocks=[
-            bullets("/imdb · /anime · /mdl – rich movie, anime & drama cards",
+            bullets("/anime · /manga · /character – AniList cards and tabs",
                     "/mediainfo – reply to media or pass a direct HTTP link",
                     "/checklist – interactive task checklists")]),
     ]
@@ -132,7 +132,7 @@ def guide_doc(bot_username: str) -> Doc:
         "Send any t.me link – Videl saves the post (or /batch for many)",
         "Send a video – pick an encoder preset",
         "/clone – create your own FileStore bot",
-        "/imdb · /anime · /mdl · /checklist – rich search & task tools",
+        "/anime · /manga · /character · /checklist – rich search & task tools",
     ])
     if STARS_PLANS or SUBSCRIPTION_STARS > 0:
         rows = [(_label(d), f"⭐ {s}") for d, s in STARS_PLANS]

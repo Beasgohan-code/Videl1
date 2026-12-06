@@ -135,7 +135,8 @@ def test_guard_rate_limit_and_cancellation_release_inflight():
 def test_real_plugin_loader_registers_priority_handlers():
     import run as app_run
     from core import fsub
-    from plugins.group_mod import plugin as group_mod
+    from core.plugin_manager import plugin_manager
+    plugin_manager.set_plugins_dir("plugins")
     class Registry:
         def __init__(self): self.added = []
         def add_handler(self, handler, group): self.added.append((handler, group))
@@ -146,7 +147,7 @@ def test_real_plugin_loader_registers_priority_handlers():
     assert by_callback[modes.guardian_manual_queue] == -10
     assert by_callback[modes.guardian_check] == 0
     assert by_callback[fsub.record_join_request] == 0
-    assert by_callback[group_mod.group_join_request_handler] == 4
+    assert set(plugin_manager.discover()) == {"anilist", "widget"}
     assert not app_run.boot_import_errors
 
 

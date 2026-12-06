@@ -213,6 +213,20 @@ def _premium_rejected(error) -> bool:
     return custom_emoji_error and rejected
 
 
+async def _premium_html_call(client, operation, text: str):
+    """Apply registered emoji on any HTML transport, retrying the original Unicode HTML if rejected."""
+    from core import premium_icons as premium
+    bot_id = getattr(getattr(client, "me", None), "id", None)
+    decorated = premium.premiumize_html(text, bot_id)
+    try:
+        return await operation(decorated)
+    except Exception as error:
+        if not premium.has_premium_html(decorated) or not _premium_rejected(error):
+            raise
+        premium.mark_unsupported(bot_id)
+        return await operation(premium.plain_html(text))
+
+
 async def _wzgram_markup_call(client, operation, markup, *, text=None):
     """Send/edit decorated text and buttons; retry with Unicode only on rejection."""
     from core import premium_icons as premium
@@ -237,7 +251,8 @@ async def _wzgram_markup_call(client, operation, markup, *, text=None):
             raise
         premium.mark_unsupported(bot_id)
         plain = wzgram_markup(markup, bot_id=bot_id, premium_icons=False)
-        return await invoke(plain, text)
+        plain_text = premium.plain_html(text) if text is not None else None
+        return await invoke(plain, plain_text)
 
 
 def contact_row(label: str = "📞 Contact Admin"):
@@ -405,20 +420,21 @@ async def send_with_preview(client, chat_id: int, text: str, reply_markup=None, 
             )
     if pic:
         try:
-            return await client.send_web_page(
-                chat_id, url=pic, text=text, parse_mode=HTML, large_media=True, invert_media=True,
+            return await _premium_html_call(client, lambda body: client.send_web_page(
+                chat_id, url=pic, text=body, parse_mode=HTML, large_media=True, invert_media=True,
                 reply_to_message_id=reply_to, message_effect_id=effect_id, reply_markup=reply_markup,
-            )
+            ), text)
         except Exception as e:
             log.debug(f"send_web_page failed ({e}), falling back to plain text")
     try:
-        return await client.send_message(
-            chat_id, text, parse_mode=HTML, disable_web_page_preview=True, reply_to_message_id=reply_to,
+        return await _premium_html_call(client, lambda body: client.send_message(
+            chat_id, body, parse_mode=HTML, disable_web_page_preview=True, reply_to_message_id=reply_to,
             message_effect_id=effect_id, reply_markup=reply_markup,
-        )
+        ), text)
     except Exception:
-        return await client.send_message(chat_id, text, parse_mode=HTML, disable_web_page_preview=True,
-                                         reply_to_message_id=reply_to, reply_markup=reply_markup)
+        return await _premium_html_call(client, lambda body: client.send_message(
+            chat_id, body, parse_mode=HTML, disable_web_page_preview=True,
+            reply_to_message_id=reply_to, reply_markup=reply_markup), text)
 
 
 async def edit_with_preview(client, message, text: str, reply_markup=None, pic: str = ""):
@@ -497,8 +513,9 @@ async def smart_edit(message, text: str, reply_markup=None, preview: bool = Fals
                         reply_markup, text=text,
                     )
                 else:
-                    new = await message.reply_text(text, reply_markup=kb, parse_mode=HTML,
-                                                   disable_web_page_preview=not preview, quote=False)
+                    new = await _premium_html_call(client, lambda body: message.reply_text(
+                        body, reply_markup=kb, parse_mode=HTML,
+                        disable_web_page_preview=not preview, quote=False), text)
                 try:
                     await message.delete()
                 except Exception:
@@ -512,8 +529,8 @@ async def smart_edit(message, text: str, reply_markup=None, preview: bool = Fals
                         link_preview_options=link_preview_options(is_disabled=not preview)),
                     reply_markup, text=text,
                 )
-            return await message.edit_text(text, reply_markup=kb, parse_mode=HTML,
-                                           disable_web_page_preview=not preview)
+            return await _premium_html_call(client, lambda body: message.edit_text(
+                body, reply_markup=kb, parse_mode=HTML, disable_web_page_preview=not preview), text)
         if len(text) <= 1024:
             if is_wzgram_client(client):
                 return await _wzgram_markup_call(
@@ -521,7 +538,8 @@ async def smart_edit(message, text: str, reply_markup=None, preview: bool = Fals
                     lambda kb, body: message.edit_caption(body, reply_markup=kb, parse_mode=HTML),
                     reply_markup, text=text,
                 )
-            return await message.edit_caption(text, reply_markup=reply_markup, parse_mode=HTML)
+            return await _premium_html_call(client, lambda body: message.edit_caption(
+                body, reply_markup=reply_markup, parse_mode=HTML), text)
         kb = reply_markup
         if is_wzgram_client(client):
             new = await _wzgram_markup_call(
@@ -533,8 +551,9 @@ async def smart_edit(message, text: str, reply_markup=None, preview: bool = Fals
                 reply_markup, text=text,
             )
         else:
-            new = await message.reply_text(text, reply_markup=kb, parse_mode=HTML,
-                                           disable_web_page_preview=not preview, quote=False)
+            new = await _premium_html_call(client, lambda body: message.reply_text(
+                body, reply_markup=kb, parse_mode=HTML,
+                disable_web_page_preview=not preview, quote=False), text)
         try:
             await message.delete()
         except Exception:
@@ -584,8 +603,8 @@ async def edit_ephemeral(client, chat_id: int, user_id: int, message_id: int, te
                 reply_markup, text=text,
             )
         else:
-            await client.edit_message_text(chat_id, message_id, text,
-                                           reply_markup=reply_markup, parse_mode=HTML)
+            await _premium_html_call(client, lambda body: client.edit_message_text(
+                chat_id, message_id, body, reply_markup=reply_markup, parse_mode=HTML), text)
         return True
     except MessageNotModified:
         return True
@@ -647,7 +666,8 @@ async def group_reply(message, text: str, reply_markup=None):
                 link_preview_options=link_preview_options(is_disabled=True)),
             reply_markup, text=text,
         )
-    return await message.reply_text(text, reply_markup=reply_markup, parse_mode=HTML, disable_web_page_preview=True)
+    return await _premium_html_call(client, lambda body: message.reply_text(
+        body, reply_markup=reply_markup, parse_mode=HTML, disable_web_page_preview=True), text)
 
 
 # ─────────────────────────── uploads ───────────────────────────

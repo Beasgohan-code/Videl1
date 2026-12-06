@@ -369,7 +369,8 @@ async def _call_markup_with_fallback(factory, reply_markup, *, default=None, tex
         has_premium = decorated != plain or text_has_premium
         if has_premium and _premium_icon_rejected(error):
             premium_icons.mark_unsupported(bot_id)
-            return await try_call(lambda b: operation(b, plain, text), default=default)
+            plain_text = premium_icons.plain_html(text) if isinstance(text, str) else text
+            return await try_call(lambda b: operation(b, plain, plain_text), default=default)
         return default
 
 
@@ -400,7 +401,7 @@ async def send_text(chat_id: int, text: str, reply_markup=None, pic: str = "", r
         if (_premium_icon_rejected(e)
                 and (kb != plain or premium_icons.has_premium_html(premium_text))):
             premium_icons.mark_unsupported(bot_id)
-            kwargs["text"] = text
+            kwargs["text"] = premium_icons.plain_html(text)
             kwargs["reply_markup"] = plain
             return bool(await try_call(lambda b: b.send_message(**kwargs)))
         if "effect" in str(e).lower() and "message_effect_id" in kwargs:
@@ -434,7 +435,7 @@ async def edit_text(chat_id: int, message_id: int, text: str, reply_markup=None,
             premium_icons.mark_unsupported(bot_id)
             try:
                 await call(lambda b: b.edit_message_text(
-                    chat_id=chat_id, message_id=message_id, text=text,
+                    chat_id=chat_id, message_id=message_id, text=premium_icons.plain_html(text),
                     link_preview_options=_preview(pic, preview), reply_markup=plain))
                 return True
             except Exception as fallback_error:

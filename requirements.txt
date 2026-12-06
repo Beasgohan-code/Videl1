@@ -8,8 +8,6 @@ tzdata==2026.4
 
 # ── Plugins & rich formatting ────────────────────────
 PyYAML==6.0.3                   # YAML plugin manifests (core/plugin_manager.py)
-imdbio==0.0.9                   # /imdb rich movie & TV metadata plugin
-pycountry==26.2.16              # ISO country & language names for media plugins
 Markdown==3.11.2                # Markdown rendering helpers
 
 # ── Networking ───────────────────────────────────────

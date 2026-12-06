@@ -53,6 +53,36 @@ def test_wzgram_native_rich_text_uses_premium_emoji_registry(monkeypatch):
     assert f'<tg-emoji emoji-id="{icon_id}">📊</tg-emoji>' in text
 
 
+def test_native_rich_cards_pass_bot_id_to_button_icon_decoration(monkeypatch):
+    from types import SimpleNamespace
+    from pyrogram.types import InlineKeyboardButton, InlineKeyboardMarkup
+    from core.rich import Doc, _wzgram_edit_rich, _wzgram_send_rich
+
+    enable(monkeypatch)
+    class RecordingWzgramClient:
+        me = SimpleNamespace(id=42)
+        calls = []
+        async def send_rich_message(self, chat_id, rich_text, **kwargs):
+            self.calls.append(("send", kwargs["reply_markup"], rich_text.html))
+            return SimpleNamespace(id=77)
+        async def edit_message_text(self, chat_id, message_id, **kwargs):
+            self.calls.append(("edit", kwargs["reply_markup"], kwargs["rich_text"].html))
+            return True
+
+    client = RecordingWzgramClient()
+    kb = InlineKeyboardMarkup([[InlineKeyboardButton("📊 Stats", callback_data="close_btn")]])
+    doc = Doc("📊", "Stats")
+    assert harness.run(_wzgram_send_rich(client, 5, doc, reply_markup=kb)) == 77
+    assert harness.run(_wzgram_edit_rich(client, SimpleNamespace(chat=SimpleNamespace(id=5), id=77), doc,
+                                          reply_markup=kb))
+
+    expected = premium_icons.emoji_id_for("📊")
+    for action, sent_markup, html_text in client.calls:
+        button = sent_markup.inline_keyboard[0][0]
+        assert button.text == "Stats" and button.icon_custom_emoji_id == expected
+        assert f'<tg-emoji emoji-id="{expected}">📊</tg-emoji>' in html_text
+
+
 def test_premium_button_icon_replaces_matching_leading_glyph():
     from core import premium_icons
     icon_id = premium_icons.emoji_id_for("✅")
@@ -279,10 +309,11 @@ def test_shared_wzgram_send_decorates_body_and_falls_back(monkeypatch):
 
     client = SimpleNamespace(me=SimpleNamespace(id=42))
     result = harness.run(ui._wzgram_markup_call(
-        client, operation, keyboard(), text="<b>✅ Ready</b>"))
+        client, operation, keyboard(),
+        text='<b>✅ Ready</b> <tg-emoji emoji-id="999">🌟</tg-emoji>'))
     assert result == "sent" and len(calls) == 2
     assert "<tg-emoji" in calls[0][1]
-    assert calls[1][1] == "<b>✅ Ready</b>"
+    assert calls[1][1] == "<b>✅ Ready</b> 🌟"
     assert calls[0][0].inline_keyboard[0][0].icon_custom_emoji_id
     assert calls[1][0].inline_keyboard[0][0].icon_custom_emoji_id is None
 
@@ -302,6 +333,31 @@ def test_rich_doc_classic_fallback_still_decorates_body(monkeypatch):
     assert harness.run(rich.send(client, 5, Doc("💎", "Guide")))
     call = client.called("send_message")[-1]
     assert "<tg-emoji" in call[1][1]
+
+
+def test_non_wzgram_classic_card_decorates_html_and_keeps_unicode_on_rejection(monkeypatch):
+    from types import SimpleNamespace
+    from core import rich, ui
+    from core.rich import Doc
+
+    enable(monkeypatch)
+    monkeypatch.setattr(botapi, "enabled", lambda: False)
+    monkeypatch.setattr(rich, "_wzgram_rich_enabled", lambda _client: False)
+    monkeypatch.setattr(ui, "is_wzgram_client", lambda _client: False)
+    bodies = []
+
+    class LegacyClient:
+        me = SimpleNamespace(id=42)
+        async def send_message(self, chat_id, body, **kwargs):
+            bodies.append(body)
+            if len(bodies) == 1:
+                raise RuntimeError('Unsupported start tag "tg-emoji"')
+            return SimpleNamespace(id=88)
+
+    assert harness.run(rich.send(LegacyClient(), 5, Doc("💎", "Guide"))) == 88
+    assert "<tg-emoji" in bodies[0]
+    assert "💎" in bodies[1] and "<tg-emoji" not in bodies[1]
+    assert not premium_icons.allowed_bot(42)
 
 
 def test_structured_rich_blocks_use_custom_emoji_and_fall_back(monkeypatch):
@@ -353,10 +409,11 @@ def test_text_custom_emoji_rejection_retries_plain_html(monkeypatch):
 
     monkeypatch.setattr(botapi, 'colored', lambda: True)
     monkeypatch.setattr(botapi, 'call', call)
-    assert harness.run(botapi.send_text(5, '<b>✅ Ready</b>'))
+    assert harness.run(botapi.send_text(
+        5, '<b>✅ Ready</b> <tg-emoji emoji-id="999">🌟</tg-emoji>'))
     assert len(calls) == 2
     assert '<tg-emoji' in calls[0]['text']
-    assert calls[1]['text'] == '<b>✅ Ready</b>'
+    assert calls[1]['text'] == '<b>✅ Ready</b> 🌟'
     assert not premium_icons.allowed_bot(42)
 
 

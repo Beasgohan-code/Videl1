@@ -117,9 +117,9 @@ def tools_doc(username: str):
     doc = Doc("🧰", "Tools", "handy utilities – reply to a file or send text")
     doc.table([
         ("/mediainfo", "Reply to media or pass a direct HTTP link: codecs, tracks, bitrate"),
-        ("/imdb", "Movie & TV series cards with ratings, cast & trailers"),
-        ("/anime", "AniList anime, /manga & /character cards"),
-        ("/mdl", "MyDramaList Asian drama search & cast"),
+        ("/anime", "AniList anime cards with interactive tabs"),
+        ("/manga", "AniList manga, manhwa & novel cards"),
+        ("/character", "AniList character bios and appearances"),
         ("/checklist", "Interactive task checklists (DM, group & Business)"),
         ("/rename", "Reply to a file with a new name to re-upload it"),
         ("/upload", "Reply to a file (≤ 200 MB) for a public download link"),
@@ -131,13 +131,8 @@ def tools_doc(username: str):
         ("/ping", "Bot latency"),
         ("/guide", "Illustrated guide with plans & FAQ"),
     ], header=("Command", "What it does"))
-    doc.details("🛡 Group moderation (Bot API 10.3)", Doc().items([
-        Raw("/gsettings · /rules · /setrules · /welcome · /goodbye"),
-        Raw("/gban · /gunban · /kick · /mute · /unmute · /warn · /warns"),
-        Raw("/tag · /deltag · /clearreactions · /topic · /joinmode · /lock · /antiraid · /modreport"),
-    ]))
     doc.details("💡 Tips", Doc().items([
-        "In groups, /help /id /info /guide /rules answer only you (ephemeral messages).",
+        "In groups, /help /id /info /guide answer only you (ephemeral messages).",
         Raw(f"Inline: type <code>@{html.escape(username)} text</code> in any chat to share a QR / short link."),
     ]), open_=True)
     return doc

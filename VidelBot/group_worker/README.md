@@ -5,7 +5,7 @@ Management — built the same way the File Store worker
 (`filestore/worker_bot/`) serves File Store clones, but as its own
 codebase:
 
-- It does **not** import or copy the main bot's `plugins/group_mod`
+- It does **not** import or copy the main bot's plugin loader
   plugin, and it does not modify the File Store worker in any way.
 - Standard group commands: `/settings` (worker-style settings with toggles and sub-pages),
   `/warn`, `/unwarn`, `/mute`, `/tmute`, `/unmute`, `/kick`, `/ban`,
