@@ -21,6 +21,10 @@ from pyrogram.enums import ParseMode
 from pyrogram.handlers import CallbackQueryHandler, MessageHandler
 from pyrogram.types import BotCommand, BotCommandScopeAllGroupChats
 
+from core.premium_transport import install_pyrogram_premium_emoji
+
+install_pyrogram_premium_emoji()
+
 from filestore.database.main_db import MainDB
 from filestore.database.mongo import get_db
 from filestore.fs_config import API_ID, API_HASH

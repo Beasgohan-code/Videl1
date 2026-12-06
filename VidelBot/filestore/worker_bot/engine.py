@@ -18,6 +18,10 @@ from pyrogram.types import (
     InlineKeyboardButton,
     ChatJoinRequest,
 )
+from core.premium_transport import install_pyrogram_premium_emoji
+
+install_pyrogram_premium_emoji()
+
 from filestore.fs_config import API_ID, API_HASH, LOGGER, OWNERS
 from filestore.database.main_db import MainDB
 from filestore.database.worker_db import WorkerDB

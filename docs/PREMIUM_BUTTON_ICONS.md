@@ -1,21 +1,25 @@
 # Premium emoji rendering and Unicode fallback
 
-Premium rendering is enabled by default for Videl bot clients. Common shared UI
-send/edit helpers decorate known Unicode emoji in HTML message and media-caption
-text with Telegram custom-emoji markup, and add custom icons to eligible button
-labels. In both cases, the original Unicode glyph remains in the content. When
-Telegram explicitly rejects custom emoji, Videl retries with the original
-Unicode text and plain button markup, then remembers that bot's rejection for
-the process lifetime. Network failures and unrelated API errors do not trigger
-that retry. Telegram does not expose a reliable entitlement check for every bot
-and destination, so Telegram's response is the runtime check.
+Premium rendering is enabled by default for Videl bot clients. A shared
+Pyrogram/WzGram parse-and-send hook decorates registry-known emoji in outgoing
+text, HTML, Markdown, media captions, edits, inline-result text and worker-bot
+messages. The rich-card and Bot API helpers also decorate their supported text
+and block formats. Eligible keyboard labels may receive a custom button icon.
+The original Unicode glyph remains as the entity's alternative text/fallback.
+When Telegram explicitly rejects custom emoji, text sends retry without the
+custom-emoji entities and that bot is left on Unicode for the rest of the
+process. Network failures and unrelated API errors do not trigger this retry.
+Telegram does not expose a reliable entitlement check for every bot and
+destination, so Telegram's response is the runtime check.
 
 Set `PREMIUM_BUTTON_ICONS=False` to opt out of premium rendering.
 `PREMIUM_BUTTON_ICON_BOT_IDS` is an optional comma- or space-separated numeric
-allowlist; when blank, all supported shared UI paths try premium rendering.
-Never put bot tokens in this setting. Disabled/noop, login, payment, copy, code,
-preformatted text, and existing custom-emoji spans are left alone. Direct raw
-plugin sends that bypass the shared UI and Bot API helpers are not rewritten.
+allowlist; when blank, all supported bot-client sends try premium rendering.
+Never put bot tokens in this setting. User sessions are excluded. Code and
+preformatted regions, button labels that are not safe to decorate, copied or
+forwarded source messages, and APIs that do not accept message entities remain
+unchanged. Low-level raw MTProto calls that bypass Pyrogram's text parser are
+outside the automatic hook.
 
 `VidelBot/core/premium_emoji_ids.json` includes 857 distinct source records from
 Fiona's semantic registry and emoji packs, plus the supplied News Emoji and

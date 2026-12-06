@@ -392,6 +392,62 @@ def test_structured_rich_blocks_use_custom_emoji_and_fall_back(monkeypatch):
     assert not premium_icons.allowed_bot(42)
 
 
+def test_global_pyrogram_transport_adds_custom_entities_and_preserves_code_as_unicode(monkeypatch):
+    from pyrogram import enums, raw, utils
+    from tests.harness import FakeClient
+    from core.premium_transport import install_pyrogram_premium_emoji
+
+    enable(monkeypatch)
+    assert install_pyrogram_premium_emoji()
+    client = FakeClient()
+    client.me.id = 42
+    parsed = harness.run(utils.parse_text_entities(
+        client, "x <code>💎</code> ✅", enums.ParseMode.HTML, None))
+
+    assert parsed["message"] == "x 💎 ✅"
+    entities = parsed["entities"]
+    custom = [entity for entity in entities if isinstance(entity, raw.types.MessageEntityCustomEmoji)]
+    code = [entity for entity in entities if isinstance(entity, raw.types.MessageEntityCode)]
+    assert len(code) == 1 and (code[0].offset, code[0].length) == (2, 2)
+    assert len(custom) == 1
+    assert (custom[0].offset, custom[0].length, custom[0].document_id) == (
+        5, 1, int(premium_icons.emoji_id_for("✅")))
+    assert premium_icons.allowed_bot(42)
+
+
+def test_transport_retries_only_emoji_rejections_with_unicode(monkeypatch):
+    from pyrogram import enums, raw, utils
+    from tests.harness import FakeClient
+    from core import premium_transport
+
+    enable(monkeypatch)
+    client = FakeClient()
+    client.me.id = 42
+    sent = []
+
+    class Sender:
+        me = client.me
+        async def send(self, text):
+            parsed = await utils.parse_text_entities(client, text, enums.ParseMode.DISABLED, None)
+            sent.append(parsed)
+            if len(sent) == 1:
+                raise RuntimeError("CUSTOM_EMOJI_INVALID")
+            return parsed
+
+    wrapped_send = premium_transport._wrap_method(Sender.send)
+    result = harness.run(wrapped_send(Sender(), "💎 ✅"))
+    assert result["message"] == "💎 ✅"
+    assert len(sent) == 2
+    custom = [entity for entity in sent[0]["entities"]
+              if isinstance(entity, raw.types.MessageEntityCustomEmoji)]
+    assert [(entity.offset, entity.length, entity.document_id) for entity in custom] == [
+        (0, 2, int(premium_icons.emoji_id_for("💎"))),
+        (3, 1, int(premium_icons.emoji_id_for("✅"))),
+    ]
+    assert not sent[1]["entities"]
+    assert not premium_icons.allowed_bot(42)
+
+
 def test_text_custom_emoji_rejection_retries_plain_html(monkeypatch):
     from aiogram.exceptions import TelegramBadRequest
     enable(monkeypatch)

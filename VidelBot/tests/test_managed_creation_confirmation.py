@@ -35,8 +35,8 @@ def confirm(st, uid=5, message=None):
 def test_raw_wzgram_nonbot_flag_and_confirmation_before_token(monkeypatch):
     async def go():
         # WzGram forwards absent MTProto bot flags as None, not False.
-        person = types.User._parse(None, raw.types.User(id=5, first_name='User', usernames=[], restriction_reason=[]))
-        bot = types.User._parse(None, raw.types.User(id=424242, first_name='Bot', bot=True, username='renamed_bot', usernames=[], restriction_reason=[]))
+        person = await types.User._parse(None, raw.types.User(id=5, first_name='User', usernames=[], restriction_reason=[]))
+        bot = await types.User._parse(None, raw.types.User(id=424242, first_name='Bot', bot=True, username='renamed_bot', usernames=[], restriction_reason=[]))
         st, c = pending(), FakeClient()
         session = use_botapi(responses={'GetManagedBotToken': '424242:secret-long-enough'})
         async def validate(tok): return {'id': 424242, 'username': 'renamed_bot', 'first_name': 'Bot'}
