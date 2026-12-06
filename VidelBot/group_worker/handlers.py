@@ -293,6 +293,10 @@ class _BotHandlers:
              _button(f"🌐 {str(s.get('lang', 'en')).upper()}", callback_data=f"gw:{bot}:lang")],
             [_button("🌊 Flood watch ›", callback_data=f"gw:{bot}:page:flood"),
              _button("❌ Close", callback_data=f"gw:{bot}:close")],
+            [_button("👑 Admin tools", callback_data=f"gw:{bot}:nav:commands_admin"),
+             _button("📋 Logs & backups", callback_data=f"gw:{bot}:nav:commands_logs")],
+            [_button("👋 Rules & automation", callback_data=f"gw:{bot}:nav:commands_automation"),
+             _button("📚 All commands", callback_data=f"gw:{bot}:nav:commands")],
         ])
 
     def _settings_text(self, page: str, s: dict, chat_title: str = "") -> str:
@@ -1670,11 +1674,15 @@ class _BotHandlers:
         @app.on_message(filters.group & filters.command(["promote", "demote"]))
         async def _promote(c, m: Message):
             cmd = (m.command or ["promote"])[0].lower()
-            if not await _is_admin(c, m.chat.id, m.from_user.id):
-                return await m.reply_text("🔒 <b>Admins only.</b>", parse_mode=enums.ParseMode.HTML)
+            if m.from_user is None or not await _is_admin(c, m.chat.id, m.from_user.id):
+                return await self._management_card(
+                    m, title="Admin rights required", detail="Only a group admin can change member roles.",
+                    success=False, icon="🔒", next_step="Ask an admin to run /promote or /demote.")
             target_id, label, _rest = _resolve(m)
             if target_id is None:
-                return await m.reply_text("Reply to a member or give a user ID.", parse_mode=enums.ParseMode.HTML)
+                return await self._management_card(
+                    m, title="Choose a member", detail="I need a target before changing a role.",
+                    success=False, icon="👑", next_step="Reply to a member or use /promote <user_id>.")
             from pyrogram.types import ChatPrivileges
             try:
                 if cmd == "promote":
@@ -1688,23 +1696,31 @@ class _BotHandlers:
                     text = f"⭐ <b>{_esc(label)}</b> is now an admin (moderation rights, no promoting others)."
                 else:
                     if await _status(c, m.chat.id, target_id) == enums.ChatMemberStatus.OWNER:
-                        return await m.reply_text("🛡 The group owner can't be demoted.", parse_mode=enums.ParseMode.HTML)
+                        return await self._management_card(
+                            m, title="Role unchanged", detail="The group owner cannot be demoted.",
+                            success=False, icon="🛡️")
                     await c.promote_chat_member(m.chat.id, target_id, privileges=ChatPrivileges())
-                    text = f"✅ <b>{_esc(label)}</b> is back to a regular member."
-            except Exception as exc:
-                return await m.reply_text(f"❌ <b>Telegram refused that.</b>\n{_esc(str(exc)[:120])}",
-                                          parse_mode=enums.ParseMode.HTML)
+            except Exception:
+                return await self._management_card(
+                    m, title="Role update failed", detail="Telegram refused the permission change.",
+                    success=False, icon="👑", next_step="Check the bot's admin rights and the target's current role.")
             try:
                 await store.log_action(bot_id, m.chat.id, cmd, target_id, m.from_user.id, "")
             except Exception:
                 pass
-            await m.reply_text(text, parse_mode=enums.ParseMode.HTML)
+            action_title = "Admin role granted" if cmd == "promote" else "Admin role removed"
+            await self._management_card(
+                m, title=action_title, detail=f"{label} · {target_id}", icon="👑",
+                rows=[("Role", "Admin · moderation only" if cmd == "promote" else "Regular member")],
+                next_step="Telegram rights determine which actions the bot can take." if cmd == "promote" else "Use /adminlist to review the group team.")
 
         @app.on_message(filters.group & filters.command(["lock", "unlock", "locks"]))
         async def _locks(c, m: Message):
             cmd = (m.command or ["locks"])[0].lower()
-            if not await _is_admin(c, m.chat.id, m.from_user.id):
-                return await m.reply_text("🔒 <b>Admins only.</b>", parse_mode=enums.ParseMode.HTML)
+            if m.from_user is None or not await _is_admin(c, m.chat.id, m.from_user.id):
+                return await self._management_card(
+                    m, title="Admin rights required", detail="Only a group admin can change content locks.",
+                    success=False, icon="🔒", next_step="Ask an admin to run /lock, /unlock or /locks.")
             s = await store.get_settings(bot_id, m.chat.id)
             kinds = set(s.get("guard_kinds") or [])
             if cmd == "locks":
@@ -1715,22 +1731,24 @@ class _BotHandlers:
                     for k in GUARD_KINDS if k != "all"
                 ] + [("Content shield", _onoff(s.get("shield")))]
                 doc = (Doc("🔐", "Content locks", m.chat.title or "Group protection")
+                       .status("info", "Current protection", f"{len(kinds)} lock rule(s) configured")
                        .table(rows, header=("Content type", "State"))
-                       .footer("Use /lock links or /unlock media. Types: links, media, stickers, forwards, bots, all."))
+                       .quote("<b>Quick examples:</b> <code>/lock links</code>, <code>/unlock media</code>. "
+                              "Use <code>/lock all</code> for all supported types.")
+                       .footer("Lock enforcement requires the bot's delete-message permission."))
                 return await rich.reply(m, doc)
             args = (m.command or [])[1:]
             kind = lock_kind(args[0]) if args else ""
             if not kind:
-                return await m.reply_text(
-                    "Usage: <code>/lock links|media|stickers|forwards|bots|all</code>",
-                    parse_mode=enums.ParseMode.HTML)
+                return await self._management_card(
+                    m, title="Content lock usage", detail="Choose one of the supported content types.",
+                    success=False, icon="🔐", next_step="Examples: /lock links, /unlock stickers, /lock all.")
             if cmd == "lock":
                 if kind == "all":
                     kinds = {"all"}
                 elif "all" not in kinds:
                     kinds.add(kind)
                 updates = {"guard_kinds": sorted(kinds), "shield": True}
-                text = f"🔒 <b>{kind} locked.</b> Non-admin {kind} will be removed."
             else:
                 if kind == "all":
                     kinds = set()
@@ -1740,27 +1758,39 @@ class _BotHandlers:
                         kinds = set(GUARD_KINDS) - {"all", kind}
                     kinds.discard(kind)
                     updates = {"guard_kinds": sorted(kinds)}
-                text = f"🔓 <b>{kind} unlocked.</b>"
-            s = await store.update_settings(bot_id, m.chat.id, updates)
+            await store.update_settings(bot_id, m.chat.id, updates)
             try:
                 await store.log_action(bot_id, m.chat.id, cmd, 0, m.from_user.id, kind)
             except Exception:
                 pass
-            await m.reply_text(text, parse_mode=enums.ParseMode.HTML)
+            locked = cmd == "lock"
+            await self._management_card(
+                m, title="Content lock updated",
+                detail=f"{kind.title()} is now {'locked' if locked else 'open'}.",
+                icon="🔐", rows=[("Content type", kind.title()), ("State", "Locked" if locked else "Open")],
+                next_step="The content shield removes matching posts; the bot needs delete-message rights.")
 
         @app.on_message(filters.group & filters.command("title"))
         async def _title(c, m: Message):
-            if not await _is_admin(c, m.chat.id, m.from_user.id):
-                return await m.reply_text("🔒 <b>Admins only.</b>", parse_mode=enums.ParseMode.HTML)
+            if m.from_user is None or not await _is_admin(c, m.chat.id, m.from_user.id):
+                return await self._management_card(
+                    m, title="Admin rights required", detail="Only group admins can change the title.",
+                    success=False, icon="🔒", next_step="Ask an admin to run /title New Group Name.")
             parts = (m.text or "").split(maxsplit=1)
             if len(parts) < 2 or not parts[1].strip():
-                return await m.reply_text("Usage: <code>/title New Group Name</code>", parse_mode=enums.ParseMode.HTML)
+                return await self._management_card(
+                    m, title="Title needed", detail="Add the new group title after the command.",
+                    success=False, icon="✏️", next_step="Example: /title Our community")
+            new_title = parts[1].strip()[:128]
             try:
-                await c.set_chat_title(m.chat.id, parts[1].strip()[:128])
-            except Exception as exc:
-                return await m.reply_text(f"❌ <b>Telegram refused that.</b>\n{_esc(str(exc)[:120])}",
-                                          parse_mode=enums.ParseMode.HTML)
-            await m.reply_text("✅ <b>Group title updated.</b>", parse_mode=enums.ParseMode.HTML)
+                await c.set_chat_title(m.chat.id, new_title)
+            except Exception:
+                return await self._management_card(
+                    m, title="Title update failed", detail="Telegram refused the title change.",
+                    success=False, icon="✏️", next_step="Check the bot's change-info permission and try again.")
+            await self._management_card(
+                m, title="Group title updated", detail="The group title is now set.", icon="✏️",
+                rows=[("New title", new_title)], next_step="You can change it again with /title <name>.")
 
         @app.on_message(filters.group & filters.command("chatinfo"))
         async def _chatinfo(c, m: Message):
@@ -1816,41 +1846,56 @@ class _BotHandlers:
         @app.on_message(filters.group & filters.command(["disable", "enable", "disabled"]))
         async def _disable(c, m: Message):
             cmd = (m.command or ["disabled"])[0].lower()
-            if not await _is_admin(c, m.chat.id, m.from_user.id):
-                return await m.reply_text("🔒 <b>Admins only.</b>", parse_mode=enums.ParseMode.HTML)
+            if m.from_user is None or not await _is_admin(c, m.chat.id, m.from_user.id):
+                return await self._management_card(
+                    m, title="Admin rights required", detail="Only group admins can restrict commands.",
+                    success=False, icon="🔒", next_step="Ask an admin to use /disable or /enable.")
             s = await store.get_settings(bot_id, m.chat.id)
             current = {normalize_cmd(x) for x in s.get("disabled_cmds") or []}
             if cmd == "disabled":
                 from core.rich import Doc
                 from core import rich
-                doc = Doc("🚫", "Disabled commands", f"{len(current)} turned off for members")
+                doc = Doc("🚫", "Member command access", f"{len(current)} command(s) disabled")
+                doc.status("info" if current else "success",
+                           "Restrictions active" if current else "All commands available",
+                           "Admins always bypass member command restrictions")
                 if current:
                     doc.items([f"/{name}" for name in sorted(current)])
                 else:
-                    doc.text("No commands are disabled in this group.")
-                doc.footer("Admins can always use commands. /enable <command> restores one.")
+                    doc.text("No commands are currently disabled for members.")
+                doc.quote("<b>Manage access:</b> Use <code>/disable command</code> to restrict a command, "
+                          "or <code>/enable command</code> to restore it. Safety-critical commands cannot be disabled.")
+                doc.footer("Use /commands for valid names and access notes.")
                 return await rich.reply(m, doc)
             args = (m.command or [])[1:]
             target = normalize_cmd(args[0]) if args else ""
             known = {n for n, _ in GROUP_WORKER_COMMANDS}
             if target in NEVER_DISABLE:
-                return await m.reply_text(f"🛡 <code>/{target}</code> can never be disabled — it keeps the group manageable.",
-                                          parse_mode=enums.ParseMode.HTML)
+                return await self._management_card(
+                    m, title="Protected command", detail=f"/{target} must stay available to keep this group manageable.",
+                    success=False, icon="🛡️", next_step="Choose another command from /commands.")
             if target not in known:
-                return await m.reply_text("Usage: <code>/disable &lt;command&gt;</code> — see /help for command names.",
-                                          parse_mode=enums.ParseMode.HTML)
+                return await self._management_card(
+                    m, title="Unknown command", detail="That command is not registered by this worker.",
+                    success=False, icon="🚫", next_step="Use /commands to find a valid command name.")
             if cmd == "disable":
                 current.add(target)
-                text = f"🚫 <code>/{target}</code> is now <b>off</b> for members here. Admins can still use it."
             else:
                 current.discard(target)
-                text = f"✅ <code>/{target}</code> is <b>back on</b> for everyone."
             await store.update_settings(bot_id, m.chat.id, {"disabled_cmds": sorted(current)})
             try:
                 await store.log_action(bot_id, m.chat.id, cmd, 0, m.from_user.id, target)
             except Exception:
                 pass
-            await m.reply_text(text, parse_mode=enums.ParseMode.HTML)
+            is_disabled = cmd == "disable"
+            await self._management_card(
+                m, title="Command access updated",
+                detail=f"/{target} is {'off for members' if is_disabled else 'available to members'}.",
+                icon="🚫" if is_disabled else "✅",
+                rows=[("Command", f"/{target}"), ("Members", "Blocked" if is_disabled else "Allowed"),
+                      ("Admins", "Always allowed")],
+                next_step=f"Use /enable {target} to restore it." if is_disabled
+                          else f"Use /disable {target} to restrict it again.")
 
         @app.on_message(filters.group & filters.command("adminlist"))
         async def _adminlist(c, m: Message):

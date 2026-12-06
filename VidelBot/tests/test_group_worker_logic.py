@@ -549,9 +549,12 @@ def test_group_worker_start_and_settings_use_rich_docs_and_colored_buttons():
     assert settings.sub == "Garden group"
     assert "<blockquote>" in settings.rich()
     assert "Group management" in settings.classic()
-    buttons = [button for row in handlers._settings_markup("main", default_settings()).inline_keyboard
-               for button in row]
+    settings_markup = handlers._settings_markup("main", default_settings())
+    buttons = [button for row in settings_markup.inline_keyboard for button in row]
     assert buttons and all(button.style != ButtonStyle.DEFAULT for button in buttons)
+    callbacks = {button.callback_data for button in buttons if button.callback_data}
+    assert {"gw:42:nav:commands_admin", "gw:42:nav:commands_logs",
+            "gw:42:nav:commands_automation", "gw:42:nav:commands"}.issubset(callbacks)
 
 
 def test_group_management_command_result_uses_status_card_and_blockquote(monkeypatch):
