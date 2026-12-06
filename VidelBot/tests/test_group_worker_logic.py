@@ -480,9 +480,14 @@ def test_group_worker_rich_start_pages_and_buttons(monkeypatch):
     setup_doc = handlers._start_doc("setup")
     help_doc = handlers._start_doc("help")
     about = handlers._start_doc("about")
-    assert "Add me to a group" in home.classic() and "Setup guide" in home.classic()
-    assert "Welcome, A &lt;B &amp; C&gt;!" in home.classic()
-    assert "Tap Setup guide" in home.classic()
+    home_text = home.classic()
+    assert "Add me to a group" in home_text and "Setup guide" in home_text
+    assert "Welcome, A &lt;B &amp; C&gt;!" in home_text
+    assert "Your first minute" in home_text and "Grant only the admin rights" in home_text
+    assert "Telegram controls which actions the bot can perform" in home_text
+    assert "Browse commands to find a command" in home_text
+    assert "File Store" not in home_text
+    assert "Tap Setup guide" not in home_text
     assert setup_doc.title == "Quick setup"
     assert "<ul>" in setup_doc.rich() and "<blockquote>" in setup_doc.rich()
     assert "registered commands" in help_doc.sub

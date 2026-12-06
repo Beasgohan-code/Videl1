@@ -390,23 +390,25 @@ class _BotHandlers:
                     .footer("Open /settings in your group to configure the bot."))
         greeting = (f"👋 <b>Welcome, {_esc(first_name)}!</b> " if first_name else "👋 <b>Welcome!</b> ")
         return (Doc("🛡️", "Group Management",
-                    f"Group safety center · {len(GROUP_WORKER_COMMANDS)} commands · scoped controls")
-                .text(greeting + "I help keep your chats safer, calmer and easier to manage.")
-                .status("success", "Your assistant is ready", "Choose a setup path below; settings stay isolated per group.")
-                .h("🚀", "Get started")
+                    f"Group safety · {len(GROUP_WORKER_COMMANDS)} commands · settings stay scoped to each group")
+                .text(greeting + "Your all-in-one toolkit for safer, calmer and easier-to-manage group chats.")
+                .status("success", "Ready when you are", "Set up in three quick steps; your settings stay isolated per group and clone.")
+                .h("🚀", "Start here")
                 .table([
-                    ("1 · Add", "Add me to a group"),
-                    ("2 · Permissions", "Grant only what your chosen tools need"),
-                    ("3 · Configure", "Open /settings in the group"),
-                ], header=("Step", "Quick setup"), caption="Three steps")
-                .h("🧰", "One bot, the essentials covered")
+                    ("1 · Add", "Add me to a group using the button above"),
+                    ("2 · Allow", "Grant only the admin rights your chosen tools need"),
+                    ("3 · Configure", "Run /settings in the group as an administrator"),
+                ], header=("Step", "What to do"), caption="Your first minute")
+                .quote("<b>Least privilege:</b> Start with the permissions you need. You can enable more later; "
+                       "Telegram controls which actions the bot can perform.")
+                .h("🧰", "What you can manage")
                 .table([
-                    ("🛡 Protection", "Links, media, spam, raids and unwanted posts"),
-                    ("⚖️ Moderation", "Warnings, timed mutes, kicks, bans and reports"),
+                    ("🛡 Protection", "Shield links, media and unwanted posts; add join and anti-raid checks"),
+                    ("⚖️ Moderation", "Warnings, timed mutes, kicks, bans, cleanup and reports"),
                     ("👋 Community", "Rules, welcomes, notes and approved members"),
-                    ("⚙️ Automation", "Flood controls, filters, federations and logs"),
+                    ("⚙️ Automation", "Flood controls, filters, federations and moderation logs"),
                 ], header=("Area", "Tools"))
-                .footer("Tap Setup guide for permissions, Help for a feature tour, or /commands to browse all commands."))
+                .footer("Choose Setup guide for permissions, Help for a tour, or Browse commands to find a command."))
 
     def _settings_doc(self, page: str, s: dict, chat_title: str = ""):
         from core.rich import Doc
