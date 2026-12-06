@@ -6,7 +6,7 @@ Paid plans on top of the saver Premium (all paid with Telegram Stars).
   🤖 Clone Plus    CLONE_PLUS_BOTS clone bots · idle auto-off after CLONE_PLUS_IDLE_DAYS
   🚀 Clone Pro     CLONE_PRO_BOTS clone bots · clones never switch off when idle
 
-Premium users automatically get Encoder Pro. Admins/owners get everything.
+Premium users automatically get Encoder Pro and the Clone Plus bot allowance. Admins/owners get everything.
 Stored in the ``plans`` collection: {_id: "<uid>:<product>", user, product, until, since}.
 Payload of a plan invoice: ``vx:<product>:<uid>:<ts>`` (validated in core.payments).
 """
@@ -122,12 +122,16 @@ async def clone_tier(uid: int):
 
 
 async def clone_limit(uid: int) -> int:
-    """How many clone bots this user may own."""
+    """How many clone bots this user may own, including Premium's Clone Plus allowance."""
     base = config.MAX_BOTS_PER_USER
     if uid in config.OWNERS:
         return max(base, config.CLONE_PRO_BOTS, 999)
     tier = await clone_tier(uid)
-    return max(base, PRODUCTS[tier]["bots"]) if tier else base
+    if tier:
+        return max(base, PRODUCTS[tier]["bots"])
+    if await _premium(uid):
+        return max(base, PRODUCTS["cloneplus"]["bots"])
+    return base
 
 
 async def clone_idle_days(uid: int) -> int:
@@ -165,7 +169,9 @@ async def plans_view(uid: int):
     premium = await _premium(uid)
     lines = [hdr("💳", "Plans", "Pay with Telegram Stars · activated instantly"), ""]
     lines.append(f"<b>💎 {sc('Premium')}</b>" + (" · ✅ " + sc("active") if premium else ""))
-    lines.append(quote(sc("Unlimited saves, 4GB+ files, adult-file renaming, Encoder Pro included") + " · /premium"))
+    lines.append(quote(sc(
+        f"Unlimited saves, 4GB+ files, adult-file renaming, Encoder Pro included, and up to {config.CLONE_PLUS_BOTS} clone bots"
+    ) + " · /premium"))
     for key, p in PRODUCTS.items():
         exp = active.get(key)
         state = f" · ✅ {sc('until')} {_fmt(exp)}" if exp else (" · ✅ " + sc("via Premium")
