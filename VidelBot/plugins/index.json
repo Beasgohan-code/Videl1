@@ -16,6 +16,13 @@
       "commands": ["anime", "manga", "character"]
     },
     {
+      "name": "anime_download",
+      "version": "1.1.0",
+      "author": "Videl / Cantarella upstream",
+      "description": "Anime search, schedule, downloads, channel mapping, and optional auto-delivery",
+      "commands": ["animewatch", "animeongoing", "animeschedule", "animemanage", "animeauto", "animesource", "animequality", "animemode", "animeautodel", "animemap", "animeunmap", "animemaps", "animehelp"]
+    },
+    {
       "name": "mydramalist",
       "version": "1.1.0",
       "author": "Videl",
