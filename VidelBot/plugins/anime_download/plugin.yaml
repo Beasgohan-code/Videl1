@@ -1,0 +1,43 @@
+name: anime_download
+version: 1.1.0
+author: Videl / Cantarella upstream
+description: Search, schedule, episode downloads, channel mappings, and optional automated delivery
+entry: plugin.py
+min_bot_version: 3.0.0
+license: GPL-3.0-only
+dependencies:
+  - curl_cffi>=0.7.4,<1
+  - pycryptodome>=3.20
+permissions:
+  - network
+  - filesystem
+  - subprocess
+  - media
+  - database
+commands:
+  - name: animewatch
+    description: Search anime sources and choose episodes to download
+  - name: animeongoing
+    description: Browse recently updated anime
+  - name: animeschedule
+    description: Today's anime release schedule
+  - name: animemanage
+    description: Anime auto-download, source and mapping settings (admin)
+  - name: animeauto
+    description: Toggle automatic anime downloads (admin)
+  - name: animesource
+    description: Set anime scraping source (admin)
+  - name: animequality
+    description: Set auto-download quality (admin)
+  - name: animemode
+    description: Set single or batch mapping mode (admin)
+  - name: animeautodel
+    description: Set auto-delete time for delivered anime files (admin)
+  - name: animemap
+    description: Map an anime title to a destination channel (admin)
+  - name: animeunmap
+    description: Remove an anime channel mapping (admin)
+  - name: animemaps
+    description: List anime channel mappings (admin)
+  - name: animehelp
+    description: Show Anime plugin commands
