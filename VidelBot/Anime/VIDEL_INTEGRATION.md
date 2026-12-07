@@ -1,8 +1,8 @@
-# Anime / Cantarella integration
+# Anime downloader integration
 
 This folder vendors the upstream [AniwatchTvdl](https://github.com/abhinai2244/AniwatchTvdl) project as the `Anime` source component. The upstream snapshot used is commit `df81f39c7f34f92c379e1932c7fe74a33b663d52`. Preserve the upstream `LICENSE` and source notices when redistributing or modifying these files. All 50 tracked upstream file paths at that commit are present, including both the Linux `N_m3u8DL-RE` and Windows `.exe` helpers. Git repository metadata is intentionally not nested inside VidelBot; this note records the upstream commit and the local adapter.
 
-VidelBot's adapter is `../plugins/anime_download/`. It deliberately does not import Cantarella's standalone Telegram command modules: those modules depend on a separate bot configuration/database and contain commands that would collide with VidelBot. Instead, the adapter reuses the upstream search, scraping, stream-resolution, download and mux code, and exposes the Anime-specific features through VidelBot's plugin manager and VidelBot-owned storage.
+VidelBot's adapter is `../plugins/anime_download/`. It deliberately does not import the upstream standalone Telegram command modules: those modules depend on a separate bot configuration/database and would duplicate VidelBot command handling. Instead, the adapter reuses the upstream search, scraping, stream-resolution, download and mux code, and exposes the Anime-specific features through VidelBot's plugin manager and VidelBot-owned storage.
 
 ## Plugin behavior
 

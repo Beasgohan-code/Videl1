@@ -1,8 +1,8 @@
-"""VidelBot-native plugin around the complete Anime/Cantarella GPL component.
+"""VidelBot-native anime search and downloader plugin.
 
-The upstream bot source, scraper, episode downloader and original GPL notices
-are vendored in ``VidelBot/Anime``. This module adapts its user flows to
-VidelBot's plugin lifecycle, command registry, storage and access controls.
+The complete upstream source and original GPL notices are vendored in
+``VidelBot/Anime``. This adapter exposes its scraper and download pipeline
+through VidelBot's own lifecycle, commands, storage and access controls.
 """
 from __future__ import annotations
 
@@ -27,7 +27,7 @@ from pyrogram.types import CallbackQuery, InlineKeyboardButton as Btn, InlineKey
 
 import config
 from core.db import vdb
-from core.plugin_manager import PluginBase, plugin_enabled, plugin_filter
+from core.plugin_manager import PluginBase, plugin_enabled, plugin_filter, plugin_manager
 
 log = logging.getLogger("videl.plugins.anime_download")
 PLUGIN_DIR = Path(__file__).resolve().parent
@@ -64,6 +64,16 @@ class Plugin(PluginBase):
     async def on_disable(self) -> None:
         await _stop_worker()
 
+    async def on_configure(self, config_map: dict) -> None:
+        # `/plugins settings` is another supported control surface, so keep the
+        # background worker in sync with settings changed outside Anime commands.
+        if _CLIENT is None:
+            return
+        if plugin_enabled("anime_download") and _coerce_bool(await _setting("auto_download", False)):
+            _start_worker(_CLIENT)
+        else:
+            await _stop_worker()
+
 
 _SESSIONS: dict[str, dict] = {}
 _MAX_SESSIONS = 300
@@ -98,11 +108,9 @@ async def _configured_source() -> str:
 
 
 async def _set_setting(key: str, value):
-    await _collection("plugin_settings").update_one(
-        {"_id": f"anime_download:{key}"},
-        {"$set": {"plugin": "anime_download", "key": key, "value": value}},
-        upsert=True,
-    )
+    # Use the manager's public configuration path so `/plugins info` stays in
+    # sync and lifecycle hooks react to settings changed from either surface.
+    await plugin_manager.configure_plugin("anime_download", key, value)
 
 
 def _coerce_bool(value, default: bool = False) -> bool:
@@ -726,6 +734,8 @@ async def animehelp_cmd(client: Client, message: Message):
         "<code>/animemaps</code>, <code>/animesource both|anikoto|animesalt</code>, "
         "<code>/animemode batch|single</code>, <code>/animequality all|auto|360|480|720|1080</code>, "
         "<code>/animeautodel seconds</code>.\n\n"
+        "Owners can also manage settings with <code>/plugins set anime_download KEY VALUE</code> "
+        "(keys: auto_download, source, auto_quality, mapping_mode, autodel_seconds, poll_interval_seconds).\n\n"
         "The Anime commands are distinct from AniList's existing <code>/anime</code> search."
     )
 

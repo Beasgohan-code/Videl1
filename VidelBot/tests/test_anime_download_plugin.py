@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import ast
 import json
+from collections import Counter
 from pathlib import Path
 
 import yaml
@@ -35,6 +36,35 @@ def test_anime_plugin_uses_unique_namespaced_commands():
     assert {"animewatch", "animeongoing", "animeschedule"} <= group_commands
 
 
+
+def test_anime_plugin_registers_each_command_once_and_never_loads_upstream_handlers():
+    manifest = yaml.safe_load((ROOT / "plugins/anime_download/plugin.yaml").read_text())
+    plugin = (ROOT / "plugins/anime_download/plugin.py").read_text()
+    tree = ast.parse(plugin)
+    registered = Counter()
+    for node in tree.body:
+        if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            continue
+        for decorator in node.decorator_list:
+            for item in ast.walk(decorator):
+                if not (isinstance(item, ast.Call) and isinstance(item.func, ast.Attribute)
+                        and item.func.attr == "command" and item.args):
+                    continue
+                arg = item.args[0]
+                values = [arg] if isinstance(arg, ast.Constant) else getattr(arg, "elts", [])
+                registered.update(str(value.value) for value in values if isinstance(value, ast.Constant))
+
+    manifest_names = [command["name"] for command in manifest["commands"]]
+    assert set(registered) == set(manifest_names)
+    assert all(count == 1 for count in registered.values())
+    assert "cantarella.telegram" not in plugin
+
+    index = json.loads((ROOT / "plugins/index.json").read_text())
+    assert next(p for p in index["plugins"] if p["name"] == "anime_download")["version"] == manifest["version"]
+    assert manifest["author"] == "Videl"
+    assert "config_schema" in manifest
+
+
 def test_anime_upstream_license_and_vendored_scrapers_are_present():
     assert (ROOT / "Anime/LICENSE").is_file()
     assert "GNU GENERAL PUBLIC LICENSE" in (ROOT / "Anime/LICENSE").read_text()[:256]
@@ -51,6 +81,7 @@ def test_anime_plugin_has_lifecycle_and_mapping_auto_download_controls():
         "async def startup(",
         "async def on_enable(",
         "async def on_disable(",
+        "async def on_configure(",
         "async def _auto_cycle(",
         "async def animemap_cmd(",
         "async def animeunmap_cmd(",
