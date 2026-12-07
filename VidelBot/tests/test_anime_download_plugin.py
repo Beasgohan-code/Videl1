@@ -42,6 +42,7 @@ def test_anime_upstream_license_and_vendored_scrapers_are_present():
     assert (ROOT / "Anime/cantarella/scraper/animesalt.py").is_file()
     assert (ROOT / "Anime/cantarella/scraper/base.py").is_file()
     assert (ROOT / "Anime/binary/N_m3u8DL-RE").is_file()
+    assert (ROOT / "Anime/binary/N_m3u8DL-RE.exe").is_file()
 
 
 def test_anime_plugin_has_lifecycle_and_mapping_auto_download_controls():

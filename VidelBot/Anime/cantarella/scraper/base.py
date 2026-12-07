@@ -19,6 +19,7 @@ from __future__ import annotations
 import base64
 import html as html_lib
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -65,12 +66,17 @@ HOST_MARKERS = {
 
 DEFAULT_FORMAT = "[S{season}-E{episode}] {title} [{quality}] [{audio}]"
 
-_BINARY_CANDIDATES = (
-    Path(__file__).resolve().parents[2] / "binary" / "N_m3u8DL-RE",  # bundled Linux binary
-    Path("binary") / "N_m3u8DL-RE",            # standalone checkout
-    Path("binary") / "N_m3u8DL-RE.exe",        # standalone Windows checkout
-    Path("/usr/local/bin/N_m3u8DL-RE"),        # system installation
-)
+if os.name == "nt":
+    _BINARY_CANDIDATES = (
+        Path(__file__).resolve().parents[2] / "binary" / "N_m3u8DL-RE.exe",  # bundled Windows binary
+        Path("binary") / "N_m3u8DL-RE.exe",  # standalone Windows checkout
+    )
+else:
+    _BINARY_CANDIDATES = (
+        Path(__file__).resolve().parents[2] / "binary" / "N_m3u8DL-RE",  # bundled Linux binary
+        Path("binary") / "N_m3u8DL-RE",  # standalone checkout
+        Path("/usr/local/bin/N_m3u8DL-RE"),  # system installation
+    )
 
 _ANSI_RE = re.compile(r"\x1B(?:[@-Z\\-_]|\[[0-?]*[ -/]*[@-~])")
 

@@ -1,6 +1,6 @@
 # Anime / Cantarella integration
 
-This folder vendors the upstream [AniwatchTvdl](https://github.com/abhinai2244/AniwatchTvdl) project as the `Anime` source component. The upstream snapshot used is commit `df81f39c7f34f92c379e1932c7fe74a33b663d52`. Preserve the upstream `LICENSE` and source notices when redistributing or modifying these files. The bundled Linux `N_m3u8DL-RE` helper is from the upstream snapshot; the Windows `.exe` and Git metadata were omitted from this Linux bot checkout.
+This folder vendors the upstream [AniwatchTvdl](https://github.com/abhinai2244/AniwatchTvdl) project as the `Anime` source component. The upstream snapshot used is commit `df81f39c7f34f92c379e1932c7fe74a33b663d52`. Preserve the upstream `LICENSE` and source notices when redistributing or modifying these files. All 50 tracked upstream file paths at that commit are present, including both the Linux `N_m3u8DL-RE` and Windows `.exe` helpers. Git repository metadata is intentionally not nested inside VidelBot; this note records the upstream commit and the local adapter.
 
 VidelBot's adapter is `../plugins/anime_download/`. It deliberately does not import Cantarella's standalone Telegram command modules: those modules depend on a separate bot configuration/database and contain commands that would collide with VidelBot. Instead, the adapter reuses the upstream search, scraping, stream-resolution, download and mux code, and exposes the Anime-specific features through VidelBot's plugin manager and VidelBot-owned storage.
 
@@ -25,7 +25,7 @@ Mappings compare normalized titles (case, punctuation and spacing are ignored; l
 
 ## Runtime requirements and limitations
 
-Install `curl_cffi` and `pycryptodome` from the main requirements, plus FFmpeg in the runtime image. The bundled Linux downloader is discovered from this folder; if it is removed, install `N_m3u8DL-RE` on `PATH`. Site HTML, schedule endpoints and stream providers are third-party services and may change or become unavailable. Auto-download is off by default and requires channel mappings plus permission for the bot to post there.
+Install `curl_cffi` and `pycryptodome` from the main requirements, plus FFmpeg in the runtime image. The platform-appropriate bundled downloader is selected from this folder (Linux binary on POSIX, `.exe` on Windows); if it is removed, install `N_m3u8DL-RE` on `PATH`. Site HTML, schedule endpoints and stream providers are third-party services and may change or become unavailable. Auto-download is off by default and requires channel mappings plus permission for the bot to post there.
 
 ## Licensing
 
