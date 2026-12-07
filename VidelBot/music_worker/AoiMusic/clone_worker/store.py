@@ -58,6 +58,16 @@ class MusicWorkerStore:
     def _key(bot_id: int, chat_id: int) -> dict:
         return {"bot_id": int(bot_id), "chat_id": int(chat_id)}
 
+    async def get_log_channel(self, bot_id: int) -> int | None:
+        """Return this clone's optional playback-log channel, never another bot's."""
+        if self._bots is None:
+            return None
+        doc = await self._bots.find_one({"_id": int(bot_id)})
+        channel_id = doc.get("music_log_channel_id") if isinstance(doc, dict) else None
+        if type(channel_id) is int and -(2**63) < channel_id < 0:
+            return channel_id
+        return None
+
     async def get_settings(self, bot_id: int, chat_id: int) -> dict:
         bot_id, chat_id = int(bot_id), int(chat_id)
         legacy_defaults = await self._settings.find_one(self._key(bot_id, 0))

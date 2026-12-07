@@ -418,13 +418,18 @@ def test_stale_music_report_requires_owner_confirmation_but_allows_recovery(monk
         await db.bots.update_one(
             {"_id": 4242},
             {"$set": {"clone_profile": "music", "is_active": False,
-                      "music_runtime_state": "running", "music_runtime_updated_at": old}},
+                      "music_runtime_state": "running", "music_runtime_updated_at": old,
+                      "music_log_channel_id": -1007654321,
+                      "music_session_encrypted": "enc:must-not-display"}},
         )
         # The dashboard must expose this as stale, not running/confirmed stopped.
         doc = await db.get_bot(4242)
         query = FakeQuery("dashboard_4242", uid=5)
         await my_bots._mode_dashboard(query, doc, "music")
         assert "worker report:</b> stale" in rendered[-1][0]
+        assert "Assistant session:</b> configured" in rendered[-1][0]
+        assert "Playback logger:</b> -1007654321" in rendered[-1][0]
+        assert "must-not-display" not in rendered[-1][0]
         labels = [button.text for row in rendered[-1][1].inline_keyboard for button in row]
         assert any("stale report; confirm" in label for label in labels)
         switch = FakeQuery("clprofile_set_4242_filestore", uid=5)
@@ -450,10 +455,30 @@ def test_music_owner_defaults_are_editable_while_worker_is_offline():
         await bot()
         await db.bots.update_one({"_id": 4242},
                                  {"$set": {"clone_profile": "music", "is_active": False}})
+        assert not await db.update_music_log_channel(4242, 999, -1007654321)
+        assert not await db.update_music_log_channel(4242, 5, 123)
         store = MusicWorkerStore(get_db())
         panel = FakeQuery("clmusicsettings_4242", uid=5)
         await my_bots.music_owner_settings_panel(FakeClient(), panel)
         assert "Music defaults" in str(panel.message.edits)
+        assert "Playback logger" in str(panel.message.edits)
+        settings_markup = my_bots._music_owner_settings_markup(4242, {"music_log_channel_id": None})
+        assert any("Playback log" in button.text
+                   for row in settings_markup.inline_keyboard for button in row)
+
+        from filestore.main_bot.plugins import create_bot
+        prompt = FakeQuery("clmusiclogset_4242", uid=5)
+        await my_bots.music_log_channel_prompt(FakeClient(), prompt)
+        assert create_bot._creation_state[5]["step"] == "awaiting_music_log_channel"
+        channel_msg = FakeMsg("-1007654321", uid=5)
+        await create_bot.handle_creation_input(FakeClient(), channel_msg)
+        assert (await db.get_bot(4242))["music_log_channel_id"] == -1007654321
+        assert 5 not in create_bot._creation_state
+        assert "next track" in channel_msg.replies[-1]
+
+        clear = FakeQuery("clmusiclogclear_4242", uid=5)
+        await my_bots.music_log_channel_clear(FakeClient(), clear)
+        assert "music_log_channel_id" not in await db.get_bot(4242)
 
         toggle = FakeQuery("clmusicsetting_4242_autoplay_on", uid=5)
         await my_bots.music_owner_setting_toggle(FakeClient(), toggle)

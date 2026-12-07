@@ -10,6 +10,7 @@ never fakes playback. Text-title streaming still needs a resolver.
 from __future__ import annotations
 
 import html
+import logging
 import time
 
 from pyrogram import Client, enums, filters
@@ -23,6 +24,7 @@ from pyrogram.types import (
 from .logic import PlayQueue, ffmpeg_params, format_duration
 
 _ADMIN_STATUSES = (enums.ChatMemberStatus.OWNER, enums.ChatMemberStatus.ADMINISTRATOR)
+_log = logging.getLogger(__name__)
 
 
 def _esc(text) -> str:
@@ -71,6 +73,33 @@ class _BotHandlers:
         self._suppress_until: dict[int, float] = {}
         self._loaded_chats: set[int] = set()
         self._pos: dict[int, dict] = {}  # chat_id -> {track, base, start}
+        self.app: Client | None = None
+
+    async def _log_playback(self, chat_id: int, track: dict) -> None:
+        """Best-effort track-start logging to this clone owner's configured channel."""
+        if self.app is None or self.store is None:
+            return
+        getter = getattr(self.store, "get_log_channel", None)
+        if getter is None:
+            return
+        try:
+            channel_id = await getter(self.bot_id)
+            if not channel_id:
+                return
+            title = _esc(str(track.get("title") or "Untitled track")[:180])
+            requester = _esc(str(track.get("requested_by") or "unknown")[:80])
+            await self.app.send_message(
+                channel_id,
+                f"🎵 <b>Music playback started</b>\n"
+                f"<b>Track:</b> {title}\n"
+                f"<b>Chat:</b> <code>{int(chat_id)}</code>\n"
+                f"<b>Requested by:</b> {requester}",
+                parse_mode=enums.ParseMode.HTML,
+                disable_web_page_preview=True,
+            )
+        except Exception as exc:
+            _log.info("music playback log delivery failed for clone %s (%s)",
+                      self.bot_id, type(exc).__name__)
 
     def _pos_now(self, chat_id: int) -> float:
         rec = self._pos.get(int(chat_id))
@@ -101,6 +130,8 @@ class _BotHandlers:
         except Exception:
             return False
         self._pos_set(chat_id, track)
+        from core.bg import spawn
+        spawn(self._log_playback(chat_id, track), name="music-playback-log")
         return True
 
     async def _ensure_loaded(self, chat_id: int) -> None:
@@ -254,6 +285,7 @@ class _BotHandlers:
 
     # ── registration ───────────────────────────────────────────────
     def attach(self, app: Client) -> None:
+        self.app = app
         bot_id = self.bot_id
         store = self.store
         if self.player is not None and hasattr(self.player, "bind_auto_advance"):

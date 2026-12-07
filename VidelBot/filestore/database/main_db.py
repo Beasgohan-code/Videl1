@@ -411,6 +411,19 @@ class MainDB:
             {"$set": {"owner_id": new_owner, "transferred_at": datetime.now(timezone.utc)}},
         )
 
+    async def update_music_log_channel(self, bot_id: int, owner_id: int,
+                                       channel_id: int | None) -> bool:
+        """Set or clear the Music playback-log destination for its current owner."""
+        if channel_id is not None and (
+                type(channel_id) is not int or not -(2**63) < channel_id < 0):
+            return False
+        update = ({"$unset": {"music_log_channel_id": ""}} if channel_id is None else
+                  {"$set": {"music_log_channel_id": channel_id}})
+        result = await self.bots.update_one(
+            {"_id": bot_id, "owner_id": owner_id, "is_deleted": {"$ne": True},
+             "clone_profile": "music"}, update)
+        return result.matched_count == 1
+
     async def update_music_settings_defaults(self, bot_id: int, owner_id: int,
                                              updates: dict) -> bool:
         """Owner/profile-checked atomic update for Music-wide defaults."""

@@ -134,6 +134,10 @@ def _dashboard_identity(query):
             and getattr(chat, "id", None) == uid)
 
 
+def _music_log_channel_label(value) -> str:
+    return str(value) if type(value) is int and -(2**63) < value < 0 else "not configured"
+
+
 async def _mode_dashboard(query, bot, mode):
     """Read-only group/unsupported view; existing controls enforce their own rules."""
     from core.ui import smart_edit
@@ -193,7 +197,9 @@ async def _mode_dashboard(query, bot, mode):
             text = ("<b>🎵 ᴍᴜsɪᴄ</b>\n\n"
                     f"<b>Bot:</b> {('@' + name) if name else 'Username unavailable'}\n"
                     f"<b>Bot ID:</b> <code>{bot_id}</code>\n"
-                    f"<b>Desired state:</b> {desired_label} · <b>Music worker report:</b> {runtime}\n\n"
+                    f"<b>Desired state:</b> {desired_label} · <b>Music worker report:</b> {runtime}\n"
+                    f"<b>Assistant session:</b> {'configured' if str(bot.get('music_session_encrypted', '')).startswith('enc:') else 'not configured'}\n"
+                    f"<b>Playback logger:</b> {_music_log_channel_label(bot.get('music_log_channel_id'))}\n\n"
                     "Use the controls below to request start/stop. The dedicated Music clone worker must be deployed; "
                     "it reconciles these requests about every 10 seconds. The report is only that worker's local observation, "
                     "not proof about other processes; reports older than two minutes are marked stale, not stopped.\n"
@@ -203,7 +209,7 @@ async def _mode_dashboard(query, bot, mode):
             state_action = "off" if saved is True else "on"
             state_label = "⏹ Request Music stop" if state_action == "off" else "▶ Request Music start"
             buttons = [[InlineKeyboardButton(state_label, callback_data=f"clmusicstate_{bot_id}_{state_action}")],
-                       [InlineKeyboardButton("⚙️ Music defaults", callback_data=f"clmusicsettings_{bot_id}")],
+                       [InlineKeyboardButton("⚙️ Settings & playback logger", callback_data=f"clmusicsettings_{bot_id}")],
                        [InlineKeyboardButton("🎵 Set up assistant session", callback_data=f"clmusic_{bot_id}")],
                        [InlineKeyboardButton("🧩 Bot profile", callback_data=f"clprofile_{bot_id}")]]
             if saved is False and runtime in ("stopped", "unknown", "stale"):
@@ -266,6 +272,11 @@ def _music_owner_settings_markup(bot_id: int, settings: dict) -> InlineKeyboardM
         [InlineKeyboardButton(
             f"🎚 Default speed: {float(settings.get('speed', 1.0)):g}×",
             callback_data=f"clmusicsetting_{bot_id}_speed_{target_speed}")],
+        [InlineKeyboardButton(
+            f"📢 Playback log: {settings.get('music_log_channel_id') or 'not set'}",
+            callback_data=f"clmusiclogset_{bot_id}")],
+        *([[InlineKeyboardButton("🧹 Clear playback log", callback_data=f"clmusiclogclear_{bot_id}")]]
+          if settings.get("music_log_channel_id") else []),
         [InlineKeyboardButton("🔙 Music dashboard", callback_data=f"dashboard_{bot_id}")],
     ])
 
@@ -274,7 +285,13 @@ async def _music_owner_settings_data(bot_id: int):
     from filestore.database.mongo import get_db
     from music_worker.store import MusicWorkerStore
     store = MusicWorkerStore(get_db())
-    return store, await store.get_settings(bot_id, 0)
+    settings = await store.get_settings(bot_id, 0)
+    bot = await main_db.get_bot(bot_id)
+    settings["music_log_channel_id"] = _music_log_channel_label(
+        (bot or {}).get("music_log_channel_id"))
+    if settings["music_log_channel_id"] == "not configured":
+        settings["music_log_channel_id"] = None
+    return store, settings
 
 
 async def _render_music_owner_settings(query, bot_id: int, settings: dict):
@@ -284,8 +301,11 @@ async def _render_music_owner_settings(query, bot_id: int, settings: dict):
             f"Autoplay: <b>{'on' if settings.get('autoplay') else 'off'}</b>\n"
             f"Repeat: <b>{settings.get('loop_mode', 'off')}</b> · "
             f"Volume: <b>{settings.get('volume', 100)}%</b> · "
-            f"Speed: <b>{float(settings.get('speed', 1.0)):g}×</b>\n\n"
+            f"Speed: <b>{float(settings.get('speed', 1.0)):g}×</b>\n"
+            f"Playback logger: <b>{settings.get('music_log_channel_id') or 'not configured'}</b>\n\n"
             "These defaults are saved directly, even while the Music worker is offline. "
+            "When configured, the clone posts a short entry to this channel whenever a track starts. "
+            "Add the clone bot as an administrator with permission to post messages. "
             "They apply to groups without their own override; existing group settings and linked channels are unchanged. "
             "The running worker reads them on its next settings lookup.")
     await smart_edit(query.message, text, _music_owner_settings_markup(bot_id, settings))
@@ -307,6 +327,52 @@ async def _music_settings_owner(query, bot_id: int):
         await query.answer("❌ Bot not found or access denied!", show_alert=True)
         return None
     return bot
+
+
+@Client.on_callback_query(filters.regex(r"^clmusiclogset_(\d+)$"))
+async def music_log_channel_prompt(client: Client, query: CallbackQuery):
+    match = re.fullmatch(r"clmusiclogset_(\d+)", query.data or "")
+    if not match:
+        return await query.answer("Invalid logger setting.", show_alert=True)
+    bot_id = int(match.group(1))
+    if not await _music_settings_owner(query, bot_id):
+        return
+    from filestore.main_bot.plugins.create_bot import _creation_state, offer_channel_picker
+    if _navigation_blocked(query.from_user.id):
+        return await _busy_notice(query)
+    state = {"step": "awaiting_music_log_channel", "data": {"bot_id": bot_id}}
+    _creation_state[query.from_user.id] = state
+    await query.message.edit_text(
+        "<b>📢 Music playback log channel</b>\n\n"
+        "Send a channel ID or choose a channel below. The Music clone will post a short log entry "
+        "when a track starts. Add the clone bot as an administrator with permission to post. "
+        "Channel access is checked when the first log is sent.\n\n"
+        "This setting is separate from File Store's log channel.",
+        reply_markup=InlineKeyboardMarkup([[
+            InlineKeyboardButton("Cancel", callback_data=f"clmusicsettings_{bot_id}")]]))
+    await query.answer()
+    await offer_channel_picker(client, query.from_user.id, state)
+
+
+@Client.on_callback_query(filters.regex(r"^clmusiclogclear_(\d+)$"))
+async def music_log_channel_clear(client: Client, query: CallbackQuery):
+    match = re.fullmatch(r"clmusiclogclear_(\d+)", query.data or "")
+    if not match:
+        return await query.answer("Invalid logger setting.", show_alert=True)
+    bot_id = int(match.group(1))
+    if not await _music_settings_owner(query, bot_id):
+        return
+    try:
+        saved = await main_db.update_music_log_channel(bot_id, query.from_user.id, None)
+        if not saved:
+            return await query.answer("Clone ownership/profile changed. Refresh before trying again.",
+                                      show_alert=True)
+        _, settings = await _music_owner_settings_data(bot_id)
+    except Exception:
+        return await query.answer("Logger setting couldn't be cleared. Refresh and try again.",
+                                  show_alert=True)
+    await _render_music_owner_settings(query, bot_id, settings)
+    await query.answer("Playback logging disabled.")
 
 
 @Client.on_callback_query(filters.regex(r"^clmusicsettings_(\d+)$"))

@@ -83,7 +83,9 @@ global bot or user session.
 
 Clone-profile handlers currently provide `/play`, queue controls, `/pause`,
 `/resume`, `/skip`, `/stop`, `/remove`, `/move`, settings, search and personal
-playlists, with per-clone/per-chat isolation. Playback uses the clone's
+playlists, with per-clone/per-chat isolation. Owners can configure safe playback
+defaults and a separate Music playback-log channel from the clone dashboard;
+the clone posts a concise entry when a track starts. Playback uses the clone's
 assistant session when configured; a missing or unusable player degrades
 honestly to queue-only mode. The archived global single-bot source remains in the repository for provenance,
 but it is disabled and is not used by this clone-worker runtime.

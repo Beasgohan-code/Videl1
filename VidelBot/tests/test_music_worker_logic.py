@@ -44,9 +44,15 @@ def test_music_worker_store_scoping_and_commands():
         assert cmd in names
 
     async def scenario():
+        bots = _FakeCollection()
+        bots.docs[tuple(sorted({"_id": 1}.items()))] = {
+            "_id": 1, "music_log_channel_id": -1007654321}
         store = MusicWorkerStore({"music_worker_settings": _FakeCollection(),
                                   "music_worker_queues": _FakeCollection(),
-                                  "music_worker_playlists": _FakeCollection()})
+                                  "music_worker_playlists": _FakeCollection(),
+                                  "registered_bots": bots})
+        assert await store.get_log_channel(1) == -1007654321
+        assert await store.get_log_channel(2) is None
         await store.update_settings(1, -5, {"dj_mode": True, "bogus": 1})
         mine = await store.get_settings(1, -5)
         other = await store.get_settings(2, -5)
@@ -62,6 +68,35 @@ def test_music_worker_store_scoping_and_commands():
         still_inherited = await store.get_settings(1, -6)
         assert overridden["autoplay"] is False and overridden["loop_mode"] == "all"
         assert still_inherited["autoplay"] is True
+
+    run(scenario())
+
+
+def test_music_playback_logger_uses_clone_scoped_destination_and_escapes_text():
+    from music_worker.handlers import _BotHandlers
+
+    class Store:
+        async def get_log_channel(self, bot_id):
+            return -1007000000001 if bot_id == 11 else None
+
+    class App:
+        def __init__(self):
+            self.sent = []
+
+        async def send_message(self, *args, **kwargs):
+            self.sent.append((args, kwargs))
+
+    async def scenario():
+        app = App()
+        handlers = _BotHandlers(bot_id=11, owner_id=5, store=Store())
+        handlers.app = app
+        await handlers._log_playback(-1002, {
+            "title": "Song <unsafe>", "requested_by": "User & me", "source": "private"})
+        assert app.sent[0][0][0] == -1007000000001
+        assert "Song &lt;unsafe&gt;" in app.sent[0][0][1]
+        assert "User &amp; me" in app.sent[0][0][1]
+        assert "private" not in app.sent[0][0][1]
+        assert app.sent[0][1]["parse_mode"]
 
     run(scenario())
 

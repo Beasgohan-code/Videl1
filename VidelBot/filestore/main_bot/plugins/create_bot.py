@@ -35,7 +35,8 @@ PROFILE_SELECTION_TIMEOUT = 300
 # is asked for. The shared channel arrives as a service message with
 # ``chats_shared`` and is converted to its -100… ID, so typing the ID still works.
 CHANNEL_PICKER_ID = 11
-CHANNEL_STEPS = ("awaiting_channel", "awaiting_new_log_channel", "awaiting_fsub_channel")
+CHANNEL_STEPS = ("awaiting_channel", "awaiting_new_log_channel", "awaiting_fsub_channel",
+                 "awaiting_music_log_channel")
 
 
 # A nonce is scoped to both this in-process wizard and its displayed stage.
@@ -886,6 +887,37 @@ async def handle_creation_input(client: Client, message: Message):
     elif step == "awaiting_new_log_channel":
         from filestore.main_bot.plugins.bot_settings import handle_log_channel_input
         await handle_log_channel_input(client, message, state)
+
+    # -------------------------------------------------------------------------
+    # STEP: Music playback logger channel
+    # -------------------------------------------------------------------------
+    elif step == "awaiting_music_log_channel":
+        if _creation_state.get(user_id) is not state or state.get("step") != step:
+            return
+        try:
+            channel_id = int(message.text.strip())
+        except (TypeError, ValueError):
+            return await message.reply("Send a channel ID such as <code>-1001234567890</code>.")
+        if not -(2**63) < channel_id < 0:
+            return await message.reply("That doesn't look like a Telegram channel ID. Send a negative channel ID.")
+        bot_id = state.get("data", {}).get("bot_id")
+        bot = await main_db.get_bot(bot_id) if type(bot_id) is int else None
+        if not bot or bot.get("owner_id") != user_id or bot.get("clone_profile") != "music" or bot.get("is_deleted"):
+            _creation_state.pop(user_id, None)
+            return await message.reply("<b>❌ Bot not found or access denied.</b>")
+        try:
+            saved = await main_db.update_music_log_channel(bot_id, user_id, channel_id)
+        except Exception:
+            saved = False
+        if not saved:
+            return await message.reply("The Music logger couldn't be saved. Reopen its settings and retry.")
+        if _creation_state.get(user_id) is state:
+            _creation_state.pop(user_id, None)
+        await message.reply(
+            f"✅ Music playback logger saved for <code>{channel_id}</code>. "
+            "Make sure the clone bot can post there; delivery is attempted on the next track. Check worker logs if it fails.",
+            reply_markup=InlineKeyboardMarkup([[
+                InlineKeyboardButton("⚙️ Music settings", callback_data=f"clmusicsettings_{bot_id}")]]))
 
     # -------------------------------------------------------------------------
     # STEP: Awaiting auto-delete time (from bot_settings.py)
