@@ -79,21 +79,17 @@ async def _deactivate_if_idle_unchanged(bot, worker_engine):
             committed = True
             return True
 
-        local_engine = worker_engine
-        if bot.get("clone_profile") == "group":
-            from group_worker.engine import group_worker_engine
-            local_engine = group_worker_engine
-        observed = local_engine.get_worker(bot_id)
+        observed = worker_engine.get_worker(bot_id)
         if observed is None:
             return False  # a missing local client is not a confirmed fleet-wide stop
         fresh = await main_db.get_bot(bot_id)
         if (_sweep_paused or not _same_snapshot(bot, fresh)
-                or local_engine.get_worker(bot_id) is not observed):
+                or worker_engine.get_worker(bot_id) is not observed):
             return False
         attempted = True
-        if await asyncio.wait_for(local_engine.stop_worker(bot_id), timeout=10) is not True:
+        if await asyncio.wait_for(worker_engine.stop_worker(bot_id), timeout=10) is not True:
             return False
-        if local_engine.get_worker(bot_id) is not None:
+        if worker_engine.get_worker(bot_id) is not None:
             return False
         if not await main_db.deactivate_inactive_if_unchanged(bot):
             return False
@@ -302,37 +298,6 @@ async def reactivate_cb(client: Client, query: CallbackQuery):
             query.message,
             "<b>🎵 Music start requested.</b>\n"
             f"{stale_note}The dedicated Music clone worker must be running to apply it; this is a desired-state update, not a live-client confirmation.",
-            _dash_kb(bot_id))
-    if bot.get("clone_profile") == "group":
-        from group_worker.engine import group_worker_engine
-        if (config.CLONE_PROFILES_SINGLE_INSTANCE is not True
-                or not valid_registry_id(bot_id) or bot_id != requested_id
-                or not valid_registry_id(bot.get("owner_id")) or bot["owner_id"] != uid
-                or bot.get("is_active") is not False
-                or bot.get("is_deleted", False) is not False
-                or not isinstance(bot.get("bot_token_encrypted"), str)
-                or not bot["bot_token_encrypted"]):
-            return await query.answer("This Group Management clone is not in a supported inactive state.", show_alert=True)
-        if group_worker_engine.get_worker(bot_id) is not None:
-            return await query.answer("A local Group worker is already present. Refresh the dashboard.", show_alert=True)
-        await query.answer("🟢 Starting Group Management…")
-        try:
-            await group_worker_engine.start_worker(bot)
-            if group_worker_engine.get_worker(bot_id) is None:
-                raise RuntimeError("No local group client found after start")
-            if not await main_db.reactivate_inactive_if_unchanged(bot):
-                raise RuntimeError("Registry changed during reactivation")
-        except Exception:
-            log.warning("Group clone reactivation could not be confirmed.")
-            return await smart_edit(
-                query.message,
-                "<b>⚠️ Group Management reactivation could not be confirmed.</b>\n\n"
-                "The client or registry may have changed. Check the dashboard and contact the operator before retrying.",
-                _dash_kb(bot_id))
-        return await smart_edit(
-            query.message,
-            "<b>✅ Group Management clone marked active; a local client was found.</b>\n"
-            "<i>This snapshot does not guarantee availability. Verify the bot in Telegram.</i>",
             _dash_kb(bot_id))
     # Old buttons must not start or reset an already-active or malformed record.
     if (not valid_registry_id(bot_id) or bot_id != requested_id

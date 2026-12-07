@@ -17,8 +17,6 @@ from datetime import datetime, timedelta, timezone
 from urllib.parse import urlsplit
 
 from pyrogram import Client, enums, filters
-from filestore.database.main_db import MainDB
-
 from pyrogram.types import (
     CallbackQuery,
     ChatPermissions,
@@ -58,7 +56,6 @@ from .logic import (
 )
 
 log = logging.getLogger(__name__)
-main_db = MainDB()
 _ADMIN_STATUSES = (enums.ChatMemberStatus.OWNER, enums.ChatMemberStatus.ADMINISTRATOR)
 
 _ON = "🟢"
@@ -925,30 +922,9 @@ class _BotHandlers:
         async def _start(c, m: Message):
             me = getattr(c, "me", None)
             username = getattr(me, "username", "") or ""
-            custom = ""
-            try:
-                from clone_welcome import format_clone_welcome
-                bot_doc = await main_db.get_bot(bot_id)
-                settings = (bot_doc or {}).get("settings") or {}
-                template = settings.get("start_message", "") if isinstance(settings, dict) else ""
-                if isinstance(template, str) and template.strip():
-                    user = m.from_user
-                    custom = format_clone_welcome(
-                        template, first=getattr(user, "first_name", ""),
-                        last=getattr(user, "last_name", ""), user_id=getattr(user, "id", 0),
-                        username=getattr(user, "username", "") or "", bot_username=username)
-            except Exception:
-                log.warning("Could not load custom start message for group clone %s.", bot_id)
-            markup = self._start_markup(username, "home")
-            if custom:
-                try:
-                    return await m.reply_text(custom, reply_markup=markup,
-                                              parse_mode=enums.ParseMode.HTML)
-                except Exception:
-                    log.warning("Custom start message failed to render for group clone %s.", bot_id)
             from core import rich
             await rich.reply(m, self._start_doc("home", getattr(m.from_user, "first_name", "")),
-                             reply_markup=markup)
+                             reply_markup=self._start_markup(username, "home"))
 
         @app.on_message(filters.private & filters.command("help"))
         async def _dm_help(c, m: Message):

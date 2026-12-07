@@ -89,11 +89,8 @@ def test_premium_button_icon_replaces_matching_leading_glyph():
     assert icon_id
     assert premium_icons.label_without_icon("✅ Confirm", icon_id) == "Confirm"
     assert premium_icons.label_without_icon("Confirm ✅", icon_id) == "Confirm ✅"
-    assert premium_icons.label_without_icon("✅", icon_id) == "Done"
-    assert premium_icons.label_without_icon(" ✅ ", icon_id) == " Done"
+    assert premium_icons.label_without_icon("✅", icon_id) == "✅"
     assert premium_icons.label_without_icon("✅ Confirm", "not-the-check-id") == "✅ Confirm"
-    assert premium_icons.label_without_icon("📩", premium_icons.emoji_id_for("📩")) == "Message"
-    assert premium_icons.label_without_icon("🧯", premium_icons.emoji_id_for("🧯")) == "Emergency"
 
 
 def test_icon_only_for_simple_actions(monkeypatch):
@@ -106,8 +103,8 @@ def test_icon_only_for_simple_actions(monkeypatch):
 
 def test_requested_glyphs_use_verified_visual_substitutes_with_unicode_fallback(monkeypatch):
     enable(monkeypatch)
-    requested = '📜🧰📥📩🔙🧯'
-    substitutes = {'📜': '📋', '🧰': '🔧', '📩': '💌', '🔙': '↩️', '🧯': '🚨'}
+    requested = '📜🧰📥'
+    substitutes = {'📜': '📋', '🧰': '🔧'}
     substitute_ids = [premium_icons.emoji_id_for(substitute) for substitute in substitutes.values()]
     inbox_id = premium_icons.emoji_id_for('📥')
     assert all(substitute_ids) and inbox_id
@@ -123,8 +120,7 @@ def test_requested_glyphs_use_verified_visual_substitutes_with_unicode_fallback(
     rich_parts = premium_icons.premiumize_rich_blocks([block], 42)[0].text
     custom_parts = [part for part in rich_parts if isinstance(part, RichTextCustomEmoji)]
     assert [part.alternative_text for part in custom_parts] == list(requested)
-    assert [part.custom_emoji_id for part in custom_parts] == [
-        *substitute_ids[:2], inbox_id, *substitute_ids[2:]]
+    assert [part.custom_emoji_id for part in custom_parts] == [*substitute_ids, inbox_id]
 
 
 def test_settings_panel_buttons_are_decorated_by_shared_markup_path(monkeypatch):
@@ -455,32 +451,6 @@ def test_transport_retries_only_emoji_rejections_with_unicode(monkeypatch):
     ]
     assert not sent[1]["entities"]
     assert not premium_icons.allowed_bot(42)
-
-
-def test_direct_worker_sends_decorate_button_icons_and_retry_unicode_on_button_rejection(monkeypatch):
-    from types import SimpleNamespace
-    from core import premium_transport
-
-    enable(monkeypatch)
-    calls = []
-
-    class Sender:
-        me = SimpleNamespace(id=42, is_bot=True)
-        async def send(self, text, reply_markup=None):
-            calls.append(reply_markup)
-            if len(calls) == 1:
-                assert calls[0].inline_keyboard[0][0].icon_custom_emoji_id
-                raise RuntimeError("BUTTON_ICON_INVALID")
-            return True
-
-    wrapped = premium_transport._wrap_method(Sender.send)
-    assert harness.run(wrapped(Sender(), "worker controls", reply_markup=keyboard())) is True
-    assert len(calls) == 2
-    assert calls[0].inline_keyboard[0][0].icon_custom_emoji_id
-    assert all(button.icon_custom_emoji_id is None
-               for row in calls[1].inline_keyboard for button in row)
-    assert not premium_icons.allowed_bot(42)
-    premium_icons.reset_runtime()
 
 
 def test_text_custom_emoji_rejection_retries_plain_html(monkeypatch):

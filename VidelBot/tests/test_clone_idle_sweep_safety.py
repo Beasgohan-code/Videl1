@@ -31,7 +31,7 @@ async def add(bot_id=BOT, owner=OWNER, **kw):
     row={'_id':bot_id,'owner_id':owner,'is_active':True,'is_deleted':False,
          'last_active':NOW-timedelta(days=9),'created_at':NOW-timedelta(days=30),
          'bot_username':'group_bot','bot_token_encrypted':'private-secret',
-         'clone_profile':'filestore','settings':{'important':'kept'}}
+         'clone_profile':'group','settings':{'important':'kept'}}
     row.update(kw);await MainDB().bots.insert_one(row)
     return await MainDB().get_bot(bot_id)
 
@@ -84,7 +84,7 @@ def test_failed_stop_does_not_block_an_unrelated_clone(monkeypatch):
 
 
 @pytest.mark.parametrize('field,value', [('owner_id',OWNER+1),('is_deleted',True),('is_active',False),
-                                        ('clone_profile','group'),('bot_token_encrypted','changed-secret'),
+                                        ('clone_profile','filestore'),('bot_token_encrypted','changed-secret'),
                                         ('last_active',NOW),('created_at',NOW)])
 def test_concurrent_changes_after_stop_do_not_get_overwritten(monkeypatch,field,value):
     async def go():

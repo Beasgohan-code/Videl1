@@ -73,11 +73,11 @@ The active clone-aware implementation lives in `AoiMusic/clone_worker/`:
 `engine.py` owns per-clone client lifecycle, `handlers.py` attaches commands to
 one clone, and `store.py`, `logic.py`, `player.py`, and `resolver.py` provide
 isolated persistence and playback primitives. The old `music_worker/*.py`
-module paths remain compatibility imports for Videl integrations and tests;
-the launcher imports the implementation from the namespaced package directly.
-The adjacent `AoiMusic/core`, `platforms`, and `utils` tree is archived upstream
-source and is not loaded by the clone runtime. `AoiMusic` package initialization
-is intentionally side-effect free; no global bot or session is created.
+module paths remain compatibility imports; the launcher imports the namespaced
+implementation directly. Adjacent `AoiMusic/core`, `platforms`, and `utils`
+modules are archived upstream source and are not loaded by the clone runtime.
+`AoiMusic` package initialization is side-effect free, so it does not create a
+global bot or user session.
 
 ## Music features
 

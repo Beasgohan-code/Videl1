@@ -130,6 +130,7 @@ GROUP_COMMANDS = [
     ("animewatch", "🎥 Search sources & download episodes"),
     ("animeongoing", "📡 Recently updated anime"),
     ("animeschedule", "📆 Anime release schedule"),
+    ("animehelp", "ℹ️ Anime downloader commands"),
     ("checklist", "☑️ Interactive checklist"),
     ("leaderboard", "🏆 Top renamers"),
     ("qr", "🔳 Make a QR code"),
@@ -168,9 +169,9 @@ ADMIN_COMMANDS = [
     ("restart", "♻️ Restart the bot"),
 ]
 
-# These handlers remain available when typed, but are intentionally not advertised
-# in Telegram's owner menu: they are infrequent, destructive, or resource-heavy.
-# Keeping them out leaves room for every owner command under Telegram's 100-item cap.
+# Keep these commands callable but out of Telegram's owner menu: they are
+# infrequent, destructive, or resource-heavy. This preserves space for all
+# owner commands under Telegram's per-scope 100-command limit.
 UNLISTED_ADMIN_COMMANDS = [
     ("clean", "🧹 Delete encoder junk files"),
     ("clear", "🗑 Clear the encoder queue"),

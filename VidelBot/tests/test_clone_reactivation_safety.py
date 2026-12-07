@@ -37,12 +37,7 @@ async def record(**overrides):
 @pytest.mark.parametrize('profile', ['filestore','group'])
 def test_success_marks_registry_and_describes_local_observation(monkeypatch, profile):
     async def go():
-        eng=Engine()
-        if profile == 'group':
-            from group_worker import engine as group_engine
-            monkeypatch.setattr(group_engine,'group_worker_engine',eng)
-        else:
-            monkeypatch.setattr(engine_module,'worker_engine',eng)
+        eng=Engine();monkeypatch.setattr(engine_module,'worker_engine',eng)
         await record(clone_profile=profile); q=FakeQuery('cl_on_42',uid=5)
         await lifecycle.reactivate_cb(FakeClient(),q)
         saved=await MainDB().get_bot(42)

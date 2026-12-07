@@ -36,30 +36,6 @@ def test_active_clone_queries_partition_by_runtime():
     run(scenario())
 
 
-def test_music_desired_state_is_idempotent_and_explicit_start_retries_advance_generation():
-    async def scenario():
-        db = MainDB()
-        bot_id = 927161729000
-        await db.bots.delete_one({"_id": bot_id})
-        await db.add_bot(bot_id, 5, "enc:token", "MusicBot", -100123,
-                         initial_active=False)
-        await db.bots.update_one({"_id": bot_id}, {"$set": {"clone_profile": "music"}})
-        assert await db.set_music_session(bot_id, 5, "enc:assistant")
-        assert await db.set_profile_active(bot_id, 5, "music", True)
-        assert await db.set_profile_active(bot_id, 5, "music", True)
-        active = await db.get_bot(bot_id)
-        assert active["is_active"] is True and active["music_start_generation"] == 3
-        worker_docs = await db.get_active_bots_for_profile("music")
-        worker_doc = next(doc for doc in worker_docs if doc["_id"] == bot_id)
-        assert worker_doc["music_start_generation"] == 3
-        assert await db.set_profile_active(bot_id, 5, "music", False)
-        assert await db.set_profile_active(bot_id, 5, "music", False)
-        stopped = await db.get_bot(bot_id)
-        assert stopped["is_active"] is False
-        assert stopped["music_start_generation"] == 3
-    run(scenario())
-
-
 def test_music_desired_state_requires_owner_and_recovery_requires_stopped():
     async def scenario():
         db = MainDB()

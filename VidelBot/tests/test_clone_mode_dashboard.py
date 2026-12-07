@@ -1,6 +1,5 @@
 """Offline mode dashboard tests. No live Telegram or MongoDB."""
 import asyncio
-from datetime import datetime, timezone
 
 import pytest
 from tests.harness import FakeClient, FakeQuery, no_botapi, reset_db, run
@@ -8,7 +7,6 @@ from pyrogram import enums
 import config
 from filestore.main_bot.plugins import create_bot, my_bots
 from filestore.worker_bot import engine
-from group_worker import engine as group_engine
 from core import ui
 
 
@@ -33,13 +31,6 @@ class Worker:
         return object() if self.present else None
 
 
-class StartStopWorker:
-    def __init__(self): self.worker = None
-    def get_worker(self, bid): return self.worker
-    async def start_worker(self, bot): self.worker = object()
-    async def stop_worker(self, bid): self.worker = None; return True
-
-
 def buttons(markup): return [b for row in markup.inline_keyboard for b in row]
 
 
@@ -54,8 +45,7 @@ def capture_edits(monkeypatch):
 def test_group_dashboard_is_actionable_and_truthful(monkeypatch,gate,present):
     async def go():
         monkeypatch.setattr(config,'CLONE_PROFILES_SINGLE_INSTANCE',gate)
-        monkeypatch.setattr(engine,'worker_engine',Worker(present))
-        monkeypatch.setattr(group_engine,'group_worker_engine',Worker(present));edits=capture_edits(monkeypatch)
+        monkeypatch.setattr(engine,'worker_engine',Worker(present));edits=capture_edits(monkeypatch)
         await add();before=await my_bots.main_db.get_bot(42)
         q=FakeQuery('dashboard_42',uid=5);await my_bots.dashboard_callback(FakeClient(),q)
         text,markup=edits[-1]; items=buttons(markup); data=[b.callback_data for b in items]
@@ -65,8 +55,7 @@ def test_group_dashboard_is_actionable_and_truthful(monkeypatch,gate,present):
         assert 'File Store commands are not served' in text and 'data is retained' in text
         assert 'Music voice-chat playback is unavailable' in text and 'secret-token' not in text
         assert {b.url for b in items if b.url}=={'https://t.me/group_bot', 'https://t.me/group_bot?startgroup'}
-        assert {'clprofile_42','transfer_42','confirm_delete_42','my_bots',
-                'clgset_42','clonewelcome_42'} <= set(data)
+        assert {'clprofile_42','transfer_42','confirm_delete_42','my_bots'} <= set(data)
         assert ('toggle_bot_42' in data) is (gate or present)
         assert not set(data).intersection({'auto_delete_42','shortener_42','toggle_protect_42'})
         assert await my_bots.main_db.get_bot(42)==before and q.answers
@@ -76,44 +65,10 @@ def test_group_dashboard_is_actionable_and_truthful(monkeypatch,gate,present):
 def test_failed_worker_observation_hides_toggle_and_error(monkeypatch):
     async def go():
         monkeypatch.setattr(config,'CLONE_PROFILES_SINGLE_INSTANCE',True)
-        monkeypatch.setattr(engine,'worker_engine',Worker(fail=True))
-        monkeypatch.setattr(group_engine,'group_worker_engine',Worker(fail=True));edits=capture_edits(monkeypatch)
+        monkeypatch.setattr(engine,'worker_engine',Worker(fail=True));edits=capture_edits(monkeypatch)
         await add();q=FakeQuery('dashboard_42',uid=5);await my_bots.dashboard_callback(FakeClient(),q)
         text,markup=edits[-1];assert 'Local client:</b> Unavailable' in text
         assert 'sensitive-token' not in text and 'toggle_bot_42' not in [b.callback_data for b in buttons(markup)]
-    run(go())
-
-
-def test_group_dashboard_start_stop_controls_use_group_engine(monkeypatch):
-    async def go():
-        monkeypatch.setattr(config, 'CLONE_PROFILES_SINGLE_INSTANCE', True)
-        worker = StartStopWorker()
-        monkeypatch.setattr(group_engine, 'group_worker_engine', worker)
-        capture_edits(monkeypatch)
-        async def no_log(*args, **kwargs): pass
-        monkeypatch.setattr(my_bots, '_clone_log', no_log)
-        await add()
-        start = FakeQuery('toggle_bot_42', uid=5)
-        await my_bots.toggle_bot_callback(FakeClient(), start)
-        assert worker.get_worker(42) is not None
-        assert (await my_bots.main_db.get_bot(42))['is_active'] is True
-        stop = FakeQuery('toggle_bot_42', uid=5)
-        await my_bots.toggle_bot_callback(FakeClient(), stop)
-        assert worker.get_worker(42) is None
-        assert (await my_bots.main_db.get_bot(42))['is_active'] is False
-    run(go())
-
-
-def test_group_dashboard_start_fails_closed_when_single_instance_gate_is_off(monkeypatch):
-    async def go():
-        monkeypatch.setattr(config, 'CLONE_PROFILES_SINGLE_INSTANCE', False)
-        worker = StartStopWorker()
-        monkeypatch.setattr(group_engine, 'group_worker_engine', worker)
-        await add()
-        query = FakeQuery('toggle_bot_42', uid=5)
-        await my_bots.toggle_bot_callback(FakeClient(), query)
-        assert worker.get_worker(42) is None
-        assert query.answers[-1][1] is True
     run(go())
 
 
@@ -148,27 +103,9 @@ def test_music_dashboard_offers_session_setup_without_file_store_worker_controls
         await add(clone_profile='music');q=FakeQuery('dashboard_42',uid=5)
         await my_bots.dashboard_callback(FakeClient(),q)
         text,markup=edits[-1];data=[b.callback_data for b in buttons(markup)]
-        assert 'MUSIC CLONE DASHBOARD' in text and 'dedicated Music worker' in text
-        assert {'clmusic_42','clonewelcome_42','clmusicstate_42_on',
-                'clmusicstate_42_off','clmusicrefresh_42'} <= set(data)
-        assert 'toggle_bot_42' not in data and 'sensitive-token' not in text
-    run(go())
-
-
-def test_music_dashboard_shows_pending_worker_transition(monkeypatch):
-    async def go():
-        edits = capture_edits(monkeypatch)
-        await add(clone_profile='music', is_active=True,
-                  music_session_encrypted='enc:assistant',
-                  music_runtime_state='stopped',
-                  music_runtime_updated_at=datetime.now(timezone.utc))
-        query = FakeQuery('dashboard_42', uid=5)
-        await my_bots.dashboard_callback(FakeClient(), query)
-        text, markup = edits[-1]
-        data = [button.callback_data for button in buttons(markup)]
-        assert 'Start pending · last stopped' in text
-        assert 'Assistant session:</b> Saved' in text
-        assert 'clmusicstate_42_on' in data and 'clmusicstate_42_off' in data
+        assert 'Music' in text and 'Music clone worker' in text
+        assert 'clmusic_42' in data and 'toggle_bot_42' not in data
+        assert 'sensitive-token' not in text
     run(go())
 
 

@@ -567,7 +567,7 @@ def test_every_callback_button_has_a_handler():
         if ("tests" in p.parts or "worker_bot" in p.parts or "group_worker" in p.parts
                 or "music_worker" in p.parts or "Anime" in p.parts
                 or any(part in {".venv", ".venv-ci", "node_modules", "__pycache__"} for part in p.parts)):
-            # Clone handlers, archived source, and installed dependencies are separate runtimes
+            # Clone handlers, archived Anime source, and installed dependencies are separate runtimes
             continue
         for m in re.finditer(r'callback_data\s*=\s*(f?)(["\'])(.+?)\2', p.read_text()):
             d = m.group(3)

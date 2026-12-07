@@ -28,25 +28,6 @@ async def bot(bot_id=4242, owner=5):
     return await MainDB().add_bot(bot_id, owner, 'enc', 'CloneBot', LOG_CH)
 
 
-def test_profile_panel_lists_only_current_profiles_and_no_ideas_screen(monkeypatch):
-    async def go():
-        await bot()
-        edits = []
-        async def capture(message, text, markup): edits.append((text, markup))
-        monkeypatch.setattr(clone_profiles, "smart_edit", capture)
-
-        panel = FakeQuery("clprofile_4242", uid=5)
-        panel.matches = [re.match(r"^clprofile_(\d+)$", panel.data)]
-        await clone_profiles.profile_panel(FakeClient(), panel)
-        text, markup = edits[-1]
-        callbacks = {button.callback_data for row in markup.inline_keyboard for button in row}
-        assert "Available profiles" in text and "Switch safely" in text
-        assert {"clprofile_set_4242_group", "clmusic_4242"} <= callbacks
-        assert not any("ideas" in str(callback) for callback in callbacks)
-        assert not hasattr(clone_profiles, "profile_ideas_panel")
-    run(go())
-
-
 def test_select_is_opt_in_stopped_owner_only_and_preserves_data(monkeypatch):
     async def go():
         db=MainDB();eng=engine_module.WorkerEngine()
@@ -368,10 +349,9 @@ def test_legacy_toggle_button_routes_music_through_desired_state(monkeypatch):
 def test_music_stop_request_and_confirmed_fallback_are_owner_scoped(monkeypatch):
     from filestore.main_bot.plugins import music_session, my_bots
 
-    rendered = []
-    async def render_music(_query, bot_doc, mode, *, notice=None):
+    async def render_music(_query, bot_doc, mode):
         assert mode == "music"
-        rendered.append((bot_doc["is_active"], notice))
+        assert bot_doc["is_active"] is False
 
     monkeypatch.setattr(my_bots, "_mode_dashboard", render_music)
 
@@ -386,16 +366,7 @@ def test_music_stop_request_and_confirmed_fallback_are_owner_scoped(monkeypatch)
         stop.matches = [re.match(r"^clmusicstate_(\d+)_(on|off)$", stop.data)]
         await music_session.music_runtime_toggle(FakeClient(), stop)
         assert (await db.get_bot(4242))["is_active"] is False
-        assert rendered[-1][0] is False and "stop request saved" in rendered[-1][1].lower()
 
-        start = FakeQuery("clmusicstate_4242_on", uid=5)
-        start.matches = [re.match(r"^clmusicstate_(\d+)_(on|off)$", start.data)]
-        await music_session.music_runtime_toggle(FakeClient(), start)
-        started_doc = await db.get_bot(4242)
-        assert started_doc["is_active"] is True and started_doc["music_start_generation"] == 1
-        assert rendered[-1][0] is True and "start request saved" in rendered[-1][1].lower()
-
-        await db.set_profile_active(4242, 5, "music", False)
         select = FakeQuery("clprofile_set_4242_filestore", uid=5)
         select.matches = [re.match(r"^clprofile_set_(\d+)_(\w+)$", select.data)]
         await clone_profiles.profile_select(FakeClient(), select)
@@ -453,7 +424,7 @@ def test_stale_music_report_requires_owner_confirmation_but_allows_recovery(monk
         doc = await db.get_bot(4242)
         query = FakeQuery("dashboard_4242", uid=5)
         await my_bots._mode_dashboard(query, doc, "music")
-        assert "Worker report:</b> Stale · last running" in rendered[-1][0]
+        assert "worker report:</b> stale" in rendered[-1][0]
         labels = [button.text for row in rendered[-1][1].inline_keyboard for button in row]
         assert any("stale report; confirm" in label for label in labels)
         switch = FakeQuery("clprofile_set_4242_filestore", uid=5)

@@ -81,21 +81,13 @@ async def my_bots_callback(client: Client, query: CallbackQuery):
 
     # Build buttons for each bot
     from filestore.worker_bot.engine import worker_engine
-    from group_worker.engine import group_worker_engine
     from filestore.main_bot.plugins.clone_lifecycle import period, status_of
     from core.ui import styled_button
     buttons = []
     counts = {"🟢": 0, "💤": 0, "🔴": 0}
     for bot in bots:
         bot_id = bot["_id"]
-        profile = bot.get("clone_profile", "filestore")
-        if profile == "group":
-            local_live = group_worker_engine.get_worker(bot_id) is not None
-        elif profile == "music":
-            local_live = bot.get("is_active") is True
-        else:
-            local_live = worker_engine.get_worker(bot_id) is not None
-        emoji, _label = status_of(bot, local_live)
+        emoji, _label = status_of(bot, worker_engine.get_worker(bot_id) is not None)
         counts[emoji] += 1
         username = bot.get("bot_username")
         if not isinstance(username, str) or not re.fullmatch(r"[A-Za-z][A-Za-z0-9_]{4,31}", username, flags=re.ASCII):
@@ -142,11 +134,9 @@ def _dashboard_identity(query):
             and getattr(chat, "id", None) == uid)
 
 
-async def _mode_dashboard(query, bot, mode, *, notice=None):
-    """Render a profile dashboard from saved state and local worker observations."""
+async def _mode_dashboard(query, bot, mode):
+    """Read-only group/unsupported view; existing controls enforce their own rules."""
     from core.ui import smart_edit
-    from datetime import datetime, timezone
-    now_utc = datetime.now(timezone.utc)
     bot_id = bot["_id"]
     name = bot.get("bot_username")
     name = (name if isinstance(name, str)
@@ -154,14 +144,10 @@ async def _mode_dashboard(query, bot, mode, *, notice=None):
             else None)
     saved = bot.get("is_active")
     state = "Active" if saved is True else "Inactive" if saved is False else "Unknown"
-    bot_settings = bot.get("settings") if isinstance(bot.get("settings"), dict) else {}
-    custom_welcome = bot_settings.get("start_message")
-    has_custom_welcome = isinstance(custom_welcome, str) and bool(custom_welcome.strip())
-    welcome_state = "Custom" if has_custom_welcome else "Default"
     if mode == "group":
         try:
-            from group_worker.engine import group_worker_engine
-            local = "Present" if group_worker_engine.get_worker(bot_id) is not None else "Not found"
+            from filestore.worker_bot.engine import worker_engine
+            local = "Present" if worker_engine.get_worker(bot_id) is not None else "Not found"
         except Exception:
             local = "Unavailable"
         import config
@@ -180,12 +166,10 @@ async def _mode_dashboard(query, bot, mode, *, notice=None):
                 f"④ In this private chat, use <code>/clonegroupcheck {bot_id} &lt;group_id&gt;</code> "
                 "for a read-only rights snapshot (you must be a group admin).\n\n"
                 "File Store commands are not served in this mode; existing File Store data is retained. "
-                f"<b>Private start message:</b> {welcome_state}\n\n"
                 "Music voice-chat playback is unavailable.\n\n"
                 f"<i>{gate} Local client presence is not a health check or proof of exclusive ownership. "
                 "This view is a snapshot; permissions and state can change.</i>")
-        buttons = [[InlineKeyboardButton("👥 Group settings", callback_data=f"clgset_{bot_id}"),
-                    InlineKeyboardButton("📩 Start message", callback_data=f"clonewelcome_{bot_id}")]]
+        buttons = []
         if name:
             buttons.append([InlineKeyboardButton("➕ Add to group", url=f"https://t.me/{name}?startgroup"),
                             InlineKeyboardButton("🤖 Open bot", url=f"https://t.me/{name}")])
@@ -203,53 +187,27 @@ async def _mode_dashboard(query, bot, mode, *, notice=None):
             runtime = bot.get("music_runtime_state", "unknown")
             if runtime not in ("starting", "running", "stopping", "stopped", "uncertain"):
                 runtime = "unknown"
-            stale_active_report = (runtime in ("starting", "running", "stopping", "uncertain")
-                                   and not music_runtime_report_is_fresh(bot))
-            report_time = bot.get("music_runtime_updated_at")
-            age_label = "timestamp unavailable"
-            age_seconds = None
-            if isinstance(report_time, datetime):
-                if report_time.tzinfo is None:
-                    report_time = report_time.replace(tzinfo=timezone.utc)
-                age_seconds = max(0, int((now_utc - report_time).total_seconds()))
-                age_label = f"{age_seconds}s ago" if age_seconds < 60 else f"{age_seconds // 60}m ago"
-            recent_report = age_seconds is not None and age_seconds <= 120
-            if runtime == "unknown":
-                report_label = "No report yet"
-            elif stale_active_report:
-                report_label = f"Stale · last {runtime}"
-            elif saved is False and runtime in ("starting", "running", "stopping") and recent_report:
-                report_label = f"Stop pending · last {runtime}"
-            elif saved is True and runtime == "stopped" and recent_report:
-                report_label = "Start pending · last stopped"
-            else:
-                report_label = runtime.capitalize()
-            session_saved = (isinstance(bot.get("music_session_encrypted"), str)
-                             and bot["music_session_encrypted"].startswith("enc:"))
-            desired_label = "ON" if saved is True else "OFF" if saved is False else "Unknown"
-            text = ("<b>🎵 MUSIC CLONE DASHBOARD</b>\n\n"
+            if runtime in ("starting", "running", "stopping", "uncertain") and not music_runtime_report_is_fresh(bot):
+                runtime = "stale"
+            desired_label = "on" if saved is True else "off" if saved is False else "unknown"
+            text = ("<b>🎵 ᴍᴜsɪᴄ</b>\n\n"
                     f"<b>Bot:</b> {('@' + name) if name else 'Username unavailable'}\n"
                     f"<b>Bot ID:</b> <code>{bot_id}</code>\n"
-                    f"<b>Desired state:</b> {desired_label}\n"
-                    f"<b>Worker report:</b> {report_label} · {age_label}\n"
-                    f"<b>Assistant session:</b> {'Saved' if session_saved else 'Needs setup'}\n\n"
-                    "<b>Start / stop</b> writes the desired state. The dedicated Music worker applies it on its next sync "
-                    "(normally within 10 seconds); this dashboard will not start a second worker process.\n"
-                    "A fresh report is that worker's local observation, not a fleet-wide health guarantee. "
-                    "If the report stays stale, check that the Music worker is deployed and connected to the same database.\n\n"
-                    "Add the clone to a group, start a voice chat, and use <code>/play &lt;song&gt;</code>.\n"
-                    f"<b>Private start message:</b> {welcome_state}. Existing File Store data is retained.")
-            buttons = [
-                [InlineKeyboardButton("▶️ Start Music", callback_data=f"clmusicstate_{bot_id}_on"),
-                 InlineKeyboardButton("⏹️ Stop Music", callback_data=f"clmusicstate_{bot_id}_off")],
-                [InlineKeyboardButton("🔄 Refresh status snapshot", callback_data=f"clmusicrefresh_{bot_id}")],
-                [InlineKeyboardButton("⚙️ Music defaults", callback_data=f"clmusicsettings_{bot_id}")],
-                [InlineKeyboardButton("🎵 Set up assistant session", callback_data=f"clmusic_{bot_id}")],
-                [InlineKeyboardButton("📩 Start message", callback_data=f"clonewelcome_{bot_id}")],
-                [InlineKeyboardButton("🧩 Bot profile", callback_data=f"clprofile_{bot_id}")],
-            ]
-            if saved is False and (runtime in ("stopped", "unknown") or stale_active_report):
-                label = ("🧯 Recover (stale report; confirm)" if stale_active_report
+                    f"<b>Desired state:</b> {desired_label} · <b>Music worker report:</b> {runtime}\n\n"
+                    "Use the controls below to request start/stop. The dedicated Music clone worker must be deployed; "
+                    "it reconciles these requests about every 10 seconds. The report is only that worker's local observation, "
+                    "not proof about other processes; reports older than two minutes are marked stale, not stopped.\n"
+                    "If you recover to another profile, first confirm no separate Music process still holds this token.\n\n"
+                    "Set up the assistant account (paste a session string or guided login), add the bot to your group, "
+                    "then use <code>/play &lt;song&gt;</code>. Existing File Store data is retained.")
+            state_action = "off" if saved is True else "on"
+            state_label = "⏹ Request Music stop" if state_action == "off" else "▶ Request Music start"
+            buttons = [[InlineKeyboardButton(state_label, callback_data=f"clmusicstate_{bot_id}_{state_action}")],
+                       [InlineKeyboardButton("⚙️ Music defaults", callback_data=f"clmusicsettings_{bot_id}")],
+                       [InlineKeyboardButton("🎵 Set up assistant session", callback_data=f"clmusic_{bot_id}")],
+                       [InlineKeyboardButton("🧩 Bot profile", callback_data=f"clprofile_{bot_id}")]]
+            if saved is False and runtime in ("stopped", "unknown", "stale"):
+                label = ("🧯 Recover (stale report; confirm)" if runtime == "stale"
                          else "🧯 Recover to File Store (confirm)")
                 buttons.append([InlineKeyboardButton(label,
                                                      callback_data=f"clprofile_recover_{bot_id}_filestore")])
@@ -265,7 +223,7 @@ async def _mode_dashboard(query, bot, mode, *, notice=None):
     buttons.append([InlineKeyboardButton("🔙 ʙᴀᴄᴋ ᴛᴏ ᴍʏ ʙᴏᴛs", callback_data="my_bots")])
     await smart_edit(query.message, text, InlineKeyboardMarkup(buttons))
     try:
-        await query.answer(notice or "")
+        await query.answer()
     except Exception:
         pass
 
@@ -623,48 +581,6 @@ async def toggle_bot_callback(client: Client, query: CallbackQuery):
             return await query.answer("Music state changed. Reopen the dashboard.", show_alert=True)
         await query.answer("Music start requested." if desired else "Music stop requested.")
         return await _mode_dashboard(query, current, "music")
-
-    if bot.get("clone_profile") == "group":
-        if not _dashboard_identity(query):
-            return await query.answer("❌ Bot not found or access denied!", show_alert=True)
-        from group_worker.engine import group_worker_engine
-        is_live = group_worker_engine.get_worker(bot_id) is not None
-        if is_live:
-            await query.answer("🔴 Stopping Group Management…")
-            stopped = await group_worker_engine.stop_worker(bot_id)
-            if stopped is False:
-                from core.ui import smart_edit
-                return await smart_edit(
-                    query.message,
-                    "<b>⚠️ Group worker stop could not be confirmed.</b>\n\n"
-                    "The worker may still be connected. Profile changes are blocked; contact the operator before retrying.",
-                    InlineKeyboardMarkup([[InlineKeyboardButton("🔙 Dashboard", callback_data=f"dashboard_{bot_id}")]]))
-            await main_db.set_bot_active(bot_id, False)
-            await _clone_log(client, "CloneStopped", query.from_user, bot)
-        else:
-            import config
-            if config.CLONE_PROFILES_SINGLE_INSTANCE is not True:
-                return await query.answer(
-                    "Group worker start is disabled until the operator verifies a single current worker.",
-                    show_alert=True)
-            await query.answer("🟢 Starting Group Management…")
-            current = await main_db.get_bot(bot_id)
-            if (not current or current.get("clone_profile") != "group"
-                    or current.get("is_deleted", False) is not False):
-                return await query.answer("Clone state changed. Reopen its dashboard.", show_alert=True)
-            try:
-                await group_worker_engine.start_worker(current)
-                await main_db.set_bot_active(bot_id, True)
-                await _clone_log(client, "CloneStarted", query.from_user, current)
-            except Exception:
-                log.error("Failed to start group clone %s.", bot_id)
-                from core.ui import smart_edit
-                return await smart_edit(
-                    query.message,
-                    "<b>⚠️ Group worker start could not be confirmed.</b>\n\nCheck the dashboard and contact the operator before retrying.",
-                    InlineKeyboardMarkup([[InlineKeyboardButton("🔙 Dashboard", callback_data=f"dashboard_{bot_id}")]]))
-        refreshed = await main_db.get_bot(bot_id)
-        return await _mode_dashboard(query, refreshed or bot, "group")
 
     from filestore.worker_bot.engine import worker_engine
     is_live = worker_engine.get_worker(bot_id) is not None

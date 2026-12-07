@@ -13,8 +13,6 @@ import html
 import time
 
 from pyrogram import Client, enums, filters
-from filestore.database.main_db import MainDB
-
 from pyrogram.types import (
     CallbackQuery,
     InlineKeyboardButton,
@@ -24,7 +22,6 @@ from pyrogram.types import (
 
 from .logic import PlayQueue, ffmpeg_params, format_duration
 
-main_db = MainDB()
 _ADMIN_STATUSES = (enums.ChatMemberStatus.OWNER, enums.ChatMemberStatus.ADMINISTRATOR)
 
 
@@ -265,24 +262,8 @@ class _BotHandlers:
         @app.on_message(filters.private & filters.command("start"))
         async def _start(c, m: Message):
             me = getattr(c, "me", None)
-            username = getattr(me, "username", "") or ""
-            home_text = self._home_text()
-            try:
-                from clone_welcome import format_clone_welcome
-                bot_doc = await main_db.get_bot(bot_id)
-                settings = (bot_doc or {}).get("settings") or {}
-                template = settings.get("start_message", "") if isinstance(settings, dict) else ""
-                if isinstance(template, str) and template.strip():
-                    user = m.from_user
-                    custom = format_clone_welcome(
-                        template, first=getattr(user, "first_name", ""),
-                        last=getattr(user, "last_name", ""), user_id=getattr(user, "id", 0),
-                        username=getattr(user, "username", "") or "", bot_username=username)
-                    home_text = custom + "\n\n" + home_text
-            except Exception:
-                pass  # A database hiccup must not hide the Music help panel.
-            await m.reply_text(home_text,
-                               reply_markup=self._home_markup(username),
+            await m.reply_text(self._home_text(),
+                               reply_markup=self._home_markup(getattr(me, "username", "") or ""),
                                parse_mode=enums.ParseMode.HTML)
 
         @app.on_message(filters.group & filters.command(["play", "p", "vplay", "playforce", "cplay"]))

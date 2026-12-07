@@ -26,4 +26,3 @@ def test_group_clone_settings_panel_text_and_buttons():
     callbacks = [b.callback_data for row in markup.inline_keyboard for b in row]
     assert "clgset_t_55_-100123_greetings" in callbacks
     assert "clgset_55" in callbacks and "clprofile_55" in callbacks
-    assert "dashboard_55" in callbacks

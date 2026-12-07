@@ -34,18 +34,16 @@ async def profile_panel(client, query):
         return
     mode = LABELS.get(bot.get("clone_profile", "filestore"), "Unknown / unsupported")
     ready = config.CLONE_PROFILES_SINGLE_INSTANCE
-    text = (
-        f"<b>🧩 Clone worker profile</b>\n\n<b>Selected:</b> {mode}\n\n"
-        "<b>Available profiles</b>\n"
-        "📁 <b>File Store</b> — deliver stored files and manage share links.\n"
-        "🛡 <b>Group Management</b> — moderation, rules, filters and group welcomes; "
-        "Telegram admin rights are required.\n"
-        "🎵 <b>Music</b> — voice-chat playback through an assistant account; setup asks for a session.\n\n"
-        "<b>Switch safely</b>\n"
-        "Stop the current worker and confirm it has stopped before changing profiles. "
-        "File Store data, links and settings are retained.\n\n"
-        + ("<i>Experimental: status is a local observation, not a fleet-wide health guarantee.</i>" if ready else
-           "<i>Switching is disabled until the operator verifies one current worker instance.</i>"))
+    text = (f"<b>🧩 Clone profile</b>\n\nSelected: <b>{mode}</b>\n\n"
+            "Choose one profile for this clone. Stop it and confirm the prior profile worker is down before switching. "
+            "File Store data, links and settings are retained.\n\n"
+            "<b>File Store</b> serves files and links.\n"
+            "<b>Group Management</b> offers moderation, group rules and welcome messages; "
+            "see /help in the group. Telegram admin rights are required.\n"
+            "<b>Music</b> plays in voice chats via an assistant account — picking it "
+            "asks for a session string (paste one, or create it here with a guided login).\n\n"
+            + ("<i>Experimental: one configured runtime per profile; status reports are local only.</i>" if ready else
+               "<i>Switching is disabled until the operator verifies a single current worker instance.</i>"))
     buttons = Kb([
         [Btn("📁 File Store", callback_data=f"clprofile_set_{bot_id}_filestore"),
          Btn("🛡 Group Management", callback_data=f"clprofile_set_{bot_id}_group")],

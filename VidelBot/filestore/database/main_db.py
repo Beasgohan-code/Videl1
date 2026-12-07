@@ -312,69 +312,27 @@ class MainDB:
                       "bot_token_encrypted": 1}
         if profile == "music":
             projection["music_session_encrypted"] = 1
-            projection["music_start_generation"] = 1
         cursor = self.bots.find({"is_active": True, "clone_profile": profile,
                                  "is_deleted": {"$ne": True}}, projection)
         return await cursor.to_list(length=None)
 
     async def set_profile_active(self, bot_id: int, owner_id: int,
                                  profile: str, active: bool) -> bool:
-        """Set profile desired state safely; Music starts also request a retry.
-
-        Repeated button taps are idempotent. For Music, every explicit Start
-        increments a generation so its sole worker can clear local startup
-        backoff and retry promptly without starting another Telegram client.
-        """
+        """Change a profile clone's desired state using owner/profile CAS."""
         if profile not in ("group", "music") or type(active) is not bool:
             return False
         now = datetime.now(timezone.utc)
-        identity = {"_id": bot_id, "owner_id": owner_id, "is_deleted": {"$ne": True},
-                    "clone_profile": profile}
-        if profile == "music" and active:
-            identity["music_session_encrypted"] = {"$regex": "^enc:"}
-            update = {"$set": {"is_active": True, "last_active": now},
-                      "$unset": {"deactivated_at": "", "deactivated_reason": "",
-                                  "inactive_warned": ""},
-                      "$inc": {"music_start_generation": 1}}
-            # Start is intentionally idempotent in desired state but not in its
-            # retry signal. A duplicate callback can prompt a retry, never a
-            # second client: the Music worker serializes all local starts.
-            result = await self.bots.update_one({**identity, "is_active": {"$ne": True}}, update)
-            if not result.acknowledged:
-                raise RuntimeError("Music start request was not acknowledged")
-            if result.matched_count == 0:
-                result = await self.bots.update_one({**identity, "is_active": True},
-                                                    {"$set": {"last_active": now},
-                                                     "$inc": {"music_start_generation": 1}})
-                if not result.acknowledged:
-                    raise RuntimeError("Music retry request was not acknowledged")
-            if result.matched_count == 1:
-                return True
-        else:
-            update = {"$set": {"is_active": active}}
-            if active:
-                update["$set"]["last_active"] = now
-                update["$unset"] = {"deactivated_at": "", "deactivated_reason": "",
-                                    "inactive_warned": ""}
-            result = await self.bots.update_one(
-                {**identity, "is_active": {"$ne": active}}, update)
-            if not result.acknowledged:
-                raise RuntimeError("Profile state request was not acknowledged")
-            if result.matched_count == 1:
-                return True
-
-        # A competing request may have completed the same target state first.
-        # Read back after a no-match write; never report a presumed success.
-        current = await self.get_bot(bot_id)
-        if (not current or current.get("owner_id") != owner_id
-                or current.get("clone_profile") != profile
-                or current.get("is_deleted", False) is True
-                or current.get("is_active") is not active):
-            return False
-        if profile == "music" and active:
-            session = current.get("music_session_encrypted")
-            return isinstance(session, str) and session.startswith("enc:")
-        return True
+        update = {"$set": {"is_active": active}}
+        if active:
+            update["$set"]["last_active"] = now
+            update["$unset"] = {"deactivated_at": "", "deactivated_reason": "",
+                                "inactive_warned": ""}
+        result = await self.bots.update_one(
+            {"_id": bot_id, "owner_id": owner_id, "is_deleted": {"$ne": True},
+             "clone_profile": profile, "is_active": {"$ne": active}},
+            update,
+        )
+        return result.matched_count == 1
 
     async def set_music_runtime_state(self, bot_id: int, state: str) -> bool:
         """Publish a Music worker observation; not a distributed lease."""
@@ -488,8 +446,7 @@ class MainDB:
             return False
         result = await self.bots.update_one(
             {"_id": bot_id, "owner_id": owner_id, "is_deleted": {"$ne": True}},
-            {"$set": {"music_session_encrypted": session_encrypted},
-             "$inc": {"music_start_generation": 1}},
+            {"$set": {"music_session_encrypted": session_encrypted}},
         )
         return result.matched_count == 1
 

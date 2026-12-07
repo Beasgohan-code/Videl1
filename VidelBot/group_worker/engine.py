@@ -55,12 +55,6 @@ class GroupWorkerEngine:
     def active_count(self) -> int:
         return len(self.workers)
 
-    def get_worker(self, bot_id: int):
-        """Return the active or uncertain local client handle, if present."""
-        bot_id = int(bot_id)
-        worker = self.workers.get(bot_id)
-        return worker if worker is not None else self._uncertain_stops.get(bot_id)
-
     def _operation_lock(self, bot_id: int) -> asyncio.Lock:
         lock = self._operation_locks.get(bot_id)
         if lock is None:

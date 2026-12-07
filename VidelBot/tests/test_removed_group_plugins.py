@@ -1,4 +1,4 @@
-"""Only supported AniList, Anime downloader, and Widget plugins remain bundled."""
+"""Only the requested AniList and Widget plugins remain bundled."""
 import json
 from pathlib import Path
 

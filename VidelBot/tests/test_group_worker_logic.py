@@ -507,7 +507,6 @@ def test_group_worker_rich_start_pages_and_buttons(monkeypatch):
     assert rows[0][0].url == "https://t.me/MyGroupBot?startgroup=true"
     from core import premium_icons
     from core.ui import wzgram_markup
-    premium_icons.reset_runtime()
     monkeypatch.setattr(premium_icons.config, "PREMIUM_BUTTON_ICONS", True)
     monkeypatch.setattr(premium_icons.config, "PREMIUM_BUTTON_ICON_BOT_IDS", [42])
     premium_start = wzgram_markup(markup, bot_id=42)

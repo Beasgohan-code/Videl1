@@ -91,8 +91,7 @@ def settings_panel_buttons(bot_id: int, chats: list[dict]) -> Kb:
                 f"{'✅' if on else '▫️'} {chat_id} · {key.replace('_', ' ')}",
                 callback_data=f"clgset_t_{bot_id}_{chat_id}_{key}")])
     rows.append([Btn("🔄 Refresh", callback_data=f"clgset_{bot_id}")])
-    rows.append([Btn("🔙 Bot dashboard", callback_data=f"dashboard_{bot_id}")])
-    rows.append([Btn("🧩 Clone profile", callback_data=f"clprofile_{bot_id}")])
+    rows.append([Btn("🔙 Clone profile", callback_data=f"clprofile_{bot_id}")])
     return Kb(rows)
 
 

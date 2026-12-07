@@ -24,7 +24,7 @@ from pyrogram import Client, enums, filters
 from pyrogram.types import InlineKeyboardButton as Btn, InlineKeyboardMarkup as Kb
 
 from core.ui import smart_edit
-from filestore.database.main_db import MainDB, music_runtime_report_is_fresh
+from filestore.database.main_db import MainDB
 from filestore.fs_config import API_HASH, API_ID, LOGGER
 from filestore.utils.security import encrypt_token, is_encryption_enabled
 
@@ -142,12 +142,7 @@ async def select_music_profile(bot_id: int, owner_id: int) -> str:
         return "no_session"
     mode = bot.get("clone_profile", "filestore")
     if mode == "music" and bot.get("is_active") is True:
-        try:
-            return ("unchanged" if await main_db.set_profile_active(bot_id, owner_id, "music", True)
-                    else "changed")
-        except Exception:
-            log.warning("Music retry request could not be confirmed.")
-            return "changed"
+        return "unchanged"
     if bot.get("is_active") is not False:
         return "stop_first"
     if "clone_profile" in bot:
@@ -160,8 +155,7 @@ async def select_music_profile(bot_id: int, owner_id: int) -> str:
         {"_id": bot_id, "owner_id": owner_id, "is_deleted": {"$ne": True},
          "is_active": False, "clone_profile": match},
         {"$set": {"clone_profile": "music", "is_active": True},
-         "$unset": {"music_setup_pending": ""},
-         "$inc": {"music_start_generation": 1}},
+         "$unset": {"music_setup_pending": ""}},
     )
     return "saved" if result.matched_count else "changed"
 
@@ -240,37 +234,15 @@ async def music_runtime_toggle(client, query):
                     or not bot["music_session_encrypted"].startswith("enc:")):
         return await query.answer("Save an encrypted assistant session before starting Music.", show_alert=True)
     try:
-        accepted = await main_db.set_profile_active(bot_id, query.from_user.id, "music", desired)
+        await main_db.set_profile_active(bot_id, query.from_user.id, "music", desired)
     except Exception:
-        return await query.answer("Couldn't confirm the Music state request. Refresh the dashboard before retrying.",
+        return await query.answer("Couldn't save the Music state. Reopen the dashboard before retrying.",
                                   show_alert=True)
     current = await main_db.get_bot(bot_id)
-    if (not accepted or not current or current.get("clone_profile") != "music"
-            or current.get("owner_id") != query.from_user.id
-            or current.get("is_active") is not desired):
-        return await query.answer("The Music state changed while processing. Reopen the dashboard.", show_alert=True)
+    if not current or current.get("clone_profile") != "music":
+        return await query.answer("The clone profile changed. Reopen its dashboard.", show_alert=True)
     from filestore.main_bot.plugins.my_bots import _mode_dashboard
-    if desired:
-        runtime = current.get("music_runtime_state", "unknown")
-        if runtime == "running" and music_runtime_report_is_fresh(current):
-            notice = "Music is already running; fresh worker report received."
-        else:
-            notice = "Music start request saved. The dedicated worker will apply it on its next sync."
-    else:
-        notice = "Music stop request saved. The dedicated worker will apply it on its next sync."
-    await _mode_dashboard(query, current, "music", notice=notice)
-
-
-@Client.on_callback_query(filters.regex(r"^clmusicrefresh_(\d+)$"))
-async def music_runtime_refresh(client, query):
-    bot_id = int(query.matches[0].group(1))
-    bot = await _owned(query, bot_id)
-    if not bot:
-        return
-    if bot.get("clone_profile") != "music":
-        return await query.answer("This clone is no longer in Music mode.", show_alert=True)
-    from filestore.main_bot.plugins.my_bots import _mode_dashboard
-    await _mode_dashboard(query, bot, "music", notice="Dashboard snapshot refreshed; the worker report is a local observation.")
+    await _mode_dashboard(query, current, "music")
 
 
 @Client.on_callback_query(filters.regex(r"^clmusic_(\d+)$"))

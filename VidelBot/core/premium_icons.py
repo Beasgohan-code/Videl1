@@ -59,22 +59,7 @@ REGISTRY, _IDS_BY_EMOJI = _load_registry()
 # Explicit visual substitutes for requested glyphs absent from the verified
 # catalog. Keep the source glyph as the text/Unicode fallback; only the premium
 # custom-emoji artwork uses the mapped catalog glyph's verified ID.
-_EMOJI_SUBSTITUTES = {
-    "📜": "📋",
-    "🧰": "🔧",
-    # Clone worker dashboard labels whose exact glyphs are absent from the
-    # verified registry. Their original Unicode remains the fallback label.
-    "📩": "💌",
-    "🔙": "↩️",
-    "🧯": "🚨",
-}
-_ICON_ONLY_LABELS = {
-    "⬅": "Previous", "➡": "Next", "◀": "Previous", "▶": "Play",
-    "⏸": "Pause", "⏹": "Stop", "🔙": "Back", "❌": "Close",
-    "✅": "Done", "✔": "Done", "➕": "Add", "➖": "Remove",
-    "📩": "Message", "🧯": "Emergency",
-    "🔄": "Refresh", "⬆": "Up", "⬇": "Down", "🔍": "Search",
-}
+_EMOJI_SUBSTITUTES = {"📜": "📋", "🧰": "🔧"}
 
 
 def _pattern_for_emoji(emoji: str) -> str:
@@ -134,9 +119,9 @@ def emoji_id_for(emoji: str) -> str | None:
 def label_without_icon(label: str, emoji_id) -> str:
     """Drop a button's leading glyph only when its custom icon replaces that glyph.
 
-    Emoji-only labels get a short accessible action word so the button does not
-    display both the standard glyph and its custom icon. Fallback calls use the
-    original markup, so the Unicode label is restored.
+    If the glyph is the entire label, leave it intact: an emoji-only button still
+    needs readable text and should not become an empty or whitespace-only button.
+    Fallback calls use the original markup, so the Unicode label is restored.
     """
     if not isinstance(label, str) or not emoji_id:
         return label
@@ -147,11 +132,8 @@ def label_without_icon(label: str, emoji_id) -> str:
     glyph = match.group(0)
     if str(emoji_id) != emoji_id_for(glyph):
         return label
-    remainder = label[:leading] + label[leading + len(glyph):]
-    if not remainder.strip():
-        semantic = _ICON_ONLY_LABELS.get(_normalize_emoji(glyph))
-        return label[:leading] + semantic if semantic else label
-    return remainder.strip()
+    remainder = (label[:leading] + label[leading + len(glyph):]).strip()
+    return remainder or label
 
 
 def _render_text_segment(text: str) -> str:

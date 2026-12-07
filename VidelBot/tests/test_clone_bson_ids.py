@@ -52,8 +52,7 @@ def test_reactivation_accepts_decoded_bson_ids(monkeypatch):
             async def start_worker(self,bot): self.client=object()
         monkeypatch.setattr(clone_lifecycle.main_db,'get_bot',load)
         monkeypatch.setattr(clone_lifecycle.main_db,'reactivate_inactive_if_unchanged',mark)
-        from group_worker import engine as group_engine
-        monkeypatch.setattr(group_engine,'group_worker_engine',Worker())
+        monkeypatch.setattr(engine,'worker_engine',Worker())
         q=FakeQuery(f'cl_on_{BOT}',uid=OWNER);await clone_lifecycle.reactivate_cb(FakeClient(),q)
         assert run_id==[(BOT,OWNER)] and 'local client was found' in q.message.edits[-1]
     run(go())

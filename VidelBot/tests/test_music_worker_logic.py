@@ -1,6 +1,4 @@
 """Unit tests for the standalone clone Music worker (stage 1)."""
-import time
-
 from tests.harness import run
 from tests.test_group_worker_logic import _FakeCollection
 
@@ -763,39 +761,6 @@ def test_music_reconcile_cleans_orphaned_assistant_before_start(monkeypatch):
         result = await engine.reconcile()
         assert result == {"started": [94], "stopped": [94], "failed": []}
         assert orphan.stopped and 94 not in engine._assistants
-    run(scenario())
-
-
-def test_new_music_start_generation_clears_local_start_backoff(monkeypatch):
-    import music_worker.engine as module
-    from music_worker.engine import MusicWorkerEngine
-
-    class FakeApp:
-        is_connected = False
-        is_initialized = False
-
-    async def scenario():
-        engine = MusicWorkerEngine(store=object())
-        desired = {"_id": 96, "owner_id": 5, "clone_profile": "music", "is_active": True,
-                   "bot_token_encrypted": "enc:bot", "music_session_encrypted": "enc:session",
-                   "music_start_generation": 5}
-        calls = []
-        async def active(_profile): return [desired]
-        async def get_bot(_bot_id): return desired
-        async def set_state(_bot_id, _state): return True
-        async def fake_start(doc):
-            calls.append(doc)
-            engine.workers[96] = FakeApp()
-        engine._start_failures[96] = (3, time.monotonic() + 600)
-        engine._start_generations[96] = 4
-        monkeypatch.setattr(module.main_db, "get_active_bots_for_profile", active)
-        monkeypatch.setattr(module.main_db, "get_bot", get_bot)
-        monkeypatch.setattr(module.main_db, "set_music_runtime_state", set_state)
-        monkeypatch.setattr(engine, "_start_locked", fake_start)
-
-        result = await engine.reconcile()
-        assert result == {"started": [96], "stopped": [], "failed": []}
-        assert len(calls) == 1 and 96 not in engine._start_failures
     run(scenario())
 
 

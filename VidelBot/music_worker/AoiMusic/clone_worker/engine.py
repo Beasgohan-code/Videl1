@@ -74,7 +74,6 @@ class MusicWorkerEngine:
         # credentials without retaining the secret strings in another map.
         self._loaded_configs: dict[int, str] = {}
         self._start_failures: dict[int, tuple[int, float]] = {}
-        self._start_generations: dict[int, int] = {}
         self.store = store or MusicWorkerStore(get_db())
 
     @property
@@ -155,7 +154,6 @@ class MusicWorkerEngine:
         for bot_id in list(self._start_failures):
             if bot_id not in desired_by_id:
                 self._start_failures.pop(bot_id, None)
-                self._start_generations.pop(bot_id, None)
         running_ids = (set(self.workers) | set(self._assistants) | set(self._players)
                        | set(self._uncertain_stops) | set(self._uncertain_players))
         stopped, started, failed = [], [], []
@@ -164,15 +162,8 @@ class MusicWorkerEngine:
                 stopped.append(bot_id)
             else:
                 failed.append(bot_id)
-            self._start_generations.pop(bot_id, None)
         now = time.monotonic()
         for bot_id, doc in desired_by_id.items():
-            generation = doc.get("music_start_generation", 0)
-            if type(generation) is int and generation >= 0:
-                previous_generation = self._start_generations.get(bot_id)
-                if previous_generation is not None and generation != previous_generation:
-                    self._start_failures.pop(bot_id, None)
-                self._start_generations[bot_id] = generation
             orphaned_resources = (bot_id not in self.workers
                                   and (bot_id in self._assistants or bot_id in self._players))
             if (bot_id in self._uncertain_stops or bot_id in self._uncertain_players

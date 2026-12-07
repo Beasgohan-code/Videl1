@@ -123,7 +123,6 @@ def _custom_emoji_rejection(error) -> bool:
     text = str(error).lower()
     names_emoji = any(token in text for token in (
         "custom_emoji", "custom emoji", "emoji_id", "emoji id", "tg-emoji", "document_id",
-        "button_icon", "button icon",
     ))
     rejects = any(token in text for token in (
         "invalid", "unsupported", "not supported", "not allowed", "forbidden",
@@ -136,38 +135,17 @@ def _wrap_method(method):
     @functools.wraps(method)
     async def wrapped(self, *args, **kwargs):
         token = _ACTIVE_PREMIUM_BOT.set(None)
-        original_markup = kwargs.get("reply_markup")
-        decorated_markup = None
-        bot_id = _bot_id(self)
-        if original_markup is not None and bot_id:
-            try:
-                from core.ui import _custom_icon_in_markup, wzgram_markup
-                decorated_markup = wzgram_markup(original_markup, bot_id=bot_id)
-                kwargs["reply_markup"] = decorated_markup
-                if _custom_icon_in_markup(decorated_markup):
-                    _ACTIVE_PREMIUM_BOT.set(bot_id)
-            except Exception as error:
-                # Premium button decoration is cosmetic; leave the original keyboard usable.
-                log.debug("premium button decoration skipped (%s)", type(error).__name__)
-                kwargs["reply_markup"] = original_markup
         try:
             try:
                 return await method(self, *args, **kwargs)
             except Exception as error:
-                rejected_bot = _ACTIVE_PREMIUM_BOT.get()
-                if not rejected_bot or not _custom_emoji_rejection(error):
+                bot_id = _ACTIVE_PREMIUM_BOT.get()
+                if not bot_id or not _custom_emoji_rejection(error):
                     raise
                 from core import premium_icons
-                premium_icons.mark_unsupported(rejected_bot)
+                premium_icons.mark_unsupported(bot_id)
                 _ACTIVE_PREMIUM_BOT.set(None)
-                if original_markup is not None and decorated_markup is not None:
-                    try:
-                        from core.ui import wzgram_markup
-                        kwargs["reply_markup"] = wzgram_markup(
-                            original_markup, bot_id=rejected_bot, premium_icons=False)
-                    except Exception:
-                        kwargs["reply_markup"] = original_markup
-                log.debug("Telegram rejected premium emoji for bot %s; retrying this send as Unicode", rejected_bot)
+                log.debug("Telegram rejected premium emoji for bot %s; retrying this send as Unicode", bot_id)
                 return await method(self, *args, **kwargs)
         finally:
             _ACTIVE_PREMIUM_BOT.reset(token)
