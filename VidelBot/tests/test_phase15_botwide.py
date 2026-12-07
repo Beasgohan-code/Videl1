@@ -226,7 +226,7 @@ def test_language_detection_choice_and_home_screen():
     from core.menus import home_kb
     en = [b.text for row in home_kb().inline_keyboard for b in row]
     hi = [b.text for row in home_kb("hi").inline_keyboard for b in row]
-    assert "⚡ Clone Bot" in en and "⚡ क्लोन बॉट" in hi
+    assert "⚡ ᴄʟᴏɴᴇ ʙᴏᴛ" in en and "⚡ क्लोन बॉट" in hi
     assert "lang_menu" in [b.callback_data for row in home_kb().inline_keyboard for b in row]
     m = FakeMsg("/lang", uid=42)
     run(i18n.lang_cmd(FakeClient(), m))

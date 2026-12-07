@@ -117,9 +117,9 @@ def tools_doc(username: str):
     doc = Doc("🧰", "Tools", "handy utilities – reply to a file or send text")
     doc.table([
         ("/mediainfo", "Reply to media or pass a direct HTTP link: codecs, tracks, bitrate"),
-        ("/imdb", "Movie & TV series cards with ratings, cast & trailers"),
-        ("/anime", "AniList anime, /manga & /character cards"),
-        ("/mdl", "MyDramaList Asian drama search & cast"),
+        ("/anime", "AniList anime cards with interactive tabs"),
+        ("/manga", "AniList manga, manhwa & novel cards"),
+        ("/character", "AniList character bios and appearances"),
         ("/checklist", "Interactive task checklists (DM, group & Business)"),
         ("/rename", "Reply to a file with a new name to re-upload it"),
         ("/upload", "Reply to a file (≤ 200 MB) for a public download link"),
@@ -131,13 +131,8 @@ def tools_doc(username: str):
         ("/ping", "Bot latency"),
         ("/guide", "Illustrated guide with plans & FAQ"),
     ], header=("Command", "What it does"))
-    doc.details("🛡 Group moderation (Bot API 10.3)", Doc().items([
-        Raw("/gsettings · /rules · /setrules · /welcome · /goodbye"),
-        Raw("/gban · /gunban · /kick · /mute · /unmute · /warn · /warns"),
-        Raw("/tag · /deltag · /clearreactions · /topic · /joinmode · /lock · /antiraid · /modreport"),
-    ]))
     doc.details("💡 Tips", Doc().items([
-        "In groups, /help /id /info /guide /rules answer only you (ephemeral messages).",
+        "In groups, /help /id /info /guide answer only you (ephemeral messages).",
         Raw(f"Inline: type <code>@{html.escape(username)} text</code> in any chat to share a QR / short link."),
     ]), open_=True)
     return doc
@@ -190,23 +185,49 @@ def channels_text() -> str:
 # ════════════════════════════════════════════════════════════════
 # Keyboards
 # ════════════════════════════════════════════════════════════════
-def home_kb(lang: str = "en") -> InlineKeyboardMarkup:
-    """Features first, then account, then info – same callbacks as the original SRC grid (+ 🌐 language)."""
+_SMALL_CAPS = str.maketrans(
+    "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ",
+    "ᴀʙᴄᴅᴇꜰɢʜɪᴊᴋʟᴍɴᴏᴘǫʀꜱᴛᴜᴠᴡxʏᴢᴀʙᴄᴅᴇꜰɢʜɪᴊᴋʟᴍɴᴏᴘǫʀꜱᴛᴜᴠᴡxʏᴢ",
+)
+
+
+def _small_caps(label: str) -> str:
+    """Use compact Latin small caps while leaving emoji and other scripts intact."""
+    return str(label).translate(_SMALL_CAPS)
+
+
+def home_kb(lang: str = "en", username: str | None = None) -> InlineKeyboardMarkup:
+    """Render the requested start shortcuts first, then keep every module shortcut available."""
+    import re
     from core.i18n import t
-    info = [Btn(t("b.about", lang), callback_data="about_btn")]
+
+    label = lambda key: _small_caps(t(key, lang))
+
+    username = str(username or "")
+    can_add = bool(re.fullmatch(r"[A-Za-z][A-Za-z0-9_]{4,31}", username))
+    add_me = Btn(label("b.add_me"), url=f"https://t.me/{username}?startgroup=true") if can_add else None
+    support = None
     if SUPPORT_ENABLED and OWNERS:
-        info.append(Btn(t("b.support", lang), callback_data="support_btn"))
+        support = Btn(label("b.support"), callback_data="support_btn")
+    elif SUPPORT_URL:
+        support = Btn(label("b.support"), url=SUPPORT_URL)
+    owner_id = OWNERS[0] if OWNERS else 0
+    dev = Btn(label("b.dev"), url=f"tg://user?id={owner_id}") if owner_id else None
+
+    info = [Btn(label("b.about"), callback_data="about_btn")]
     if UPDATES_URL or SUPPORT_URL:
-        info.append(Btn(t("b.channels", lang), callback_data="channels_info"))
-    info.append(Btn(t("b.language", lang).split(" ", 1)[0] if len(info) >= 3 else t("b.language", lang),
-                    callback_data="lang_menu"))
-    return InlineKeyboardMarkup([
-        [Btn(t("b.clone", lang), callback_data="back_menu"), Btn(t("b.encoder", lang), callback_data="help_enc")],
-        [Btn(t("b.rename", lang), callback_data="help_rename"), Btn(t("b.tools", lang), callback_data="help_tools")],
-        [Btn(t("b.settings", lang), callback_data="settings_btn"), Btn(t("b.help", lang), callback_data="help_btn")],
-        [Btn(t("b.premium", lang), callback_data="buy_premium"), Btn(t("b.refer", lang), callback_data="refer_btn")],
-        info,
-    ])
+        info.append(Btn(label("b.channels"), callback_data="channels_info"))
+    rows_ = [
+        [button for button in (add_me, support) if button],
+        [Btn(label("b.help"), callback_data="help_btn"),
+         Btn(label("b.language"), callback_data="lang_menu")],
+        [button for button in (dev, *info) if button],
+        [Btn(label("b.clone"), callback_data="back_menu"), Btn(label("b.encoder"), callback_data="help_enc")],
+        [Btn(label("b.rename"), callback_data="help_rename"), Btn(label("b.tools"), callback_data="help_tools")],
+        [Btn(label("b.settings"), callback_data="settings_btn"), Btn(label("b.premium"), callback_data="buy_premium")],
+        [Btn(label("b.refer"), callback_data="refer_btn")],
+    ]
+    return InlineKeyboardMarkup([row for row in rows_ if row])
 
 
 def help_kb(user_id: int, close: bool = False) -> InlineKeyboardMarkup:
@@ -228,10 +249,15 @@ def back_home_kb(back: str = None, extra=None) -> InlineKeyboardMarkup:
 
 def clone_hub_kb() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup([
-        [Btn("⚡ Create Bot", callback_data="create_bot"), Btn("📋 My Bots", callback_data="my_bots")],
-        [Btn("📖 Help", callback_data="clone_help"), Btn("ℹ️ About", callback_data="clone_about")],
-        [Btn("⬅️ Back to Home", callback_data="start_btn")],
+        [Btn("⚡ ᴄʀᴇᴀᴛᴇ ʙᴏᴛ", callback_data="create_bot"), Btn("📋 ᴍʏ ʙᴏᴛs", callback_data="my_bots")],
+        [Btn("📖 ʜᴇʟᴘ", callback_data="clone_help"), Btn("ℹ️ ᴀʙᴏᴜᴛ", callback_data="clone_about")],
+        [Btn("⬅️ ʙᴀᴄᴋ ᴛᴏ ʜᴏᴍᴇ", callback_data="start_btn")],
     ])
+
+
+async def clone_hub_keyboard(user_id: int) -> InlineKeyboardMarkup:
+    # Capability is checked after Create Bot, not while rendering the old card.
+    return clone_hub_kb()
 
 
 def premium_kb(until=None) -> InlineKeyboardMarkup:
@@ -267,8 +293,9 @@ def premium_kb(until=None) -> InlineKeyboardMarkup:
 async def render_home(client: Client, query: CallbackQuery):
     from core.i18n import get_lang
     lang = await get_lang(query.from_user)
+    bot = await _bot(client)
     text, pic = await asyncio.gather(start_text(client, query.from_user, lang=lang), random_start_pic())
-    await edit_with_preview(client, query.message, text, home_kb(lang), pic=pic)
+    await edit_with_preview(client, query.message, text, home_kb(lang, bot.get("username")), pic=pic)
 
 
 async def render_settings(query_or_msg, user_id: int, edit: bool = True):
@@ -280,6 +307,9 @@ async def render_settings(query_or_msg, user_id: int, edit: bool = True):
     text, kb = saver_settings_view(user_id, await db.check_premium(user_id))
     if edit:
         return await smart_edit(query_or_msg.message, text, kb)
+    client = getattr(query_or_msg, "_client", None)
+    if client is not None:
+        return await send_with_preview(client, query_or_msg.chat.id, text, kb, reply_to=query_or_msg.id)
     return await query_or_msg.reply_text(text, reply_markup=kb, parse_mode=HTML)
 
 
@@ -287,7 +317,17 @@ def _clear_flows(user_id: int):
     """Abort any clone-bot wizard. Returns the aborted state (or None)."""
     try:
         from filestore.main_bot.plugins.create_bot import _creation_state
-        return _creation_state.pop(user_id, None)
+        state = _creation_state.get(user_id)
+        if state and state.get("step") == "registering":
+            return None  # the database write may already be in flight
+        state = _creation_state.pop(user_id, None)
+        if state:
+            timer = state.pop("profile_timer", None)
+            if timer:
+                timer.cancel()
+            for key in ("token", "registration_token", "restore_expected_token"):
+                state.get("data", {}).pop(key, None)
+        return state
     except Exception:
         return None
 
@@ -321,7 +361,7 @@ async def start_cmd(client: Client, message: Message):
     if arg in ("clone", "mybots"):
         return await send_with_preview(client, message.chat.id,
                                        texts.CLONE_START_MSG.format(mention=message.from_user.mention),
-                                       clone_hub_kb(), pic=await random_start_pic())
+                                       await clone_hub_keyboard(uid), pic=await random_start_pic())
     if arg == "help":
         return await rich.reply(message, help_doc(), reply_markup=help_kb(uid, close=True))
     if arg == "settings":
@@ -362,9 +402,10 @@ async def start_cmd(client: Client, message: Message):
     greeting = f"<b>👋 Hello {html.escape(message.from_user.first_name or '')},</b>"
     from core.i18n import get_lang
     lang = await get_lang(message.from_user)
+    bot = await _bot(client)
     _, text, pic = await asyncio.gather(stream.draft(client, message.chat.id, greeting),
                                         start_text(client, message.from_user, lang=lang), random_start_pic())
-    await send_with_preview(client, message.chat.id, text, home_kb(lang), pic=pic, reply_to=message.id,
+    await send_with_preview(client, message.chat.id, text, home_kb(lang, bot.get("username")), pic=pic, reply_to=message.id,
                             effect_id=effect("fire"))
 
 
@@ -397,10 +438,11 @@ async def about_cmd(client: Client, message: Message):
 
 @Client.on_message(filters.command(["clone", "mybots", "create"]) & filters.private)
 async def clone_cmd(client: Client, message: Message):
-    _clear_flows(message.from_user.id)
+    uid = message.from_user.id
+    _clear_flows(uid)
     await send_with_preview(client, message.chat.id,
                             texts.CLONE_START_MSG.format(mention=message.from_user.mention),
-                            clone_hub_kb(), pic=await random_start_pic())
+                            await clone_hub_keyboard(uid), pic=await random_start_pic())
 
 
 @Client.on_message(filters.command("settings"))
@@ -421,7 +463,9 @@ async def cancel_cmd(client: Client, message: Message):
         return
 
     from filestore.main_bot.plugins.create_bot import _creation_state
-    if _creation_state.pop(uid, None) is not None:
+    if (_creation_state.get(uid) or {}).get("step") == "registering":
+        return await message.reply_text("⏳ Registration is already being processed. Check My Bots before retrying.")
+    if _clear_flows(uid) is not None:
         done.append("clone-bot setup")
 
     from core import support
@@ -465,10 +509,15 @@ async def menu_callbacks(client: Client, query: CallbackQuery):
         return await query.answer(channels_text()[:200], show_alert=True)
 
     if data == "start_btn":
-        _clear_flows(uid)
+        from filestore.main_bot.plugins.create_bot import _creation_state
+        if uid in _creation_state:
+            if _creation_state[uid].get("step") == "registering":
+                return await query.answer("Registration is in progress. Check My Bots and wait for it to finish.", show_alert=True)
+            return await query.answer("A bot setup or setting is in progress. Continue it or use /cancel in private chat.", show_alert=True)
         await render_home(client, query)
 
     elif data in ("help_btn", "help_saver"):
+        await query.answer()
         await rich.edit(msg, help_doc(), help_kb(uid))
 
     elif data == "about_btn":
@@ -482,9 +531,13 @@ async def menu_callbacks(client: Client, query: CallbackQuery):
         await edit_with_preview(client, msg, premium_text(), premium_kb(await premium_until(uid)), pic=SUBSCRIPTION)
 
     elif data == "back_menu":
-        _clear_flows(uid)
+        from filestore.main_bot.plugins.create_bot import _creation_state
+        if uid in _creation_state:
+            if _creation_state[uid].get("step") == "registering":
+                return await query.answer("Registration is in progress. Check My Bots and wait for it to finish.", show_alert=True)
+            return await query.answer("A bot setup or setting is in progress. Continue it or use /cancel in private chat.", show_alert=True)
         await edit_with_preview(client, msg, texts.CLONE_START_MSG.format(mention=query.from_user.mention),
-                                clone_hub_kb(), pic=await random_start_pic())
+                                await clone_hub_keyboard(uid), pic=await random_start_pic())
         if not CLONE_ENABLED and uid not in ADMINS:
             await query.answer("🚧 New clone creation is temporarily disabled.", show_alert=True)
 

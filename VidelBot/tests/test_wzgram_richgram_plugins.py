@@ -29,6 +29,8 @@ def fresh_state():
     plugin_manager._enabled.clear()
     plugin_manager.discover()
     yield
+    plugin_manager.set_plugins_dir(os.path.join(os.getcwd(), "plugins"))
+    plugin_manager.discover()
     no_botapi()
 
 
@@ -176,7 +178,7 @@ def test_stoppable_rich_draft_and_generation_stopped_handler():
     from core import stream
 
     wc = DummyWzClient()
-    m = FakeMsg("/imdb Interstellar", uid=42, client=wc)
+    m = FakeMsg("/anime Frieren", uid=42, client=wc)
 
     async def _exercise():
         async with stream.progress(m, "Working…", can_stop=True) as prog:
@@ -199,31 +201,6 @@ def test_stoppable_rich_draft_and_generation_stopped_handler():
     assert any(c[0] == "send_rich_message_draft" and c[3].get("can_stop") is True for c in wc.recorded)
 
 
-def test_managed_bot_updated_push_hook_connects_without_polling(monkeypatch):
-    from filestore.main_bot.plugins import create_bot, managed_bots
-
-    use_botapi(responses={"GetManagedBotToken": "777888:AAInstantManagedBotToken123456"})
-    monkeypatch.setattr(
-        create_bot,
-        "validate_bot_token",
-        lambda tok: __import__("asyncio").sleep(0, result={"id": 777888, "first_name": "Clone", "username": "instant_clone_bot"}),
-    )
-    status = FakeMsg("waiting", uid=0, chat_id=5)
-    create_bot._creation_state[5] = {
-        "step": "awaiting_token",
-        "data": {"managed_username": "tester_123456_bot", "managed_status_msg": status},
-    }
-    upd = types.ManagedBotUpdated(
-        user=types.User(id=5, first_name="Tester"),
-        bot=types.User(id=777888, first_name="Clone", username="instant_clone_bot", is_bot=True),
-    )
-    try:
-        run(managed_bots.on_managed_bot_updated(FakeClient(), upd))
-        assert create_bot._creation_state[5]["step"] == "awaiting_channel"
-        assert create_bot._creation_state[5]["data"]["managed"] is True
-        assert any("Token verified" in e for e in status.edits)
-    finally:
-        create_bot._creation_state.pop(5, None)
 
 
 # ───────────────────────── 3. Interactive /checklist & /nftgift ─────────────────────────
@@ -297,25 +274,25 @@ def test_plugin_manager_discovery_toggle_and_persistence():
     from core.plugins_cmd import plugins_cmd, plugins_mgr_cb
 
     discovered = plugin_manager.discover()
-    assert {"imdb", "anilist", "mydramalist", "exportsession"} <= set(discovered)
+    assert set(discovered) == {"anilist", "anime_download", "widget"}
 
     # Toggle off → persisted in MongoDB → survives fresh sync_db()
-    run(plugin_manager.disable("imdb"))
-    assert plugin_manager.is_enabled("imdb") is False
+    run(plugin_manager.disable("anilist"))
+    assert plugin_manager.is_enabled("anilist") is False
     plugin_manager._enabled.clear()
     run(plugin_manager.sync_db())
-    assert plugin_manager.is_enabled("imdb") is False
+    assert plugin_manager.is_enabled("anilist") is False
 
     # Re-enable via /plugins callback
     c = FakeClient()
     m = FakeMsg("/plugins", uid=111, client=c)
     run(plugins_cmd(c, m))
-    assert "imdb" in m.replies[-1]
+    assert "anilist" in m.replies[-1]
 
-    q = FakeQuery("plg_mgr:tog:imdb", uid=111)
+    q = FakeQuery("plg_mgr:tog:anilist", uid=111)
     q.matches = [__import__("re").match(r"^plg_mgr:(list|(info|tog|rel):([\w_-]+))$", q.data)]
     run(plugins_mgr_cb(c, q))
-    assert plugin_manager.is_enabled("imdb") is True
+    assert plugin_manager.is_enabled("anilist") is True
 
     # Semver validation check
     with pytest.raises(ValueError):
@@ -332,9 +309,9 @@ def test_plugin_installer_safe_zip_tar_and_traversal_blocking():
     )
     from core.plugin_manager import plugin_manager
 
-    url, sub = resolve_github_source("gh:SilentDemonSD/WZML-X@wzv3-dev:plugins/imdb")
+    url, sub = resolve_github_source("gh:SilentDemonSD/WZML-X@wzv3-dev:plugins/example")
     assert url == "https://codeload.github.com/SilentDemonSD/WZML-X/tar.gz/wzv3-dev"
-    assert sub == "plugins/imdb"
+    assert sub == "plugins/example"
 
     with tempfile.TemporaryDirectory() as tmp:
         tmp_path = Path(tmp)
@@ -380,61 +357,7 @@ def test_plugin_installer_safe_zip_tar_and_traversal_blocking():
         assert "hello_world" not in plugin_manager.manifests
 
 
-# ───────────────────────── 5. Bundled Rich Plugins (/imdb, /anime, /mdl, /exportsession) ─────────────────────────
-def test_imdb_plugin_search_and_detail_card(monkeypatch):
-    from plugins.imdb import plugin as imdb_plg
-
-    monkeypatch.setattr(
-        imdb_plg,
-        "search_imdb_sync",
-        lambda q: [
-            {"id": "tt0816692", "title": "Interstellar", "year": 2014, "kind": "movie", "rating": 8.7},
-            {"id": "tt0133093", "title": "The Matrix", "year": 1999, "kind": "movie", "rating": 8.7},
-        ],
-    )
-    monkeypatch.setattr(
-        imdb_plg,
-        "fetch_imdb_detail_sync",
-        lambda tid: SimpleNamespace(
-            imdb_id=tid,
-            title="Interstellar",
-            year=2014,
-            year_end=None,
-            kind="movie",
-            cover_url="https://example.com/interstellar.jpg",
-            rating=8.7,
-            votes=2100000,
-            metacritic_rating=74,
-            duration=169,
-            certificate="PG-13",
-            genres=["Adventure", "Drama", "Sci-Fi"],
-            country_codes=["US", "GB"],
-            countries=None,
-            languages_text=["English"],
-            release_date="2014-11-07",
-            awards=SimpleNamespace(wins=44, nominations=148),
-            plot="A team of explorers travel through a wormhole in space.",
-            directors=[SimpleNamespace(name="Christopher Nolan")],
-            stars=[SimpleNamespace(name="Matthew McConaughey", characters=["Cooper"])],
-            worldwide_gross="$733,202,212",
-            url="https://www.imdb.com/title/tt0816692/",
-            trailers=["https://www.imdb.com/video/vi1586278169/"],
-        ),
-    )
-
-    c = FakeClient()
-    m = FakeMsg("/imdb Interstellar", uid=5, client=c)
-    run(imdb_plg.imdb_cmd(c, m))
-    assert "𝗜𝗠𝗗𝗕 𝗦𝗘𝗔𝗥𝗖𝗛" in m.replies[-1] and "Interstellar" in m.replies[-1]
-
-    q = FakeQuery("plg_imdb:pick:tt0816692:5", uid=5)
-    q.message._client = c
-    q.matches = [__import__("re").match(r"^plg_imdb:(pick|back):([\w_-]+):(\d+)$", q.data)]
-    run(imdb_plg.imdb_cb(c, q))
-    all_calls = " ".join(str(x) for x in c.calls) + " ".join(str(x) for x in q.message.edits)
-    assert "Christopher Nolan" in all_calls and "8.7/10" in all_calls and "United States" in all_calls
-
-
+# ───────────────────────── 5. Retained AniList plugin ─────────────────────────
 def test_anilist_plugin_anime_tabs_and_character(monkeypatch):
     from plugins.anilist import plugin as ani_plg
 
@@ -494,48 +417,6 @@ def test_anilist_plugin_anime_tabs_and_character(monkeypatch):
     mc = FakeMsg("/character Spike Spiegel", uid=5, client=c)
     run(ani_plg.character_cmd(c, mc))
     assert any("Swimming Bird" in str(x) and "ᴄᴏᴡʙᴏʏ ʙᴇʙᴏᴘ" in str(x) for x in c.calls)
-
-
-def test_mydramalist_and_exportsession_plugins(monkeypatch):
-    from plugins.exportsession import plugin as sess_plg
-    from plugins.mydramalist import plugin as mdl_plg
-
-    async def fake_search_mdl(q):
-        return [{"slug": "702277-alchemy-of-souls", "title": "Alchemy of Souls", "year": 2022, "type": "Drama", "rating": 9.1}]
-
-    async def fake_fetch_mdl(slug):
-        return {
-            "title": "Alchemy of Souls",
-            "poster": "https://example.com/aos.jpg",
-            "rating": 9.1,
-            "synopsis": "Mages in Daeho face fate twisted by a forbidden spell.",
-            "details": {"country": "South Korea", "type": "Drama", "episodes": "20", "aired": "2022", "duration": "1 hr. 20 min."},
-            "others": {"genres": ["Action", "Romance", "Fantasy"], "original_network": ["tvN"]},
-            "casts": [{"name": "Lee Jae Wook", "role": "Jang Uk"}],
-        }
-
-    monkeypatch.setattr(mdl_plg, "search_mdl", fake_search_mdl)
-    monkeypatch.setattr(mdl_plg, "fetch_mdl_drama", fake_fetch_mdl)
-    c = FakeClient()
-    m = FakeMsg("/mdl Alchemy of Souls", uid=5, client=c)
-    run(mdl_plg.mdl_cmd(c, m))
-    assert any("South Korea" in str(x) and "Jang Uk" in str(x) for x in c.calls)
-
-    # ExportSession security gate: non-owner blocked, owner gets confirmation & spoiler export
-    m_non_owner = FakeMsg("/exportsession", uid=5, client=c)
-    run(sess_plg.exportsession_cmd(c, m_non_owner))
-    assert "Only bot owners" in m_non_owner.replies[-1]
-
-    m_owner = FakeMsg("/exportsession", uid=111, client=c)
-    run(sess_plg.exportsession_cmd(c, m_owner))
-    assert "Never share a session string" in m_owner.replies[-1]
-
-    c.export_session_string = lambda: __import__("asyncio").sleep(0, result="WZGRAM_TEST_SESSION_STRING_XYZ")
-    monkeypatch.setattr(sess_plg, "AUTO_DELETE_SEC", 0)
-    q = FakeQuery("plg_sess:export", uid=111)
-    q.matches = [__import__("re").match(r"^plg_sess:(export|cancel)$", q.data)]
-    run(sess_plg.exportsession_cb(c, q))
-    assert "<tg-spoiler><code>WZGRAM_TEST_SESSION_STRING_XYZ</code></tg-spoiler>" in q.message.edits[-1]
 
 
 # ───────────────────────── 6. Direct URL /mediainfo & Rich /speedtest ─────────────────────────
