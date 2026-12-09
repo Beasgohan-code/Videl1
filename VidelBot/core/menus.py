@@ -358,7 +358,7 @@ async def start_cmd(client: Client, message: Message):
         from saver.start import premium_text
         return await send_with_preview(client, message.chat.id, premium_text(), premium_kb(await premium_until(uid)),
                                        pic=SUBSCRIPTION)
-    if arg in ("clone", "mybots"):
+    if arg in ("clone", "mybots", "panel"):
         return await send_with_preview(client, message.chat.id,
                                        texts.CLONE_START_MSG.format(mention=message.from_user.mention),
                                        await clone_hub_keyboard(uid), pic=await random_start_pic())
@@ -436,7 +436,7 @@ async def about_cmd(client: Client, message: Message):
     await rich.reply(message, await about_doc(client), reply_markup=back_home_kb())
 
 
-@Client.on_message(filters.command(["clone", "mybots", "create"]) & filters.private)
+@Client.on_message(filters.command(["clone", "mybots", "create", "panel"]) & filters.private)
 async def clone_cmd(client: Client, message: Message):
     uid = message.from_user.id
     _clear_flows(uid)

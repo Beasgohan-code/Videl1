@@ -30,6 +30,17 @@ def user_result(value=True, uid=123456):
     return at.User(id=uid, is_bot=True, first_name='Videl', username='VidelBot', can_manage_bots=value)
 
 
+def test_panel_command_opens_user_scoped_clone_hub(monkeypatch):
+    captured = []
+    async def send(client, chat_id, text, markup, **kw): captured.append((text, markup))
+    async def picture(): return None
+    monkeypatch.setattr(menus, 'send_with_preview', send)
+    monkeypatch.setattr(menus, 'random_start_pic', picture)
+    run(menus.clone_cmd(FakeClient(), FakeMsg('/panel', uid=5)))
+    assert captured
+    assert 'my_bots' in buttons(captured[-1][1])
+
+
 def test_old_clone_card_has_small_caps_and_original_buttons_without_capability_check(monkeypatch):
     captured = []
     async def send(client, chat_id, text, markup, **kw): captured.append((text, markup))

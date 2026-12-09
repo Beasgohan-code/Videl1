@@ -26,8 +26,11 @@ music bot and does not need a second `BOT_TOKEN` or global assistant session.
 
 The controller already provides the owner flow: choose a clone's Music profile,
 securely save its assistant session, then use the clone dashboard to request
-start/stop and manage Music defaults. Bot tokens and user sessions stay in the
-existing encrypted clone record; they are never copied to worker env variables.
+start/stop and manage Music defaults. In the main bot, `/panel` and `/mybots`
+both open the signed-in user's clone hub; registry reads and dashboard callbacks
+are scoped to that Telegram user, so the command does not grant access to other
+owners' clones. Bot tokens and user sessions stay in the existing encrypted
+clone record; they are never copied to worker env variables.
 
 ## Deploy
 
