@@ -74,6 +74,51 @@ def test_prompt_offers_paste_and_create():
     run(go())
 
 
+def test_pasted_session_requires_live_user_validation_before_storage(monkeypatch):
+    async def invalid(_session):
+        return False
+    monkeypatch.setattr(music_session, "validate_assistant_session", invalid)
+
+    async def go():
+        db = await _bot()
+        result = await music_session.save_session_and_select(4242, 5, "A" * 90)
+        record = await db.get_bot(4242)
+        assert result == "invalid_session"
+        assert "music_session_encrypted" not in record
+        assert record.get("clone_profile", "filestore") == "filestore"
+        assert record["is_active"] is False
+
+    run(go())
+
+
+def test_validation_client_must_be_user_and_must_disconnect(monkeypatch):
+    from types import SimpleNamespace
+
+    class ValidationClient:
+        def __init__(self, is_bot=False):
+            self.is_bot = is_bot
+            self.started = False
+            self.stopped = False
+        async def start(self): self.started = True
+        async def get_me(self):
+            return SimpleNamespace(id=77, is_bot=self.is_bot)
+        async def stop(self, block=True): self.stopped = True
+
+    clients = []
+    def factory(_session):
+        client = ValidationClient(is_bot=bool(clients))
+        clients.append(client)
+        return client
+    monkeypatch.setattr(music_session, "_make_validation_client", factory)
+
+    async def go():
+        assert await music_session.validate_assistant_session("A" * 80) is True
+        assert await music_session.validate_assistant_session("B" * 80) is False
+        assert all(client.started and client.stopped for client in clients)
+
+    run(go())
+
+
 def test_music_profile_cannot_be_selected_before_encrypted_session_exists():
     async def go():
         db = await _bot()
@@ -85,7 +130,11 @@ def test_music_profile_cannot_be_selected_before_encrypted_session_exists():
     run(go())
 
 
-def test_paste_flow_saves_encrypted_session_and_selects_music():
+def test_paste_flow_saves_encrypted_session_and_selects_music(monkeypatch):
+    async def validate(_session):
+        return True
+    monkeypatch.setattr(music_session, "validate_assistant_session", validate)
+
     async def go():
         db = await _bot()
         q = _query("clmsess_paste_4242")
@@ -237,6 +286,10 @@ def test_other_users_and_strangers_cannot_use_the_flow():
 
 
 def test_session_write_is_owner_scoped_and_transfer_during_flow_does_not_leak(monkeypatch):
+    async def validate(_session):
+        return True
+    monkeypatch.setattr(music_session, "validate_assistant_session", validate)
+
     async def go():
         db = await _bot()
         assert not await db.set_music_session(4242, 999, "enc:attacker-session")

@@ -40,7 +40,7 @@ def test_music_worker_store_scoping_and_commands():
     from music_worker.store import MusicWorkerStore
 
     names = [n for n, _ in MUSIC_WORKER_COMMANDS]
-    for cmd in ("play", "queue", "skip", "stop", "remove", "move", "settings"):
+    for cmd in ("play", "panel", "queue", "skip", "stop", "remove", "move", "settings"):
         assert cmd in names
 
     async def scenario():
@@ -72,6 +72,124 @@ def test_music_worker_store_scoping_and_commands():
     run(scenario())
 
 
+def test_music_clone_panel_is_registry_owner_only_and_redacts_session():
+    from tests.harness import FakeClient, FakeMsg, run as _run
+    from music_worker.handlers import _BotHandlers
+
+    class Store:
+        async def get_log_channel(self, bot_id):
+            assert bot_id == 901
+            return -10070000000901
+
+    async def scenario():
+        async def owner_lookup(bot_id):
+            assert bot_id == 901
+            return {"_id": 901, "owner_id": 55, "clone_profile": "music",
+                    "is_deleted": False, "music_session_encrypted": "enc:NEVER-SHOW-THIS",
+                    "music_runtime_state": "running"}
+
+        handlers = _BotHandlers(bot_id=901, owner_id=55, store=Store(),
+                                owner_lookup=owner_lookup)
+        owner_message = FakeMsg("/panel", uid=55)
+        await handlers._owner_panel_view(FakeClient(), owner_message)
+        rendered = "\\n".join(owner_message.replies)
+        assert "Bot ID" in rendered and "901" in rendered
+        assert "Assistant session:</b> encrypted session saved" in rendered
+        assert "Voice chat joined:</b> not independently observed" in rendered
+        assert "queue-only" in rendered
+        assert "Local queue cache" in rendered
+        assert "NEVER-SHOW-THIS" not in rendered
+
+        class SettingsStore(Store):
+            async def get_settings(self, bot_id, chat_id):
+                assert (bot_id, chat_id) == (901, 0)
+                return {"dj_mode": True, "autoplay": False, "loop_mode": "all",
+                        "speed": 1.25, "volume": 125}
+
+        settings_handlers = _BotHandlers(bot_id=901, owner_id=55, store=SettingsStore(),
+                                         owner_lookup=owner_lookup)
+        settings_message = FakeMsg("/panel", uid=55)
+        await settings_handlers._owner_panel_view(FakeClient(), settings_message, page="settings")
+        settings_rendered = "\\n".join(settings_message.replies)
+        assert "Clone Music defaults" in settings_rendered
+        assert "admins only" in settings_rendered and "1.25" in settings_rendered
+        buttons = settings_handlers._owner_panel_markup("settings", {
+            "dj_mode": True, "autoplay": False, "loop_mode": "all", "speed": 1.25, "volume": 125
+        })
+        callback_data = [button.callback_data for row in buttons.inline_keyboard for button in row
+                         if getattr(button, "callback_data", None)]
+        assert "mcp:901:set:dj_mode" in callback_data
+        assert "mcp:901:set:volume" in callback_data
+        assert "mcp:901:close" in callback_data
+
+        stranger_message = FakeMsg("/panel", uid=56)
+        await handlers._owner_panel_view(FakeClient(), stranger_message)
+        assert "only to the registered owner" in stranger_message.replies[-1]
+
+    _run(scenario())
+
+
+def test_music_owner_panel_controls_are_owner_checked_and_persist_clone_defaults():
+    from tests.harness import FakeMsg, FakeQuery, run as _run
+    from music_worker.handlers import _BotHandlers
+
+    class Store:
+        def __init__(self):
+            self.defaults = {"dj_mode": False, "autoplay": False, "loop_mode": "off",
+                            "speed": 1.0, "volume": 100}
+            self.writes = []
+
+        async def get_settings(self, bot_id, chat_id):
+            assert (bot_id, chat_id) == (901, 0)
+            return dict(self.defaults)
+
+        async def update_settings(self, bot_id, chat_id, update):
+            self.writes.append((bot_id, chat_id, dict(update)))
+            self.defaults.update(update)
+            return dict(self.defaults)
+
+    class App:
+        def __init__(self):
+            self.callbacks = []
+        def on_message(self, *args, **kwargs):
+            return lambda fn: fn
+        def on_callback_query(self, *args, **kwargs):
+            return lambda fn: self.callbacks.append(fn) or fn
+
+    async def scenario():
+        store = Store()
+        async def owner_lookup(bot_id):
+            return {"_id": bot_id, "owner_id": 55, "clone_profile": "music",
+                    "is_deleted": False}
+
+        app = App()
+        handlers = _BotHandlers(bot_id=901, owner_id=55, store=store,
+                                owner_lookup=owner_lookup)
+        handlers.attach(app)
+        callback = next(fn for fn in app.callbacks if fn.__name__ == "_owner_panel_action")
+        query = FakeQuery("mcp:901:set:dj_mode", uid=55,
+                          message=FakeMsg("panel", uid=55))
+        await callback(app, query)
+        assert store.defaults["dj_mode"] is True
+        assert store.writes == [(901, 0, {"dj_mode": True})]
+        assert query.answers[-1] == (None, False)
+
+        store.defaults["volume"] = 200
+        volume_query = FakeQuery("mcp:901:set:volume", uid=55,
+                                 message=FakeMsg("panel", uid=55))
+        await callback(app, volume_query)
+        assert store.defaults["volume"] == 10  # wrap uses the validated minimum, not invalid zero
+
+        stranger = FakeQuery("mcp:901:set:autoplay", uid=56,
+                             message=FakeMsg("panel", uid=56))
+        await callback(app, stranger)
+        assert store.defaults["autoplay"] is False
+        assert len(store.writes) == 2
+        assert stranger.answers[-1] == ("Owner verification failed.", True)
+
+    _run(scenario())
+
+
 def test_music_playback_logger_uses_clone_scoped_destination_and_escapes_text():
     from music_worker.handlers import _BotHandlers
 
@@ -99,6 +217,18 @@ def test_music_playback_logger_uses_clone_scoped_destination_and_escapes_text():
         assert app.sent[0][1]["parse_mode"]
 
     run(scenario())
+
+
+def test_music_voice_engine_requires_assistant_account():
+    from music_worker.engine import _build_player_for_assistant
+
+    calls = []
+    builder = lambda client: calls.append(client) or "player"
+    assert _build_player_for_assistant(None, builder) is None
+    assert calls == []
+    assistant = object()
+    assert _build_player_for_assistant(assistant, builder) == "player"
+    assert calls == [assistant]
 
 
 def test_music_worker_engine_stop_all_stops_every_clone():

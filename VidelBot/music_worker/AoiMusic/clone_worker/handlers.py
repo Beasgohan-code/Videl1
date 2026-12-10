@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import html
 import logging
+import re
 import time
 
 from pyrogram import Client, enums, filters
@@ -64,12 +65,15 @@ async def _is_admin(client: Client, chat_id: int, user_id: int) -> bool:
 
 
 class _BotHandlers:
-    def __init__(self, *, bot_id: int, owner_id: int, store, player=None):
+    def __init__(self, *, bot_id: int, owner_id: int, store, player=None,
+                 assistant=None, owner_lookup=None):
         self.bot_id = int(bot_id)
         self.owner_id = int(owner_id)
         self.store = store
         self.queue = PlayQueue()
         self.player = player  # VoicePlayer or None (queue-only mode)
+        self.assistant = assistant
+        self.owner_lookup = owner_lookup
         self._suppress_until: dict[int, float] = {}
         self._loaded_chats: set[int] = set()
         self._pos: dict[int, dict] = {}  # chat_id -> {track, base, start}
@@ -283,6 +287,176 @@ class _BotHandlers:
                                  parse_mode=enums.ParseMode.HTML)
         return False
 
+    async def _current_owner_record(self, user_id: int, chat_id: int):
+        """Read the current registry owner; never trust a command argument or stale owner snapshot."""
+        if (type(user_id) is not int or user_id <= 0 or chat_id != user_id
+                or self.owner_lookup is None):
+            return None
+        try:
+            bot = await self.owner_lookup(self.bot_id)
+        except Exception:
+            _log.warning("owner panel registry lookup failed for clone %s", self.bot_id)
+            return None
+        if (not isinstance(bot, dict) or bot.get("_id") != self.bot_id
+                or bot.get("owner_id") != user_id or bot.get("is_deleted") is True
+                or bot.get("clone_profile") != "music"):
+            return None
+        return bot
+
+    def _owner_panel_markup(self, page: str, settings: dict | None = None) -> InlineKeyboardMarkup:
+        bot = self.bot_id
+        rows = []
+        if page == "settings" and settings is not None:
+            rows.extend([
+                [_btn(f"{'✅' if settings.get('dj_mode') else '▫️'} DJ mode",
+                      f"mcp:{bot}:set:dj_mode")],
+                [_btn(f"{'✅' if settings.get('autoplay') else '▫️'} Autoplay",
+                      f"mcp:{bot}:set:autoplay")],
+                [_btn(f"🔁 Repeat: {settings.get('loop_mode', 'off')}",
+                      f"mcp:{bot}:set:loop_mode"),
+                 _btn(f"🎚 Speed: {float(settings.get('speed', 1.0)):g}×",
+                      f"mcp:{bot}:set:speed")],
+                [_btn(f"🔊 Volume: {settings.get('volume', 100)}%",
+                      f"mcp:{bot}:set:volume")],
+            ])
+        rows.append([
+            _btn("📊 Overview", f"mcp:{bot}:page:overview"),
+            _btn("⚙️ Music defaults", f"mcp:{bot}:page:settings"),
+        ])
+        if page == "overview":
+            rows.append([_btn("🔄 Refresh", f"mcp:{bot}:page:overview")])
+        try:
+            import config
+            main_username = str(getattr(config, "MAIN_BOT_USERNAME", "") or "")
+            if re.fullmatch(r"[A-Za-z][A-Za-z0-9_]{4,31}", main_username, flags=re.ASCII):
+                rows.append([_btn("🔐 Assistant session setup",
+                                  f"https://t.me/{main_username}?start=mybots", url=True)])
+        except Exception:
+            pass
+        rows.append([_btn("✖ Close", f"mcp:{bot}:close")])
+        return InlineKeyboardMarkup(rows)
+
+    async def _owner_panel_view(self, client: Client, message, *, edit=False, page="overview"):
+        query = message if edit else None
+        target = query.message if query is not None else message
+        user = query.from_user if query is not None else getattr(target, "from_user", None)
+        chat = getattr(target, "chat", None)
+        user_id = getattr(user, "id", None)
+        chat_id = getattr(chat, "id", None)
+        if getattr(chat, "type", None) != enums.ChatType.PRIVATE:
+            if query is not None:
+                return await query.answer("Open the panel in a private chat with this clone.", show_alert=True)
+            return await target.reply_text("Open /panel in a private chat with this clone.")
+        bot = await self._current_owner_record(user_id, chat_id)
+        if bot is None:
+            if query is not None:
+                return await query.answer("Owner verification failed; reopen the panel from the registered owner account.",
+                                          show_alert=True)
+            return await target.reply_text("This panel is available only to the registered owner of this clone.")
+
+        if page == "settings":
+            try:
+                settings = await self.store.get_settings(self.bot_id, 0)
+                failure = ""
+            except Exception as exc:
+                settings = None
+                failure = f"\n\nSettings could not be loaded ({type(exc).__name__}); no changes were made."
+            if settings is None:
+                text = ("<b>⚙️ Clone Music defaults</b>\n\n"
+                        "Defaults for groups using this clone could not be read. This may be a database failure."
+                        + _esc(failure))
+                markup = self._owner_panel_markup("overview")
+            else:
+                text = (
+                    "<b>⚙️ Clone Music defaults</b>\n\n"
+                    "These values apply to groups without an existing chat-specific override. "
+                    "They do not change settings saved for individual groups.\n\n"
+                    f"<b>DJ mode:</b> {'admins only' if settings.get('dj_mode') else 'off'}\n"
+                    f"<b>Autoplay:</b> {'on' if settings.get('autoplay') else 'off'}\n"
+                    f"<b>Repeat:</b> {_esc(settings.get('loop_mode', 'off'))}\n"
+                    f"<b>Speed:</b> {_esc(settings.get('speed', 1.0))}×\n"
+                    f"<b>Volume:</b> {_esc(settings.get('volume', 100))}%\n\n"
+                    "Changes are saved for this clone only."
+                )
+                markup = self._owner_panel_markup("settings", settings)
+            if query is not None:
+                await target.edit_text(text, reply_markup=markup, parse_mode=enums.ParseMode.HTML)
+                return await query.answer()
+            return await target.reply_text(text, reply_markup=markup, parse_mode=enums.ParseMode.HTML)
+
+        me = getattr(client, "me", None)
+        if me is None:
+            try:
+                me = await client.get_me()
+            except Exception:
+                me = None
+        username = getattr(me, "username", None)
+        first_name = getattr(me, "first_name", None) or getattr(me, "name", None) or "Music clone"
+        configured = (isinstance(bot.get("music_session_encrypted"), str)
+                      and bot["music_session_encrypted"].startswith("enc:"))
+        assistant_connected = (self.assistant is not None
+                               and getattr(self.assistant, "is_connected", False) is True)
+        player_ready = self._player_ready()
+        if not configured:
+            voice_engine_state = "not initialized (assistant session missing)"
+        elif self.assistant is None or not assistant_connected:
+            voice_engine_state = "not initialized (assistant disconnected)"
+        elif self.player is None:
+            voice_engine_state = "unavailable (PyTgCalls missing or initialization failed)"
+        else:
+            voice_engine_state = "installed and initialized" if player_ready else "installed but not initialized"
+        active_local = [entry for entry in self._pos.values()
+                        if entry.get("start") is not None]
+        current = active_local[0] if active_local else None
+        track = current.get("track") if current else None
+        track_text = (_esc(str(track.get("title") or "Untitled")[:120])
+                      if isinstance(track, dict) else "No active local track marker")
+        local_chat_ids = self.queue.chat_ids()
+        local_queue_items = sum(len(self.queue.snapshot(chat_id)) for chat_id in local_chat_ids)
+        try:
+            log_channel = await self.store.get_log_channel(self.bot_id)
+        except Exception:
+            log_channel = None
+        runtime = bot.get("music_runtime_state", "unknown")
+        if runtime not in ("starting", "running", "stopping", "stopped", "uncertain"):
+            runtime = "unknown"
+        elif runtime in ("starting", "running", "stopping", "uncertain"):
+            try:
+                from filestore.database.main_db import music_runtime_report_is_fresh
+                if not music_runtime_report_is_fresh(bot):
+                    runtime = "stale"
+            except Exception:
+                runtime = "unknown"
+        username_line = f"@{_esc(username)}" if isinstance(username, str) and username else "not available"
+        text = (
+            "<b>🎵 Music clone owner panel</b>\n\n"
+            f"<b>Bot:</b> {_esc(first_name)} · {username_line}\n"
+            f"<b>Bot ID:</b> <code>{self.bot_id}</code>\n"
+            f"<b>Owner:</b> <a href=\"tg://user?id={user_id}\">registered owner</a> (<code>{user_id}</code>)\n\n"
+            f"<b>Worker report:</b> {_esc(runtime)} (coarse local observation)\n"
+            f"<b>Bot client:</b> {'connected' if getattr(client, 'is_connected', False) is True else 'not confirmed'}\n"
+            f"<b>Assistant session:</b> {'encrypted session saved' if configured else 'not configured'}\n"
+            f"<b>Assistant client:</b> {'connected' if assistant_connected else ('disconnected' if configured else 'not configured')}\n"
+            f"<b>Voice engine:</b> {_esc(voice_engine_state)}\n"
+            "<b>Voice chat joined:</b> not independently observed\n"
+            f"<b>Track:</b> {track_text} <i>(local marker, not remote proof; {len(active_local)} local active marker(s))</i>\n"
+            f"<b>Local queue cache:</b> {local_queue_items} track(s) across {len(local_chat_ids)} chat(s) observed by this process\n"
+            f"<b>Playback mode:</b> {'player ready' if player_ready else 'queue-only'}\n"
+            f"<b>Log channel:</b> <code>{log_channel}</code>\n"
+            "<b>Sudo / developers:</b> not configured in this clone runtime\n"
+            "<b>Recent errors:</b> not persisted by this runtime yet\n\n"
+            "To add or replace an assistant session, use the main Videl bot's My Bots → this clone → Music setup. "
+            "Do not send session strings to this clone; this panel never accepts credentials.\n\n"
+            "Playback is confirmed only by a live voice-chat staging check. A connected bot or queued track is not proof of playback."
+        )
+        markup = self._owner_panel_markup("overview")
+        if query is not None:
+            await target.edit_text(text, reply_markup=markup,
+                                   parse_mode=enums.ParseMode.HTML)
+            return await query.answer()
+        return await target.reply_text(text, reply_markup=markup,
+                                       parse_mode=enums.ParseMode.HTML)
+
     # ── registration ───────────────────────────────────────────────
     def attach(self, app: Client) -> None:
         self.app = app
@@ -297,6 +471,61 @@ class _BotHandlers:
             await m.reply_text(self._home_text(),
                                reply_markup=self._home_markup(getattr(me, "username", "") or ""),
                                parse_mode=enums.ParseMode.HTML)
+
+        @app.on_message(filters.private & filters.command("panel"))
+        async def _owner_panel(c, m: Message):
+            await self._owner_panel_view(c, m)
+
+        @app.on_callback_query(filters.regex(
+                rf"^mcp:{bot_id}:(?:overview|page:(?:overview|settings)|"
+                r"set:(?:dj_mode|autoplay|loop_mode|speed|volume)|close)$"))
+        async def _owner_panel_action(c, q: CallbackQuery):
+            parts = (q.data or "").split(":")
+            if len(parts) < 3 or parts[1] != str(self.bot_id):
+                return await q.answer("This panel belongs to another clone.", show_alert=True)
+            chat = getattr(getattr(q, "message", None), "chat", None)
+            user_id = getattr(getattr(q, "from_user", None), "id", None)
+            if getattr(chat, "type", None) != enums.ChatType.PRIVATE:
+                return await q.answer("Use the owner panel in a private chat.", show_alert=True)
+            owner = await self._current_owner_record(user_id, getattr(chat, "id", None))
+            if owner is None:
+                return await q.answer("Owner verification failed.", show_alert=True)
+            action = ":".join(parts[2:])
+            if action == "close":
+                await q.message.delete()
+                return await q.answer("Closed")
+            if action.startswith("set:"):
+                key = action.split(":", 1)[1]
+                try:
+                    settings = await self.store.get_settings(self.bot_id, 0)
+                    if key in ("dj_mode", "autoplay"):
+                        update = {key: not bool(settings.get(key))}
+                    elif key == "loop_mode":
+                        modes = ("off", "one", "all")
+                        current = settings.get(key, "off")
+                        update = {key: modes[(modes.index(current) + 1) % len(modes)]
+                                  if current in modes else "off"}
+                    elif key == "speed":
+                        values = (0.5, 0.75, 1.0, 1.25, 1.5, 2.0)
+                        current = float(settings.get(key, 1.0))
+                        update = {key: values[(values.index(current) + 1) % len(values)]
+                                  if current in values else 1.0}
+                    elif key == "volume":
+                        values = (10, 25, 50, 75, 100, 125, 150, 175, 200)
+                        current = int(settings.get(key, 100))
+                        update = {key: values[(values.index(current) + 1) % len(values)]
+                                  if current in values else 100}
+                    else:
+                        return await q.answer("Unknown setting.", show_alert=True)
+                    await self.store.update_settings(self.bot_id, 0, update)
+                except Exception as exc:
+                    _log.warning("owner panel setting write failed for clone %s (%s)",
+                                  self.bot_id, type(exc).__name__)
+                    return await q.answer("Could not save the setting; nothing was confirmed.",
+                                          show_alert=True)
+                return await self._owner_panel_view(c, q, edit=True, page="settings")
+            page = "settings" if action == "page:settings" else "overview"
+            return await self._owner_panel_view(c, q, edit=True, page=page)
 
         @app.on_message(filters.group & filters.command(["play", "p", "vplay", "playforce", "cplay"]))
         async def _play(c, m: Message):
@@ -847,14 +1076,17 @@ class _BotHandlers:
             await q.answer("Saved ✅")
 
 
-def attach_music_handlers(app: Client, *, bot_id: int, owner_id: int, store, player=None) -> _BotHandlers:
-    handlers = _BotHandlers(bot_id=bot_id, owner_id=owner_id, store=store, player=player)
+def attach_music_handlers(app: Client, *, bot_id: int, owner_id: int, store, player=None,
+                          assistant=None, owner_lookup=None) -> _BotHandlers:
+    handlers = _BotHandlers(bot_id=bot_id, owner_id=owner_id, store=store, player=player,
+                            assistant=assistant, owner_lookup=owner_lookup)
     handlers.attach(app)
     return handlers
 
 
 MUSIC_WORKER_COMMANDS = [
     ("start", "About this music clone"),
+    ("panel", "Owner-only clone runtime overview"),
     ("play", "Play/queue a song: /play <name> or reply to audio"),
     ("vplay", "Play video in the voice chat"),
     ("playforce", "Play now, keep the queue"),

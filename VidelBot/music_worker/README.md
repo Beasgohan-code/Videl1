@@ -3,7 +3,10 @@
 A dedicated worker process for Videl clone bots with the **Music** profile.
 It uses Videl's existing clone registry, encrypted bot-token and assistant
 session fields, profile controls, owner-scoped dashboards, and Mongo-backed
-per-clone settings, queues, and playlists. It does not run a separate global
+per-clone settings, queues, and playlists. Each clone exposes a private `/panel`
+with a registry-owner-checked runtime overview and editable defaults for DJ mode,
+autoplay, repeat, speed, and volume; per-group settings are not yet browsable
+from that panel. It does not run a separate global
 music bot and does not need a second `BOT_TOKEN` or global assistant session.
 
 ## Clone lifecycle
@@ -45,6 +48,8 @@ pip install -r music_worker/requirements.txt
 
 Configure the same `config.env` values used by Videl, including `API_ID`,
 `API_HASH`, `MONGO_URI` (or `DB_URI`), and a valid `ENCRYPTION_KEY`. Set
+`MAIN_BOT_USERNAME` on the Music service to enable the panel's direct assistant-setup link.
+Set
 `CLONE_PROFILES_SINGLE_INSTANCE=True` and configure the deployment for exactly
 one worker instance. For non-Docker deployments, install FFmpeg on the host
 and ensure both `ffmpeg` and `ffprobe` are on `PATH`. Then start it from
@@ -86,7 +91,11 @@ global bot or user session.
 
 Clone-profile handlers currently provide `/play`, queue controls, `/pause`,
 `/resume`, `/skip`, `/stop`, `/remove`, `/move`, settings, search and personal
-playlists, with per-clone/per-chat isolation. Owners can configure safe playback
+playlists, with per-clone/per-chat isolation. Every active Music clone also
+registers a private, registry-owner-checked `/panel` overview with live local
+bot/assistant/player observations and a refresh action. This is an initial
+read-only overview, not the full settings/roles/diagnostics dashboard requested;
+see `docs/AOIMUSIC_CLONE_FEATURE_AUDIT.md` for exact parity gaps. Owners can configure safe playback
 defaults and a separate Music playback-log channel from the clone dashboard;
 the clone posts a concise entry when a track starts. Playback uses the clone's
 assistant session when configured; a missing or unusable player degrades

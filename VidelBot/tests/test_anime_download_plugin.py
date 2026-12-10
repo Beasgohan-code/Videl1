@@ -32,8 +32,10 @@ def test_anime_plugin_uses_unique_namespaced_commands():
     core = (ROOT / "core/commands.py").read_text()
     user_commands = _command_names(core, "USER_COMMANDS")
     group_commands = _command_names(core, "GROUP_COMMANDS")
-    assert {"animewatch", "animeongoing", "animeschedule"} <= user_commands
-    assert {"animewatch", "animeongoing", "animeschedule"} <= group_commands
+    assert not ({"animewatch", "animeongoing", "animeschedule", "animehelp"} & user_commands)
+    assert not ({"animewatch", "animeongoing", "animeschedule", "animehelp"} & group_commands)
+    assert manifest.get("enabled") is False
+    assert "disabled" in manifest["description"].lower()
 
 
 
@@ -90,7 +92,12 @@ def test_anime_plugin_has_lifecycle_and_mapping_auto_download_controls():
         assert symbol in plugin
 
     index = json.loads((ROOT / "plugins/index.json").read_text())
-    assert any(item["name"] == "anime_download" for item in index["plugins"])
+    entry = next(item for item in index["plugins"] if item["name"] == "anime_download")
+    assert "disabled" in entry["description"].lower()
+    assert "ANIME_EPISODE_DOWNLOADS_ENABLED = False" in plugin
+    assert "if not ANIME_EPISODE_DOWNLOADS_ENABLED:" in plugin
+    callback = plugin.split("async def anime_download_callback", 1)[1]
+    assert callback.index("if not ANIME_EPISODE_DOWNLOADS_ENABLED:") < callback.index("if not plugin_enabled")
 
 
 def test_source_validation_and_title_normalization_are_safe():

@@ -16,7 +16,7 @@
       "name": "anime_download",
       "version": "1.2.0",
       "author": "Videl",
-      "description": "Anime search, schedule, downloads, channel mapping, and optional auto-delivery",
+      "description": "Legacy third-party anime source adapter disabled; use AniList metadata",
       "commands": [
         "animewatch",
         "animeongoing",

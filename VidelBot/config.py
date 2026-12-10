@@ -96,6 +96,7 @@ BOT_TOKEN = os.environ.get("BOT_TOKEN", "")
 API_ID = env_int("API_ID", 0)
 API_HASH = os.environ.get("API_HASH", "")
 BOT_NAME = os.environ.get("BOT_NAME", "Videl")
+MAIN_BOT_USERNAME = os.environ.get("MAIN_BOT_USERNAME", "").strip().lstrip("@")
 
 # ==============================
 # Users & Permissions

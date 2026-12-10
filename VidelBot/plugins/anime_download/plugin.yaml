@@ -1,7 +1,8 @@
 name: anime_download
 version: 1.2.0
+enabled: false
 author: Videl
-description: Search, schedule, episode downloads, channel mappings, and optional automated delivery
+description: Legacy third-party anime source adapter; scraping and episode delivery are disabled
 entry: plugin.py
 min_bot_version: 3.0.0
 license: GPL-3.0-only

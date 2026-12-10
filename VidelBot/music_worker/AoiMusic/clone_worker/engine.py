@@ -38,6 +38,15 @@ main_db = MainDB()
 _PLAYER_STOP_TIMEOUT = 5.0
 
 
+def _build_player_for_assistant(assistant, builder):
+    """Only create the voice engine for the configured user assistant.
+
+    Bot-client playback is not the supported voice-chat architecture. Missing
+    or invalid sessions must leave the clone connected in queue-only mode.
+    """
+    return builder(assistant) if assistant is not None else None
+
+
 def _attach_activity_middleware(app, bot_id: int) -> None:
     """Keep Videl's idle lifecycle accurate for activity handled by Music clones."""
     async def update_activity(client, update):
@@ -217,10 +226,9 @@ class MusicWorkerEngine:
         )
         _attach_activity_middleware(app, bot_id)
         from .player import build_player
-        # Playback runs on the assistant user account when the clone has
-        # one (collected by the main bot's Music setup); the clone bot
-        # itself only takes commands. Without a session we fall back to
-        # the bot client (queue-only or bot-joined playback).
+        # Voice playback requires the clone's assistant user account. The
+        # clone bot only handles commands; missing/invalid sessions stay
+        # connected in explicit queue-only mode and never run PyTgCalls on a bot.
         assistant = None
         encrypted = bot_doc.get("music_session_encrypted")
         if encrypted:
@@ -237,10 +245,11 @@ class MusicWorkerEngine:
             except Exception:
                 log.warning("music clone %s: assistant session unusable; bot-client playback", bot_id)
                 assistant = None
-        player = build_player(assistant or app)
+        player = _build_player_for_assistant(assistant, build_player)
         attach_music_handlers(app, bot_id=bot_id,
                               owner_id=int(bot_doc["owner_id"]), store=self.store,
-                              player=player)
+                              player=player, assistant=assistant,
+                              owner_lookup=main_db.get_bot)
         try:
             await app.start()
             if assistant is not None:
@@ -259,8 +268,10 @@ class MusicWorkerEngine:
             app.set_parse_mode(ParseMode.HTML)
             commands = [BotCommand(name, desc) for name, desc in MUSIC_WORKER_COMMANDS]
             await app.set_bot_commands(commands)
+            group_commands = [BotCommand(name, desc) for name, desc in MUSIC_WORKER_COMMANDS
+                              if name != "panel"]
             try:
-                await app.set_bot_commands(commands, scope=BotCommandScopeAllGroupChats())
+                await app.set_bot_commands(group_commands, scope=BotCommandScopeAllGroupChats())
             except Exception:
                 log.warning("Group-scope commands unavailable for clone %s.", bot_id)
             async with self._lock:

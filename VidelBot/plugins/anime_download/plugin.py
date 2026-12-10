@@ -51,35 +51,37 @@ class Plugin(PluginBase):
         global _CLIENT
         if client is not None:
             _CLIENT = client
-        await _run_blocking(_cleanup_stale_downloads)
-        if _CLIENT is not None and _coerce_bool(await _setting("auto_download", False)):
-            _start_worker(_CLIENT)
+        # Old persisted auto-download settings are deliberately inert.
+        await _stop_worker()
 
     async def shutdown(self, client=None) -> None:
         await _stop_worker()
 
     async def on_enable(self) -> None:
-        if _CLIENT is not None and _coerce_bool(await _setting("auto_download", False)):
-            _start_worker(_CLIENT)
+        # Enabling the legacy metadata wrapper must never revive third-party
+        # source scraping or automatic episode delivery.
+        await _stop_worker()
 
     async def on_disable(self) -> None:
         await _stop_worker()
 
     async def on_configure(self, config_map: dict) -> None:
-        # `/plugins settings` is another supported control surface, so keep the
-        # background worker in sync with settings changed outside Anime commands.
-        if _CLIENT is None:
-            return
-        if plugin_enabled("anime_download") and _coerce_bool(await _setting("auto_download", False)):
-            _start_worker(_CLIENT)
-        else:
-            await _stop_worker()
+        # Old saved settings are retained for possible migration, but the
+        # unsupported provider/download path is never started.
+        await _stop_worker()
 
 
 _SESSIONS: dict[str, dict] = {}
 _MAX_SESSIONS = 300
 _RESULT_PAGE_SIZE = 8
 _EPISODE_PAGE_SIZE = 10
+# The legacy third-party episode-source/downloader path is deliberately disabled.
+# AniList discovery/metadata remains available through plugins/anilist instead.
+ANIME_EPISODE_DOWNLOADS_ENABLED = False
+_DOWNLOADS_DISABLED_TEXT = (
+    "Third-party episode scraping and downloads are disabled. Use /anime for "
+    "AniList metadata; official viewing links require an authorized provider."
+)
 _SOURCE_NAMES = {"anikoto": "Anikoto", "animesalt": "AnimeSalt"}
 _DOWNLOAD_LIMIT = asyncio.Semaphore(2)
 _ACTIVE_DOWNLOADS: set[str] = set()
@@ -261,6 +263,8 @@ def _close_scraper(scraper) -> None:
 
 
 def _search_sources(query: str, source_mode: str = "both") -> list[dict]:
+    if not ANIME_EPISODE_DOWNLOADS_ENABLED:
+        return []
     source_hint = _supported_source(query)
     sources = [source_hint] if source_hint else ([source_mode] if source_mode != "both" else ["anikoto", "animesalt"])
     found: list[dict] = []
@@ -288,6 +292,8 @@ def _search_sources(query: str, source_mode: str = "both") -> list[dict]:
 
 
 def _list_episodes(url: str) -> list[dict]:
+    if not ANIME_EPISODE_DOWNLOADS_ENABLED:
+        return []
     source = _supported_source(url)
     if not source:
         raise ValueError("Unsupported anime source URL")
@@ -299,6 +305,8 @@ def _list_episodes(url: str) -> list[dict]:
 
 
 def _recently_updated(source_mode: str = "both") -> list[dict]:
+    if not ANIME_EPISODE_DOWNLOADS_ENABLED:
+        return []
     result: list[dict] = []
     seen: set[str] = set()
     sources = ("anikoto", "animesalt") if source_mode == "both" else (source_mode,)
@@ -325,7 +333,9 @@ def _recently_updated(source_mode: str = "both") -> list[dict]:
 
 
 def _fetch_schedule() -> list[dict]:
-    """Fetch today's release schedule from the reference bot's schedule source (IST)."""
+    """Legacy schedule scraper is disabled; use AniList metadata instead."""
+    if not ANIME_EPISODE_DOWNLOADS_ENABLED:
+        return []
     try:
         from bs4 import BeautifulSoup
         from curl_cffi import requests as c_requests
@@ -368,6 +378,8 @@ def _cleanup_stale_downloads(max_age_hours: int = 48) -> None:
 
 
 def _download_episode(url: str, quality: str, progress_queue: queue.Queue, user_id: int):
+    if not ANIME_EPISODE_DOWNLOADS_ENABLED:
+        raise RuntimeError(_DOWNLOADS_DISABLED_TEXT)
     binary = get_binary_path()
     if not binary or not Path(binary).is_file():
         raise RuntimeError("N_m3u8DL-RE was not found. Install it or add it to PATH.")
@@ -478,6 +490,8 @@ async def _send_files(client, chat_id: int, files: list[Path], title: str, episo
 
 
 async def _search_command(message: Message, query: str) -> None:
+    if not ANIME_EPISODE_DOWNLOADS_ENABLED:
+        return await message.reply_text(_DOWNLOADS_DISABLED_TEXT)
     query = (query or "").strip()
     if not query:
         return await message.reply_text("<b>Usage:</b> <code>/animewatch title or source URL</code>")
@@ -514,6 +528,8 @@ async def animewatch_cmd(client: Client, message: Message):
 
 @Client.on_message(filters.command("animeongoing") & plugin_filter("anime_download"))
 async def animeongoing_cmd(client: Client, message: Message):
+    if not ANIME_EPISODE_DOWNLOADS_ENABLED:
+        return await message.reply_text(_DOWNLOADS_DISABLED_TEXT)
     status = await message.reply_text("📡 Loading recently updated anime…")
     try:
         source_mode = await _configured_source()
@@ -529,6 +545,8 @@ async def animeongoing_cmd(client: Client, message: Message):
 
 @Client.on_message(filters.command("animeschedule") & plugin_filter("anime_download"))
 async def animeschedule_cmd(client: Client, message: Message):
+    if not ANIME_EPISODE_DOWNLOADS_ENABLED:
+        return await message.reply_text(_DOWNLOADS_DISABLED_TEXT)
     status = await message.reply_text("📆 Fetching today's release schedule (IST)…")
     items = await _run_blocking(_fetch_schedule)
     if not items:
@@ -541,6 +559,8 @@ async def animeschedule_cmd(client: Client, message: Message):
 
 @Client.on_message(filters.private & filters.command("animemanage") & plugin_filter("anime_download"))
 async def animemanage_cmd(client: Client, message: Message):
+    if not ANIME_EPISODE_DOWNLOADS_ENABLED:
+        return await message.reply_text(_DOWNLOADS_DISABLED_TEXT)
     if not await _require_admin(message):
         return
     auto = _coerce_bool(await _setting("auto_download", False))
@@ -563,6 +583,8 @@ async def animemanage_cmd(client: Client, message: Message):
 
 @Client.on_message(filters.private & filters.command("animeauto") & plugin_filter("anime_download"))
 async def animeauto_cmd(client: Client, message: Message):
+    if not ANIME_EPISODE_DOWNLOADS_ENABLED:
+        return await message.reply_text(_DOWNLOADS_DISABLED_TEXT)
     if not await _require_admin(message):
         return
     args = message.command[1:] if message.command else []
@@ -584,6 +606,8 @@ async def animeauto_cmd(client: Client, message: Message):
 
 @Client.on_message(filters.private & filters.command("animesource") & plugin_filter("anime_download"))
 async def animesource_cmd(client: Client, message: Message):
+    if not ANIME_EPISODE_DOWNLOADS_ENABLED:
+        return await message.reply_text(_DOWNLOADS_DISABLED_TEXT)
     if not await _require_admin(message):
         return
     args = message.command[1:] if message.command else []
@@ -599,6 +623,8 @@ async def animesource_cmd(client: Client, message: Message):
 
 @Client.on_message(filters.private & filters.command("animequality") & plugin_filter("anime_download"))
 async def animequality_cmd(client: Client, message: Message):
+    if not ANIME_EPISODE_DOWNLOADS_ENABLED:
+        return await message.reply_text(_DOWNLOADS_DISABLED_TEXT)
     if not await _require_admin(message):
         return
     args = message.command[1:] if message.command else []
@@ -614,6 +640,8 @@ async def animequality_cmd(client: Client, message: Message):
 
 @Client.on_message(filters.private & filters.command("animemode") & plugin_filter("anime_download"))
 async def animemode_cmd(client: Client, message: Message):
+    if not ANIME_EPISODE_DOWNLOADS_ENABLED:
+        return await message.reply_text(_DOWNLOADS_DISABLED_TEXT)
     if not await _require_admin(message):
         return
     args = message.command[1:] if message.command else []
@@ -628,6 +656,8 @@ async def animemode_cmd(client: Client, message: Message):
 
 @Client.on_message(filters.private & filters.command("animeautodel") & plugin_filter("anime_download"))
 async def animeautodel_cmd(client: Client, message: Message):
+    if not ANIME_EPISODE_DOWNLOADS_ENABLED:
+        return await message.reply_text(_DOWNLOADS_DISABLED_TEXT)
     if not await _require_admin(message):
         return
     args = message.command[1:] if message.command else []
@@ -646,6 +676,8 @@ async def animeautodel_cmd(client: Client, message: Message):
 
 @Client.on_message(filters.private & filters.command("animemap") & plugin_filter("anime_download"))
 async def animemap_cmd(client: Client, message: Message):
+    if not ANIME_EPISODE_DOWNLOADS_ENABLED:
+        return await message.reply_text(_DOWNLOADS_DISABLED_TEXT)
     if not await _require_admin(message):
         return
     args = message.command[1:] if message.command else []
@@ -676,6 +708,8 @@ async def animemap_cmd(client: Client, message: Message):
 
 @Client.on_message(filters.private & filters.command("animeunmap") & plugin_filter("anime_download"))
 async def animeunmap_cmd(client: Client, message: Message):
+    if not ANIME_EPISODE_DOWNLOADS_ENABLED:
+        return await message.reply_text(_DOWNLOADS_DISABLED_TEXT)
     if not await _require_admin(message):
         return
     args = message.command[1:] if message.command else []
@@ -705,6 +739,8 @@ async def animeunmap_cmd(client: Client, message: Message):
 
 @Client.on_message(filters.private & filters.command("animemaps") & plugin_filter("anime_download"))
 async def animemaps_cmd(client: Client, message: Message):
+    if not ANIME_EPISODE_DOWNLOADS_ENABLED:
+        return await message.reply_text(_DOWNLOADS_DISABLED_TEXT)
     if not await _require_admin(message):
         return
     rows = await _collection("anime_download_mappings").find({}).sort("_id", 1).to_list(length=100)
@@ -726,17 +762,9 @@ async def animemaps_cmd(client: Client, message: Message):
 @Client.on_message(filters.private & filters.command("animehelp") & plugin_filter("anime_download"))
 async def animehelp_cmd(client: Client, message: Message):
     await message.reply_text(
-        "<b>Anime module</b>\n"
-        "<code>/animewatch title</code> — search, choose an episode and download it\n"
-        "<code>/animeongoing</code> — browse recently updated anime\n"
-        "<code>/animeschedule</code> — today's source schedule (IST)\n\n"
-        "Admin controls: <code>/animemanage</code>, <code>/animeauto on|off</code>, "
-        "<code>/animemap -100… Anime Title</code>, <code>/animeunmap -100… [title]</code>, "
-        "<code>/animemaps</code>, <code>/animesource both|anikoto|animesalt</code>, "
-        "<code>/animemode batch|single</code>, <code>/animequality all|auto|360|480|720|1080</code>, "
-        "<code>/animeautodel seconds</code>.\n\n"
-        "Owners can also manage settings with <code>/plugins set anime_download KEY VALUE</code> "
-        "(keys: auto_download, source, auto_quality, mapping_mode, autodel_seconds, poll_interval_seconds).\n\n"
+        "<b>Anime information</b>\n"
+        "Use <code>/anime title</code> for AniList metadata and links to AniList / MyAnimeList records.\n\n"
+        "Third-party episode scraping, downloads and auto-delivery are disabled.\n\n"
         "The Anime commands are distinct from AniList's existing <code>/anime</code> search."
     )
 
@@ -808,6 +836,8 @@ async def _auto_send_one(client, source: str, anime: dict, episode: dict, channe
 
 
 async def _auto_cycle(client) -> None:
+    if not ANIME_EPISODE_DOWNLOADS_ENABLED:
+        return
     source_mode = await _configured_source()
     quality = str(await _setting("auto_quality", "all"))
     if quality not in {"all", "auto", "360", "480", "720", "1080"}:
@@ -844,6 +874,8 @@ async def _auto_cycle(client) -> None:
 
 
 async def _worker_loop(client) -> None:
+    if not ANIME_EPISODE_DOWNLOADS_ENABLED:
+        return
     while plugin_enabled("anime_download"):
         # PluginManager initializes before the primary Telegram client starts.
         # Wait for Telegram readiness before the first auto-post cycle.
@@ -866,8 +898,11 @@ async def _worker_loop(client) -> None:
 
 
 def _start_worker(client) -> None:
+    """Compatibility no-op: unauthorized/unverified source delivery is disabled."""
     global _CLIENT, _WORKER
     _CLIENT = client
+    if not ANIME_EPISODE_DOWNLOADS_ENABLED:
+        return
     if _WORKER is None or _WORKER.done():
         _WORKER = asyncio.create_task(_worker_loop(client), name="videl-anime-auto-download")
 
@@ -885,6 +920,8 @@ async def _stop_worker() -> None:
 
 @Client.on_callback_query(filters.regex(r"^ad:(r|rp|e|ep|q|back|x):([0-9a-f]{16})(?::(\d+))?(?::([a-z0-9]+))?$"))
 async def anime_download_callback(client: Client, query: CallbackQuery):
+    if not ANIME_EPISODE_DOWNLOADS_ENABLED:
+        return await query.answer(_DOWNLOADS_DISABLED_TEXT, show_alert=True)
     if not plugin_enabled("anime_download"):
         return await query.answer("Anime downloader plugin is disabled.", show_alert=True)
     match = query.matches[0]

@@ -445,9 +445,56 @@ def test_stale_music_report_requires_owner_confirmation_but_allows_recovery(monk
     run(go())
 
 
-def test_music_owner_defaults_are_editable_while_worker_is_offline():
+def test_music_log_channel_verification_checks_clone_identity_and_post_rights(monkeypatch):
+    import aiogram
+    from filestore.main_bot.plugins import create_bot
+    from filestore.utils import security
+
+    class FakeAPI:
+        def __init__(self, mode):
+            self.mode = mode
+            self.closed = False
+            self.session = self
+        async def get_me(self):
+            return SimpleNamespace(id=999 if self.mode == "wrong_bot" else 4242)
+        async def get_chat(self, channel_id):
+            chat_type = "supergroup" if self.mode == "not_channel" else "channel"
+            return SimpleNamespace(id=channel_id, type=chat_type)
+        async def get_chat_member(self, _channel_id, _bot_id):
+            status = "member" if self.mode == "not_admin" else "administrator"
+            can_post = self.mode != "cannot_post"
+            return SimpleNamespace(status=status, can_post_messages=can_post)
+        async def close(self):
+            self.closed = True
+
+    created = []
+    mode = {"value": "ok"}
+    def factory(token):
+        assert token == "fake-clone-token"
+        api = FakeAPI(mode["value"])
+        created.append(api)
+        return api
+    monkeypatch.setattr(security, "decrypt_token", lambda _value: "fake-clone-token")
+    monkeypatch.setattr(aiogram, "Bot", factory)
+
+    async def go():
+        record = {"_id": 4242, "bot_token_encrypted": "enc:token"}
+        assert await create_bot._verify_music_log_channel(record, -1007654321) == (True, "")
+        for rejected in ("wrong_bot", "not_channel", "not_admin", "cannot_post"):
+            mode["value"] = rejected
+            ok, reason = await create_bot._verify_music_log_channel(record, -1007654321)
+            assert not ok and reason
+        assert all(api.closed for api in created)
+
+    run(go())
+
+
+def test_music_owner_defaults_are_editable_while_worker_is_offline(monkeypatch):
     from filestore.database.mongo import get_db
-    from filestore.main_bot.plugins import my_bots
+    from filestore.main_bot.plugins import my_bots, create_bot
+    async def channel_access(_record, _channel):
+        return True, ""
+    monkeypatch.setattr(create_bot, "_verify_music_log_channel", channel_access)
     from music_worker.store import MusicWorkerStore
 
     async def go():
@@ -474,7 +521,7 @@ def test_music_owner_defaults_are_editable_while_worker_is_offline():
         await create_bot.handle_creation_input(FakeClient(), channel_msg)
         assert (await db.get_bot(4242))["music_log_channel_id"] == -1007654321
         assert 5 not in create_bot._creation_state
-        assert "next track" in channel_msg.replies[-1]
+        assert "verified and saved" in channel_msg.replies[-1]
 
         clear = FakeQuery("clmusiclogclear_4242", uid=5)
         await my_bots.music_log_channel_clear(FakeClient(), clear)

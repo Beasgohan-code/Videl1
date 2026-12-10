@@ -39,6 +39,53 @@ CHANNEL_STEPS = ("awaiting_channel", "awaiting_new_log_channel", "awaiting_fsub_
                  "awaiting_music_log_channel")
 
 
+async def _verify_music_log_channel(bot_record: dict, channel_id: int) -> tuple[bool, str]:
+    """Check the clone bot itself can post in the target channel, without polling updates."""
+    api = None
+    valid = False
+    reason = "Channel access could not be confirmed."
+    cleanup_ok = True
+    try:
+        from aiogram import Bot
+        from filestore.utils.security import decrypt_token
+        token = decrypt_token(bot_record.get("bot_token_encrypted", ""))
+        api = Bot(token=token)
+        me = await asyncio.wait_for(api.get_me(), timeout=10.0)
+        if getattr(me, "id", None) != bot_record.get("_id"):
+            reason = "The token identity does not match this clone record."
+        else:
+            chat = await asyncio.wait_for(api.get_chat(channel_id), timeout=10.0)
+            chat_type = getattr(getattr(chat, "type", None), "value", getattr(chat, "type", None))
+            if chat_type != "channel" or getattr(chat, "id", None) != channel_id:
+                reason = "Choose a Telegram broadcast channel, not a group or another chat."
+            else:
+                member = await asyncio.wait_for(api.get_chat_member(channel_id, bot_record["_id"]), timeout=10.0)
+                status = getattr(getattr(member, "status", None), "value", getattr(member, "status", None))
+                if status not in ("administrator", "creator"):
+                    reason = "Add the clone bot to the channel as an administrator first."
+                elif getattr(member, "can_post_messages", False) is not True:
+                    reason = "The clone bot needs permission to post messages in that channel."
+                else:
+                    valid, reason = True, ""
+    except asyncio.CancelledError:
+        raise
+    except Exception as exc:
+        # Do not include exception text or bot token in owner-facing output/logs.
+        reason = f"Access check failed ({type(exc).__name__})."
+    finally:
+        if api is not None:
+            try:
+                await asyncio.wait_for(api.session.close(), timeout=5.0)
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                cleanup_ok = False
+                log.warning("Music log-channel API client cleanup failed.")
+    if not cleanup_ok:
+        return False, "The access check client could not be closed; the setting was not saved."
+    return valid, reason
+
+
 # A nonce is scoped to both this in-process wizard and its displayed stage.
 # Delayed or older screens must not cancel a newer stage or an unrelated flow.
 _CREATION_STAGE_STEPS = {
@@ -905,6 +952,10 @@ async def handle_creation_input(client: Client, message: Message):
         if not bot or bot.get("owner_id") != user_id or bot.get("clone_profile") != "music" or bot.get("is_deleted"):
             _creation_state.pop(user_id, None)
             return await message.reply("<b>❌ Bot not found or access denied.</b>")
+        verified, reason = await _verify_music_log_channel(bot, channel_id)
+        if not verified:
+            return await message.reply(
+                "The clone bot's channel access was not confirmed, so the setting was not saved. " + reason)
         try:
             saved = await main_db.update_music_log_channel(bot_id, user_id, channel_id)
         except Exception:
@@ -914,8 +965,8 @@ async def handle_creation_input(client: Client, message: Message):
         if _creation_state.get(user_id) is state:
             _creation_state.pop(user_id, None)
         await message.reply(
-            f"✅ Music playback logger saved for <code>{channel_id}</code>. "
-            "Make sure the clone bot can post there; delivery is attempted on the next track. Check worker logs if it fails.",
+            f"✅ Music playback logger verified and saved for <code>{channel_id}</code>. "
+            "The clone bot was confirmed as a channel administrator with posting permission. Delivery is attempted on the next track.",
             reply_markup=InlineKeyboardMarkup([[
                 InlineKeyboardButton("⚙️ Music settings", callback_data=f"clmusicsettings_{bot_id}")]]))
 

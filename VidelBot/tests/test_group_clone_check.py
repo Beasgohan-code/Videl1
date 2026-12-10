@@ -215,4 +215,5 @@ def test_rate_limit_is_local_and_does_not_consume_inputs(monkeypatch):
 def test_owner_menu_remains_within_telegram_limit():
     from core.commands import USER_COMMANDS, ADMIN_COMMANDS, OWNER_COMMANDS
     assert 'clonegroupcheck' in {name for name,_ in USER_COMMANDS}
+    assert 'panel' in {name for name,_ in USER_COMMANDS}
     assert len(USER_COMMANDS+ADMIN_COMMANDS+OWNER_COMMANDS)<=100

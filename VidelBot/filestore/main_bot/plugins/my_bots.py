@@ -344,9 +344,9 @@ async def music_log_channel_prompt(client: Client, query: CallbackQuery):
     _creation_state[query.from_user.id] = state
     await query.message.edit_text(
         "<b>📢 Music playback log channel</b>\n\n"
-        "Send a channel ID or choose a channel below. The Music clone will post a short log entry "
-        "when a track starts. Add the clone bot as an administrator with permission to post. "
-        "Channel access is checked when the first log is sent.\n\n"
+        "Send a channel ID or choose a channel below. The clone bot's identity, administrator status "
+        "and posting permission are verified before this setting is saved. It will post a short log entry "
+        "when a track starts.\n\n"
         "This setting is separate from File Store's log channel.",
         reply_markup=InlineKeyboardMarkup([[
             InlineKeyboardButton("Cancel", callback_data=f"clmusicsettings_{bot_id}")]]))

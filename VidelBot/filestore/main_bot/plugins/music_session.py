@@ -16,6 +16,7 @@ profile flips to `music` only after an owner-scoped session write and
 stopped/profile CAS.
 """
 import asyncio
+import secrets
 import time
 import weakref
 
@@ -159,12 +160,58 @@ async def select_music_profile(bot_id: int, owner_id: int) -> str:
     )
     return "saved" if result.matched_count else "changed"
 
-async def save_session_and_select(bot_id: int, owner_id: int, session: str) -> str:
-    """Encrypt + store the assistant session, then flip the profile."""
+def _make_validation_client(session: str):
+    """Build an isolated in-memory client used only to validate a pasted session."""
+    return Client(f"music_session_validation_{secrets.token_hex(6)}", api_id=API_ID, api_hash=API_HASH,
+                  session_string=session, in_memory=True)
+
+
+async def validate_assistant_session(session: str) -> bool:
+    """Confirm a pasted session authenticates a user account and cleanly disconnects."""
+    if not looks_like_session(session):
+        return False
+    app = None
+    valid = False
+    stopped = True
+    try:
+        app = _make_validation_client(session.strip())
+        await asyncio.wait_for(app.start(), timeout=30.0)
+        me = await asyncio.wait_for(app.get_me(), timeout=15.0)
+        valid = (getattr(me, "is_bot", True) is False
+                 and type(getattr(me, "id", None)) is int
+                 and 0 < me.id < 2**63)
+    except asyncio.CancelledError:
+        raise
+    except Exception as exc:
+        log.info("Assistant session validation rejected (%s).", type(exc).__name__)
+    finally:
+        if app is not None:
+            try:
+                await asyncio.wait_for(app.stop(block=True), timeout=5.0)
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                stopped = False
+                log.warning("Assistant session validation client cleanup was uncertain.")
+    return valid and stopped
+
+
+async def save_session_and_select(bot_id: int, owner_id: int, session: str,
+                                  *, validated: bool = False) -> str:
+    """Validate, encrypt + store the assistant session, then flip the profile."""
     if not looks_like_session(session):
         return "invalid_session"
     if not is_encryption_enabled():
         return "no_encryption"
+    if not validated:
+        try:
+            if not await validate_assistant_session(session):
+                return "invalid_session"
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            log.warning("Assistant session validation could not be confirmed.")
+            return "invalid_session"
     try:
         encrypted = encrypt_token(session.strip())
         saved = await main_db.set_music_session(bot_id, owner_id, encrypted)
@@ -343,7 +390,11 @@ async def _finish_flow(client, message, state: dict, session: str) -> None:
         return await message.reply_text(
             "⚠️ Login cleanup could not be confirmed, so the assistant session was not saved. "
             "Retry after reconnecting the main bot.")
-    result = await save_session_and_select(state["bot_id"], user_id, session)
+    # Guided sign-in already authenticated this temporary user client and
+    # exported the session; pasted sessions go through a separate live check.
+    guided_login_validated = state.get("step") in ("code", "password")
+    result = await save_session_and_select(state["bot_id"], user_id, session,
+                                           validated=guided_login_validated)
     await message.reply_text(_RESULT_TEXT.get(result, _RESULT_TEXT["changed"]),
                              reply_markup=_result_markup(state["bot_id"]))
 

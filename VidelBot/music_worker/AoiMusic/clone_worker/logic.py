@@ -82,6 +82,10 @@ class PlayQueue:
     def snapshot(self, chat_id: int) -> list[dict]:
         return [dict(t) for t in self._queues.get(int(chat_id)) or []]
 
+    def chat_ids(self) -> tuple[int, ...]:
+        """Return chat IDs with a queue currently loaded in this process."""
+        return tuple(self._queues.keys())
+
     def restore(self, chat_id: int, tracks: list[dict]) -> None:
         clean = [dict(t) for t in (tracks or []) if isinstance(t, dict)][-self._max:]
         if clean:
