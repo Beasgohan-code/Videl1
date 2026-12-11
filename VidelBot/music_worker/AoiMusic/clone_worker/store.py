@@ -159,6 +159,7 @@ class MusicWorkerStore:
             "worker_uncertain", "assistant_session_missing", "assistant_session_invalid",
             "assistant_login_failed", "voice_engine_unavailable", "voice_engine_start_failed",
             "voice_engine_ready", "playback_start_failed", "playback_log_delivery_failed",
+            "volume_apply_failed",
         }
         if self._diagnostics is None or code not in allowed_codes or state not in ("info", "warning", "error"):
             raise ValueError("invalid diagnostic event")

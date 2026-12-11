@@ -371,6 +371,36 @@ def test_music_owner_panel_controls_are_owner_checked_and_persist_clone_defaults
     _run(scenario())
 
 
+def test_music_track_start_applies_saved_speed_and_volume():
+    from music_worker.handlers import _BotHandlers
+
+    class Store:
+        async def get_settings(self, bot_id, chat_id):
+            assert (bot_id, chat_id) == (77, -700)
+            return {"speed": 1.5, "volume": 175}
+
+    class Player:
+        ready = True
+        def __init__(self):
+            self.events = []
+        async def play(self, chat_id, source, ffmpeg_parameters=None):
+            self.events.append(("play", chat_id, source, ffmpeg_parameters))
+        async def set_volume(self, chat_id, volume):
+            self.events.append(("volume", chat_id, volume))
+
+    async def scenario():
+        player = Player()
+        handlers = _BotHandlers(bot_id=77, owner_id=1, store=Store(), player=player)
+        ok = await handlers._play_track(-700, {"title": "track", "source": "/tmp/track.ogg"})
+        assert ok is True
+        assert player.events == [
+            ("play", -700, "/tmp/track.ogg", "-filter:a atempo=1.5"),
+            ("volume", -700, 175),
+        ]
+
+    run(scenario())
+
+
 def test_music_playback_logger_uses_clone_scoped_destination_and_escapes_text():
     from music_worker.handlers import _BotHandlers
 

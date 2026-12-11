@@ -134,16 +134,43 @@ class _BotHandlers:
             "track": track, "base": float(base),
             "start": time.monotonic() if playing else None}
 
+    async def _apply_live_volume(self, chat_id: int, volume: int) -> bool:
+        setter = getattr(self.player, "set_volume", None) if self._player_ready() else None
+        if setter is None:
+            return False
+        try:
+            await setter(int(chat_id), int(volume))
+            return True
+        except Exception:
+            await self._record_diagnostic("volume_apply_failed", "warning")
+            return False
+
+    async def _apply_volume_to_active_chats(self) -> None:
+        """Reapply resolved per-chat volume after changing this clone's default."""
+        if not self._player_ready():
+            return
+        for chat_id in tuple(self._pos):
+            try:
+                settings = await self.store.get_settings(self.bot_id, int(chat_id))
+                await self._apply_live_volume(chat_id, settings.get("volume", 100))
+            except Exception:
+                await self._record_diagnostic("volume_apply_failed", "warning")
+
     async def _play_track(self, chat_id: int, track: dict) -> bool:
-        """Stream a track now (speed applied); False when it can't play."""
+        """Start a track and apply its resolved speed/volume settings."""
         if not (self._player_ready() and track and track.get("source")):
             return False
-        speed = 1.0
+        settings = {}
         if self.store is not None:
             try:
-                speed = float((await self.store.get_settings(self.bot_id, chat_id)).get("speed", 1.0))
+                settings = await self.store.get_settings(self.bot_id, chat_id)
             except Exception:
-                speed = 1.0
+                settings = {}
+        try:
+            speed = float(settings.get("speed", 1.0))
+            volume = int(settings.get("volume", 100))
+        except (TypeError, ValueError):
+            speed, volume = 1.0, 100
         try:
             await self.player.play(chat_id, track["source"],
                                    ffmpeg_parameters=ffmpeg_params(0, speed))
@@ -151,6 +178,7 @@ class _BotHandlers:
             await self._record_diagnostic("playback_start_failed", "error")
             return False
         self._pos_set(chat_id, track)
+        await self._apply_live_volume(chat_id, volume)
         from core.bg import spawn
         spawn(self._log_playback(chat_id, track), name="music-playback-log")
         return True
@@ -184,7 +212,8 @@ class _BotHandlers:
             "⏯ /pause /resume · ⏭ /skip · 🔁 /loop · 🔀 /shuffle\n"
             "⏩ /seek 30 · 🎚 /speed\n"
             "📂 /pview playlists · 📡 /cplay channel play\n"
-            "🎶 /queue /remove /move /clear · ⏹ /stop · ⚙️ /settings\n\n"
+            "🎶 /queue /remove /move /clear · ⏹ /stop · ⚙️ /settings\n"
+            "📊 /panel — private clone-owner settings & diagnostics\n\n"
             "<i>Short, button-first, no spam.</i>"
         )
 
@@ -809,7 +838,9 @@ class _BotHandlers:
                         raise ValueError("invalid group id")
                     settings = await self.store.get_settings(self.bot_id, group_id)
                     update = self._next_setting_value(settings, key)
-                    await self.store.update_settings(self.bot_id, group_id, update)
+                    saved = await self.store.update_settings(self.bot_id, group_id, update)
+                    if key == "volume":
+                        await self._apply_live_volume(group_id, saved.get("volume", update["volume"]))
                 except Exception as exc:
                     _log.warning("owner panel group setting write failed for clone %s (%s)",
                                   self.bot_id, type(exc).__name__)
@@ -824,6 +855,8 @@ class _BotHandlers:
                     if updater is None:
                         raise RuntimeError("owner-bound clone defaults are unavailable")
                     await updater(self.bot_id, user_id, update)
+                    if key == "volume":
+                        await self._apply_volume_to_active_chats()
                 except Exception as exc:
                     _log.warning("owner panel setting write failed for clone %s (%s)",
                                   self.bot_id, type(exc).__name__)
@@ -1475,6 +1508,8 @@ class _BotHandlers:
                 s = await store.update_settings(bot_id, q.message.chat.id, {"volume": volume})
             else:
                 return await q.answer("Unknown control.", show_alert=True)
+            if action == "volume":
+                await self._apply_live_volume(q.message.chat.id, s.get("volume", 100))
             await q.message.edit_text(self._settings_text(s), reply_markup=self._settings_markup(s),
                                       parse_mode=enums.ParseMode.HTML)
             await q.answer("Saved ✅")
@@ -1490,7 +1525,7 @@ def attach_music_handlers(app: Client, *, bot_id: int, owner_id: int, store, pla
 
 MUSIC_WORKER_COMMANDS = [
     ("start", "About this music clone"),
-    ("panel", "Owner-only clone runtime overview"),
+    ("panel", "Owner-only clone settings and diagnostics"),
     ("play", "Play/queue a song: /play <name> or reply to audio"),
     ("vplay", "Play video in the voice chat"),
     ("playforce", "Play now, keep the queue"),
