@@ -3,10 +3,12 @@
 A dedicated worker process for Videl clone bots with the **Music** profile.
 It uses Videl's existing clone registry, encrypted bot-token and assistant
 session fields, profile controls, owner-scoped dashboards, and Mongo-backed
-per-clone settings, queues, and playlists. Each clone exposes a private `/panel`
-with a registry-owner-checked runtime overview and editable defaults for DJ mode,
-autoplay, repeat, speed, and volume; per-group settings are not yet browsable
-from that panel. It does not run a separate global
+per-clone settings, queues, playlists, and role records. Each clone exposes a
+private `/panel` with a live registry-owner-checked overview, editable clone
+and per-group settings, paginated group browsing, confirmed/audited clone-scoped
+Music-controller roles, and bounded secret-free diagnostics. Controller roles
+only allow music controls when DJ mode is enabled; they do not grant owner,
+Telegram-admin, sudo, or developer rights. It does not run a separate global
 music bot and does not need a second `BOT_TOKEN` or global assistant session.
 
 ## Clone lifecycle
@@ -92,11 +94,11 @@ global bot or user session.
 Clone-profile handlers currently provide `/play`, queue controls, `/pause`,
 `/resume`, `/skip`, `/stop`, `/remove`, `/move`, settings, search and personal
 playlists, with per-clone/per-chat isolation. Every active Music clone also
-registers a private, registry-owner-checked `/panel` overview with live local
-bot/assistant/player observations and a refresh action. This is an initial
-read-only overview, not the full settings/roles/diagnostics dashboard requested;
-see `docs/AOIMUSIC_CLONE_FEATURE_AUDIT.md` for exact parity gaps. Owners can configure safe playback
-defaults and a separate Music playback-log channel from the clone dashboard;
+registers a private, registry-owner-checked `/panel` with owner overview, clone
+defaults, paginated group overrides, confirmed/audited Music-controller roles,
+and bounded secret-free diagnostics; see `docs/AOIMUSIC_CLONE_FEATURE_AUDIT.md`
+for the remaining AoiMusic parity and staging gaps. Owners can configure safe
+playback defaults and a separate Music playback-log channel from the clone dashboard;
 the clone posts a concise entry when a track starts. Playback uses the clone's
 assistant session when configured; a missing or unusable player degrades
 honestly to queue-only mode. The archived global single-bot source remains in the repository for provenance,

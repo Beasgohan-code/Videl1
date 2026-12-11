@@ -83,6 +83,7 @@ class MusicWorkerEngine:
         # credentials without retaining the secret strings in another map.
         self._loaded_configs: dict[int, str] = {}
         self._start_failures: dict[int, tuple[int, float]] = {}
+        self._reported_states: dict[int, str] = {}
         self.store = store or MusicWorkerStore(get_db())
 
     @property
@@ -139,11 +140,24 @@ class MusicWorkerEngine:
             self._loaded_configs[bot_id] = self._config_fingerprint(current)
             await self._publish_runtime_state(bot_id, "running")
 
+    async def _record_diagnostic(self, bot_id: int, code: str, state: str = "info") -> None:
+        recorder = getattr(self.store, "record_diagnostic", None)
+        if recorder is None:
+            return
+        try:
+            await recorder(int(bot_id), code, state)
+        except Exception:
+            log.warning("Could not persist Music diagnostic for clone %s.", bot_id)
+
     async def _publish_runtime_state(self, bot_id: int, state: str) -> None:
         try:
             await main_db.set_music_runtime_state(int(bot_id), state)
         except Exception:
             log.warning("Could not publish Music runtime state for clone %s.", bot_id)
+        if self._reported_states.get(int(bot_id)) != state:
+            self._reported_states[int(bot_id)] = state
+            severity = "error" if state == "uncertain" else "info"
+            await self._record_diagnostic(int(bot_id), f"worker_{state}", severity)
 
     async def reconcile(self) -> dict[str, list[int]]:
         """Serialize one reconciliation pass inside this process only."""
@@ -242,10 +256,16 @@ class MusicWorkerEngine:
                     in_memory=True,
                 )
                 self._assistants[bot_id] = assistant
-            except Exception:
-                log.warning("music clone %s: assistant session unusable; bot-client playback", bot_id)
+            except Exception as exc:
+                log.warning("music clone %s: assistant session could not be opened (%s); queue-only mode",
+                            bot_id, type(exc).__name__)
+                await self._record_diagnostic(bot_id, "assistant_session_invalid", "error")
                 assistant = None
+        else:
+            await self._record_diagnostic(bot_id, "assistant_session_missing", "warning")
         player = _build_player_for_assistant(assistant, build_player)
+        if player is None and assistant is not None:
+            await self._record_diagnostic(bot_id, "voice_engine_unavailable", "error")
         attach_music_handlers(app, bot_id=bot_id,
                               owner_id=int(bot_doc["owner_id"]), store=self.store,
                               player=player, assistant=assistant,
@@ -255,8 +275,10 @@ class MusicWorkerEngine:
             if assistant is not None:
                 try:
                     await assistant.start()
-                except Exception:
-                    log.warning("music clone %s: assistant login failed; queue-only mode", bot_id)
+                except Exception as exc:
+                    log.warning("music clone %s: assistant login failed (%s); queue-only mode",
+                                bot_id, type(exc).__name__)
+                    await self._record_diagnostic(bot_id, "assistant_login_failed", "error")
                     self._assistants.pop(bot_id, None)
                     if not await self._stop_client(assistant, timeout=3.0):
                         raise RuntimeError("Assistant client stop could not be confirmed")
@@ -265,6 +287,9 @@ class MusicWorkerEngine:
                 await player.start()  # failure degrades to queue-only mode
                 if player.ready:
                     self._players[bot_id] = player
+                    await self._record_diagnostic(bot_id, "voice_engine_ready", "info")
+                else:
+                    await self._record_diagnostic(bot_id, "voice_engine_start_failed", "error")
             app.set_parse_mode(ParseMode.HTML)
             commands = [BotCommand(name, desc) for name, desc in MUSIC_WORKER_COMMANDS]
             await app.set_bot_commands(commands)

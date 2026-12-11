@@ -98,6 +98,38 @@ def test_music_clone_activity_middleware_keeps_idle_lifecycle_fresh(monkeypatch)
     run(scenario())
 
 
+def test_music_runtime_transitions_write_bounded_diagnostic_codes(monkeypatch):
+    import music_worker.engine as module
+
+    class Store:
+        def __init__(self):
+            self.events = []
+        async def record_diagnostic(self, bot_id, code, state):
+            self.events.append((bot_id, code, state))
+
+    async def scenario():
+        store = Store()
+        engine = module.MusicWorkerEngine(store=store)
+        writes = []
+        async def publish(bot_id, state):
+            writes.append((bot_id, state))
+            return True
+        monkeypatch.setattr(module.main_db, "set_music_runtime_state", publish)
+        await engine._publish_runtime_state(902, "starting")
+        await engine._publish_runtime_state(902, "starting")
+        await engine._publish_runtime_state(902, "running")
+        await engine._publish_runtime_state(902, "uncertain")
+        assert writes == [(902, "starting"), (902, "starting"),
+                          (902, "running"), (902, "uncertain")]
+        assert store.events == [
+            (902, "worker_starting", "info"),
+            (902, "worker_running", "info"),
+            (902, "worker_uncertain", "error"),
+        ]
+
+    run(scenario())
+
+
 def test_music_clone_sync_interval_is_bounded(monkeypatch):
     from music_worker.__main__ import _sync_interval
 

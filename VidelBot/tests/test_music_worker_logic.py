@@ -72,6 +72,169 @@ def test_music_worker_store_scoping_and_commands():
     run(scenario())
 
 
+def test_music_controller_roles_are_clone_scoped_owner_excluded_and_audited():
+    from filestore.database.mongo import get_db
+    from music_worker.store import MusicWorkerStore
+
+    async def scenario():
+        db = get_db()
+        store = MusicWorkerStore(db)
+        bots = db["registered_bots"]
+        roles = db["music_worker_roles"]
+        await roles.delete_many({"bot_id": {"$in": [410, 411]}})
+        await bots.delete_many({"_id": {"$in": [410, 411]}})
+        await bots.insert_one({"_id": 410, "owner_id": 55, "clone_profile": "music"})
+        await bots.insert_one({"_id": 411, "owner_id": 56, "clone_profile": "music"})
+
+        assert await store.change_music_controller(410, 55, 55, "add") == "owner_excluded"
+        assert await store.change_music_controller(410, 56, 901, "add") == "not_owner"
+        assert await store.change_music_controller(410, 55, 901, "add") == "added"
+        assert await store.is_music_controller(410, 901) is True
+        assert await store.is_music_controller(411, 901) is False
+        assert await store.change_music_controller(410, 55, 901, "add") == "unchanged"
+        users, more, audit = await store.list_music_controllers(410, limit=5)
+        assert users == [901] and not more
+        assert audit[0]["action"] == "add" and audit[0]["actor_id"] == 55
+        assert audit[0]["target_id"] == 901
+        assert await store.change_music_controller(410, 55, 901, "remove") == "removed"
+        assert await store.is_music_controller(410, 901) is False
+        _, _, audit = await store.list_music_controllers(410)
+        assert [entry["action"] for entry in audit] == ["remove", "add"]
+
+    run(scenario())
+
+
+def test_music_role_panel_requires_owner_confirmation_and_audits_change():
+    from tests.harness import FakeMsg, FakeQuery, run as _run
+    from music_worker.handlers import _BotHandlers
+
+    class Store:
+        def __init__(self):
+            self.roles = []
+            self.audit = []
+        async def change_music_controller(self, bot_id, owner_id, target_id, action):
+            assert bot_id == 901 and owner_id == 55
+            self.audit.append({"action": action, "actor_id": owner_id, "target_id": target_id})
+            if action == "add" and target_id not in self.roles:
+                self.roles.append(target_id)
+                return "added"
+            return "unchanged"
+        async def list_music_controllers(self, bot_id, *, offset, limit):
+            return list(self.roles[offset:offset + limit]), False, list(reversed(self.audit))
+
+    class App:
+        def __init__(self):
+            self.callbacks, self.messages = [], []
+        def on_message(self, *args, **kwargs):
+            return lambda fn: self.messages.append(fn) or fn
+        def on_callback_query(self, *args, **kwargs):
+            return lambda fn: self.callbacks.append(fn) or fn
+
+    async def scenario():
+        async def owner_lookup(bot_id):
+            return {"_id": bot_id, "owner_id": 55, "clone_profile": "music", "is_deleted": False}
+        app, store = App(), Store()
+        handlers = _BotHandlers(bot_id=901, owner_id=55, store=store, owner_lookup=owner_lookup)
+        handlers.attach(app)
+        by_name = {fn.__name__: fn for fn in app.callbacks + app.messages}
+        await by_name["_owner_panel_action"](
+            app, FakeQuery("mcp:901:role_add", uid=55, message=FakeMsg("panel", uid=55)))
+        assert 55 in handlers._pending_role_input
+        await by_name["_music_role_target_input"](app, FakeMsg("901", uid=55))
+        nonce = next(iter(handlers._role_confirmations))
+        assert store.roles == []  # input alone is not activation
+        await by_name["_confirm_music_role"](
+            app, FakeQuery(f"mcr:901:{nonce}", uid=55, message=FakeMsg("confirm", uid=55)))
+        assert store.roles == [901]
+        assert store.audit == [{"action": "add", "actor_id": 55, "target_id": 901}]
+        replay = FakeQuery(f"mcr:901:{nonce}", uid=55, message=FakeMsg("confirm", uid=55))
+        await by_name["_confirm_music_role"](app, replay)
+        assert replay.answers[-1][1] is True
+        assert len(store.audit) == 1
+
+    _run(scenario())
+
+
+def test_music_diagnostics_are_bounded_and_allowlisted():
+    from filestore.database.mongo import get_db
+    from music_worker.store import MusicWorkerStore
+
+    async def scenario():
+        store = MusicWorkerStore(get_db())
+        events_collection = get_db()["music_worker_diagnostics"]
+        await events_collection.delete_one({"bot_id": 730})
+        for _ in range(35):
+            await store.record_diagnostic(730, "playback_start_failed", "error")
+        events = await store.recent_diagnostics(730, limit=20)
+        assert len(events) == 10
+        assert events[0]["code"] == "playback_start_failed"
+        assert events[0]["state"] == "error"
+        assert set(events[0]) == {"code", "state", "at"}
+        try:
+            await store.record_diagnostic(730, "token=secret", "error")
+        except ValueError:
+            pass
+        else:
+            raise AssertionError("unbounded diagnostic content must be rejected")
+
+    run(scenario())
+
+
+def test_music_clone_defaults_write_through_to_owner_checked_registry():
+    from filestore.database.mongo import get_db
+    from music_worker.store import MusicWorkerStore
+
+    async def scenario():
+        db = get_db()
+        store = MusicWorkerStore(db)
+        bots = db["registered_bots"]
+        settings = db["music_worker_settings"]
+        await bots.delete_one({"_id": 302})
+        await settings.delete_many({"bot_id": 302})
+        await bots.insert_one({"_id": 302, "owner_id": 52, "clone_profile": "music",
+                               "is_deleted": False})
+        resolved = await store.update_clone_defaults(302, 52, {"autoplay": True, "volume": 150})
+        assert resolved["autoplay"] is True and resolved["volume"] == 150
+        registry = await bots.find_one({"_id": 302})
+        assert registry["music_settings_defaults"] == {"autoplay": True, "volume": 150}
+        await store.update_settings(302, -100302, {"autoplay": False})
+        assert (await store.get_settings(302, -100302))["autoplay"] is False
+        try:
+            await store.update_clone_defaults(302, 99, {"autoplay": False})
+        except RuntimeError:
+            pass
+        else:
+            raise AssertionError("defaults must reject a stale/wrong clone owner")
+
+    run(scenario())
+
+
+def test_music_store_paginates_group_overrides_per_clone():
+    from filestore.database.mongo import get_db
+    from music_worker.store import MusicWorkerStore
+
+    async def scenario():
+        store = MusicWorkerStore(get_db())
+        collection = get_db()["music_worker_settings"]
+        await collection.delete_many({"bot_id": {"$in": [300, 301]}})
+        for chat_id in (-1006, -1005, -1004, -1003, -1002, -1001):
+            await store.update_settings(300, chat_id, {"dj_mode": True})
+        await store.update_settings(300, 0, {"autoplay": True})
+        await store.update_settings(301, -2001, {"dj_mode": True})
+        first, more = await store.list_configured_chats(300, offset=0, limit=2)
+        second, more2 = await store.list_configured_chats(300, offset=2, limit=2)
+        final, more3 = await store.list_configured_chats(300, offset=4, limit=2)
+        assert first == [-1006, -1005] and more is True
+        assert second == [-1004, -1003] and more2 is True
+        assert final == [-1002, -1001] and more3 is False
+        assert await store.clear_settings_override(300, -1004) is True
+        assert await store.list_configured_chats(300, offset=0, limit=10) == (
+            [-1006, -1005, -1003, -1002, -1001], False)
+        assert await store.clear_settings_override(300, 0) is False
+
+    run(scenario())
+
+
 def test_music_clone_panel_is_registry_owner_only_and_redacts_session():
     from tests.harness import FakeClient, FakeMsg, run as _run
     from music_worker.handlers import _BotHandlers
@@ -102,9 +265,13 @@ def test_music_clone_panel_is_registry_owner_only_and_redacts_session():
 
         class SettingsStore(Store):
             async def get_settings(self, bot_id, chat_id):
-                assert (bot_id, chat_id) == (901, 0)
+                assert bot_id == 901
                 return {"dj_mode": True, "autoplay": False, "loop_mode": "all",
                         "speed": 1.25, "volume": 125}
+
+            async def list_configured_chats(self, bot_id, *, offset, limit):
+                assert bot_id == 901 and offset == 0 and limit == 5
+                return [-10070000000901], False
 
         settings_handlers = _BotHandlers(bot_id=901, owner_id=55, store=SettingsStore(),
                                          owner_lookup=owner_lookup)
@@ -113,6 +280,14 @@ def test_music_clone_panel_is_registry_owner_only_and_redacts_session():
         settings_rendered = "\\n".join(settings_message.replies)
         assert "Clone Music defaults" in settings_rendered
         assert "admins only" in settings_rendered and "1.25" in settings_rendered
+        groups_message = FakeMsg("/panel", uid=55)
+        await settings_handlers._owner_panel_view(FakeClient(), groups_message,
+                                                  page="groups:0")
+        assert "-10070000000901" in groups_message.replies[-1]
+        group_message = FakeMsg("/panel", uid=55)
+        await settings_handlers._owner_panel_view(FakeClient(), group_message,
+                                                  page="group:-10070000000901")
+        assert "Music settings for <code>-10070000000901</code>" in group_message.replies[-1]
         buttons = settings_handlers._owner_panel_markup("settings", {
             "dj_mode": True, "autoplay": False, "loop_mode": "all", "speed": 1.25, "volume": 125
         })
@@ -145,6 +320,12 @@ def test_music_owner_panel_controls_are_owner_checked_and_persist_clone_defaults
 
         async def update_settings(self, bot_id, chat_id, update):
             self.writes.append((bot_id, chat_id, dict(update)))
+            self.defaults.update(update)
+            return dict(self.defaults)
+
+        async def update_clone_defaults(self, bot_id, owner_id, update):
+            assert (bot_id, owner_id) == (901, 55)
+            self.writes.append((bot_id, 0, dict(update)))
             self.defaults.update(update)
             return dict(self.defaults)
 

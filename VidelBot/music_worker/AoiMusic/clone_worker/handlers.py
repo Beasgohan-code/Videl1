@@ -9,12 +9,14 @@ never fakes playback. Text-title streaming still needs a resolver.
 """
 from __future__ import annotations
 
+import asyncio
 import html
 import logging
 import re
+import secrets
 import time
 
-from pyrogram import Client, enums, filters
+from pyrogram import Client, ContinuePropagation, enums, filters
 from pyrogram.types import (
     CallbackQuery,
     InlineKeyboardButton,
@@ -77,7 +79,20 @@ class _BotHandlers:
         self._suppress_until: dict[int, float] = {}
         self._loaded_chats: set[int] = set()
         self._pos: dict[int, dict] = {}  # chat_id -> {track, base, start}
+        self._pending_role_input: dict[int, dict] = {}
+        self._role_confirmations: dict[str, dict] = {}
+        self._role_lock = asyncio.Lock()
         self.app: Client | None = None
+
+    async def _record_diagnostic(self, code: str, state: str = "warning") -> None:
+        recorder = getattr(self.store, "record_diagnostic", None)
+        if recorder is None:
+            return
+        try:
+            await recorder(self.bot_id, code, state)
+        except Exception:
+            _log.warning("music diagnostic persistence failed for clone %s (%s)",
+                          self.bot_id, code)
 
     async def _log_playback(self, chat_id: int, track: dict) -> None:
         """Best-effort track-start logging to this clone owner's configured channel."""
@@ -104,6 +119,7 @@ class _BotHandlers:
         except Exception as exc:
             _log.info("music playback log delivery failed for clone %s (%s)",
                       self.bot_id, type(exc).__name__)
+            await self._record_diagnostic("playback_log_delivery_failed", "warning")
 
     def _pos_now(self, chat_id: int) -> float:
         rec = self._pos.get(int(chat_id))
@@ -132,6 +148,7 @@ class _BotHandlers:
             await self.player.play(chat_id, track["source"],
                                    ffmpeg_parameters=ffmpeg_params(0, speed))
         except Exception:
+            await self._record_diagnostic("playback_start_failed", "error")
             return False
         self._pos_set(chat_id, track)
         from core.bg import spawn
@@ -283,7 +300,14 @@ class _BotHandlers:
             return True
         if await _is_admin(client, message.chat.id, message.from_user.id):
             return True
-        await message.reply_text("🎧 <b>DJ mode is on</b> — only admins can control the music here.",
+        checker = getattr(self.store, "is_music_controller", None)
+        if checker is not None:
+            try:
+                if await checker(self.bot_id, message.from_user.id):
+                    return True
+            except Exception:
+                _log.warning("Music controller role lookup failed for clone %s", self.bot_id)
+        await message.reply_text("🎧 <b>DJ mode is on</b> — only group admins and this clone's configured Music controllers can control playback.",
                                  parse_mode=enums.ParseMode.HTML)
         return False
 
@@ -303,6 +327,27 @@ class _BotHandlers:
             return None
         return bot
 
+    @staticmethod
+    def _next_setting_value(settings: dict, key: str):
+        if key in ("dj_mode", "autoplay"):
+            return {key: not bool(settings.get(key))}
+        if key == "loop_mode":
+            values = ("off", "one", "all")
+            current = settings.get(key, "off")
+            return {key: values[(values.index(current) + 1) % len(values)]
+                    if current in values else "off"}
+        if key == "speed":
+            values = (0.5, 0.75, 1.0, 1.25, 1.5, 2.0)
+            current = float(settings.get(key, 1.0))
+            return {key: values[(values.index(current) + 1) % len(values)]
+                    if current in values else 1.0}
+        if key == "volume":
+            values = (10, 25, 50, 75, 100, 125, 150, 175, 200)
+            current = int(settings.get(key, 100))
+            return {key: values[(values.index(current) + 1) % len(values)]
+                    if current in values else 100}
+        raise ValueError("unknown Music setting")
+
     def _owner_panel_markup(self, page: str, settings: dict | None = None) -> InlineKeyboardMarkup:
         bot = self.bot_id
         rows = []
@@ -321,8 +366,13 @@ class _BotHandlers:
             ])
         rows.append([
             _btn("📊 Overview", f"mcp:{bot}:page:overview"),
-            _btn("⚙️ Music defaults", f"mcp:{bot}:page:settings"),
+            _btn("⚙️ Defaults", f"mcp:{bot}:page:settings"),
         ])
+        rows.append([
+            _btn("👥 Groups", f"mcp:{bot}:page:groups:0"),
+            _btn("🛡 Controllers", f"mcp:{bot}:page:roles:0"),
+        ])
+        rows.append([_btn("🩺 Diagnostics", f"mcp:{bot}:page:diagnostics")])
         if page == "overview":
             rows.append([_btn("🔄 Refresh", f"mcp:{bot}:page:overview")])
         try:
@@ -335,6 +385,34 @@ class _BotHandlers:
             pass
         rows.append([_btn("✖ Close", f"mcp:{bot}:close")])
         return InlineKeyboardMarkup(rows)
+
+    def _new_role_confirmation(self, owner_id: int, target_id: int, action: str) -> str:
+        now = time.monotonic()
+        for key, value in list(self._role_confirmations.items()):
+            if value.get("expires_at", 0) <= now:
+                self._role_confirmations.pop(key, None)
+        if len(self._role_confirmations) >= 128:
+            oldest = min(self._role_confirmations,
+                         key=lambda key: self._role_confirmations[key].get("expires_at", 0))
+            self._role_confirmations.pop(oldest, None)
+        nonce = secrets.token_urlsafe(6)
+        self._role_confirmations[nonce] = {
+            "owner_id": int(owner_id), "target_id": int(target_id), "action": action,
+            "expires_at": time.monotonic() + 120.0,
+        }
+        return nonce
+
+    def _role_input_filter(self):
+        async def matches(_flt, _client, message):
+            user = getattr(message, "from_user", None)
+            chat = getattr(message, "chat", None)
+            pending = self._pending_role_input.get(getattr(user, "id", None))
+            text = getattr(message, "text", "") or ""
+            return (pending is not None and pending.get("expires_at", 0) > time.monotonic()
+                    and not text.startswith("/")
+                    and getattr(chat, "type", None) == enums.ChatType.PRIVATE
+                    and getattr(chat, "id", None) == getattr(user, "id", None))
+        return filters.create(matches, name=f"MusicRoleInput{self.bot_id}")
 
     async def _owner_panel_view(self, client: Client, message, *, edit=False, page="overview"):
         query = message if edit else None
@@ -353,6 +431,178 @@ class _BotHandlers:
                 return await query.answer("Owner verification failed; reopen the panel from the registered owner account.",
                                           show_alert=True)
             return await target.reply_text("This panel is available only to the registered owner of this clone.")
+
+        if page.startswith("groups:"):
+            try:
+                offset = min(10_000, max(0, int(page.split(":", 1)[1])))
+                chats, has_more = await self.store.list_configured_chats(
+                    self.bot_id, offset=offset, limit=5)
+                failure = False
+            except Exception as exc:
+                _log.warning("owner panel group settings read failed for clone %s (%s)",
+                              self.bot_id, type(exc).__name__)
+                chats, has_more, failure = [], False, True
+                offset = 0
+            if failure:
+                text = ("<b>👥 Group settings</b>\n\n"
+                        "Could not read configured group overrides. No setting was changed.")
+            elif chats:
+                text = ("<b>👥 Group settings</b>\n\n"
+                        "Browse groups with saved Music overrides for this clone. "
+                        "Only local database records are shown; this does not verify bot membership.\n\n"
+                        + _table([(f"{offset + i}.", f"<code>{chat_id}</code>")
+                                  for i, chat_id in enumerate(chats, start=1)]))
+            else:
+                text = ("<b>👥 Group settings</b>\n\n"
+                        "No saved group-specific overrides were found for this clone.")
+            rows = [[_btn(f"⚙️ {chat_id}", f"mcp:{self.bot_id}:group:{chat_id}")]
+                    for chat_id in chats]
+            nav = []
+            if offset > 0:
+                nav.append(_btn("⬅️ Previous", f"mcp:{self.bot_id}:page:groups:{max(0, offset - 5)}"))
+            if has_more:
+                nav.append(_btn("Next ➡️", f"mcp:{self.bot_id}:page:groups:{offset + 5}"))
+            if nav:
+                rows.append(nav)
+            rows.append([_btn("📊 Overview", f"mcp:{self.bot_id}:page:overview"),
+                         _btn("⚙️ Defaults", f"mcp:{self.bot_id}:page:settings")])
+            rows.append([_btn("🛡 Controllers", f"mcp:{self.bot_id}:page:roles:0")])
+            rows.append([_btn("✖ Close", f"mcp:{self.bot_id}:close")])
+            markup = InlineKeyboardMarkup(rows)
+            if query is not None:
+                await target.edit_text(text, reply_markup=markup, parse_mode=enums.ParseMode.HTML)
+                return await query.answer()
+            return await target.reply_text(text, reply_markup=markup, parse_mode=enums.ParseMode.HTML)
+
+        if page.startswith("group:"):
+            try:
+                group_id = int(page.split(":", 1)[1])
+                if group_id >= 0:
+                    raise ValueError("not a group chat id")
+                settings = await self.store.get_settings(self.bot_id, group_id)
+            except Exception as exc:
+                _log.warning("owner panel group detail read failed for clone %s (%s)",
+                              self.bot_id, type(exc).__name__)
+                text = "<b>👥 Group settings</b>\n\nGroup settings are unavailable; no changes were made."
+                markup = InlineKeyboardMarkup([[
+                    _btn("⬅️ Groups", f"mcp:{self.bot_id}:page:groups:0")]])
+            else:
+                text = (
+                    f"<b>👥 Music settings for <code>{group_id}</code></b>\n\n"
+                    "These are the resolved per-group values. Changes apply only to this group and clone.\n\n"
+                    f"<b>DJ mode:</b> {'admins only' if settings.get('dj_mode') else 'off'}\n"
+                    f"<b>Autoplay:</b> {'on' if settings.get('autoplay') else 'off'}\n"
+                    f"<b>Repeat:</b> {_esc(settings.get('loop_mode', 'off'))}\n"
+                    f"<b>Speed:</b> {_esc(settings.get('speed', 1.0))}×\n"
+                    f"<b>Volume:</b> {_esc(settings.get('volume', 100))}%"
+                )
+                rows = [
+                    [_btn(f"{'✅' if settings.get('dj_mode') else '▫️'} DJ mode",
+                          f"mcp:{self.bot_id}:group_set:{group_id}:dj_mode")],
+                    [_btn(f"{'✅' if settings.get('autoplay') else '▫️'} Autoplay",
+                          f"mcp:{self.bot_id}:group_set:{group_id}:autoplay")],
+                    [_btn(f"🔁 Repeat: {settings.get('loop_mode', 'off')}",
+                          f"mcp:{self.bot_id}:group_set:{group_id}:loop_mode"),
+                     _btn(f"🎚 Speed: {float(settings.get('speed', 1.0)):g}×",
+                          f"mcp:{self.bot_id}:group_set:{group_id}:speed")],
+                    [_btn(f"🔊 Volume: {settings.get('volume', 100)}%",
+                          f"mcp:{self.bot_id}:group_set:{group_id}:volume")],
+                    [_btn("↩️ Reset group overrides", f"mcp:{self.bot_id}:group_reset:{group_id}")],
+                    [_btn("⬅️ Groups", f"mcp:{self.bot_id}:page:groups:0"),
+                     _btn("📊 Overview", f"mcp:{self.bot_id}:page:overview")],
+                    [_btn("🛡 Controllers", f"mcp:{self.bot_id}:page:roles:0")],
+                    [_btn("✖ Close", f"mcp:{self.bot_id}:close")],
+                ]
+                markup = InlineKeyboardMarkup(rows)
+            if query is not None:
+                await target.edit_text(text, reply_markup=markup, parse_mode=enums.ParseMode.HTML)
+                return await query.answer()
+            return await target.reply_text(text, reply_markup=markup, parse_mode=enums.ParseMode.HTML)
+
+        if page.startswith("roles:"):
+            try:
+                offset = min(100, max(0, int(page.split(":", 1)[1])))
+                users, has_more, audit = await self.store.list_music_controllers(
+                    self.bot_id, offset=offset, limit=10)
+                failure = False
+            except Exception as exc:
+                _log.warning("owner panel role read failed for clone %s (%s)",
+                              self.bot_id, type(exc).__name__)
+                users, has_more, audit, failure, offset = [], False, [], True, 0
+            if failure:
+                text = ("<b>🛡 Clone Music controllers</b>\n\n"
+                        "Role storage could not be read. No role changes were made.")
+            else:
+                rows_text = [(f"{offset + i}.", f"<code>{uid}</code>")
+                             for i, uid in enumerate(users, start=1)]
+                text = ("<b>🛡 Clone Music controllers</b>\n\n"
+                        "These IDs can control music in this clone's groups only when DJ mode is enabled. "
+                        "They do not get clone-owner, Telegram-admin, sudo or developer privileges.\n\n"
+                        + (_table(rows_text) if rows_text else "No controllers configured."))
+                if audit:
+                    latest = audit[0]
+                    text += ("\n\n<b>Latest role audit:</b> "
+                             f"{_esc(latest.get('action', 'change'))} "
+                             f"target <code>{_esc(latest.get('target_id', '?'))}</code> "
+                             f"by <code>{_esc(latest.get('actor_id', '?'))}</code>")
+            keyboard_rows = [[_btn(f"➖ Remove {uid}",
+                                   f"mcp:{self.bot_id}:role_remove:{uid}")]
+                             for uid in users]
+            keyboard_rows.append([_btn("➕ Add controller", f"mcp:{self.bot_id}:role_add")])
+            page_nav = []
+            if offset > 0:
+                page_nav.append(_btn("⬅️ Previous", f"mcp:{self.bot_id}:page:roles:{max(0, offset - 10)}"))
+            if has_more:
+                page_nav.append(_btn("Next ➡️", f"mcp:{self.bot_id}:page:roles:{offset + 10}"))
+            if page_nav:
+                keyboard_rows.append(page_nav)
+            keyboard_rows.append([_btn("📊 Overview", f"mcp:{self.bot_id}:page:overview"),
+                                  _btn("⚙️ Defaults", f"mcp:{self.bot_id}:page:settings")])
+            keyboard_rows.append([_btn("👥 Groups", f"mcp:{self.bot_id}:page:groups:0"),
+                                  _btn("✖ Close", f"mcp:{self.bot_id}:close")])
+            markup = InlineKeyboardMarkup(keyboard_rows)
+            if query is not None:
+                await target.edit_text(text, reply_markup=markup, parse_mode=enums.ParseMode.HTML)
+                return await query.answer()
+            return await target.reply_text(text, reply_markup=markup, parse_mode=enums.ParseMode.HTML)
+
+        if page == "diagnostics":
+            try:
+                events = await self.store.recent_diagnostics(self.bot_id, limit=8)
+                failure = False
+            except Exception as exc:
+                _log.warning("owner panel diagnostics read failed for clone %s (%s)",
+                              self.bot_id, type(exc).__name__)
+                events, failure = [], True
+            if failure:
+                text = ("<b>🩺 Music diagnostics</b>\n\n"
+                        "Persisted diagnostics are unavailable. The database may be offline.")
+            elif not events:
+                text = ("<b>🩺 Music diagnostics</b>\n\n"
+                        "No runtime events have been recorded for this clone yet."
+                        " Events contain fixed status codes only; no sessions, tokens or track source URLs are stored.")
+            else:
+                entries = []
+                for event in events:
+                    stamp = event.get("at")
+                    if hasattr(stamp, "strftime"):
+                        stamp = stamp.strftime("%Y-%m-%d %H:%M UTC")
+                    else:
+                        stamp = "time unavailable"
+                    entries.append((str(stamp), f"{event.get('code', 'unknown')} · {event.get('state', 'unknown')}"))
+                text = ("<b>🩺 Recent Music diagnostics</b>\n\n"
+                        + _table(entries)
+                        + "\n\nCodes are bounded, secret-free observations—not proof of remote voice playback.")
+            markup = InlineKeyboardMarkup([
+                [_btn("🔄 Refresh", f"mcp:{self.bot_id}:page:diagnostics")],
+                [_btn("📊 Overview", f"mcp:{self.bot_id}:page:overview"),
+                 _btn("🛡 Controllers", f"mcp:{self.bot_id}:page:roles:0")],
+                [_btn("✖ Close", f"mcp:{self.bot_id}:close")],
+            ])
+            if query is not None:
+                await target.edit_text(text, reply_markup=markup, parse_mode=enums.ParseMode.HTML)
+                return await query.answer()
+            return await target.reply_text(text, reply_markup=markup, parse_mode=enums.ParseMode.HTML)
 
         if page == "settings":
             try:
@@ -444,7 +694,7 @@ class _BotHandlers:
             f"<b>Playback mode:</b> {'player ready' if player_ready else 'queue-only'}\n"
             f"<b>Log channel:</b> <code>{log_channel}</code>\n"
             "<b>Sudo / developers:</b> not configured in this clone runtime\n"
-            "<b>Recent errors:</b> not persisted by this runtime yet\n\n"
+            "<b>Recent errors:</b> secret-free diagnostic codes are persisted when available; open Diagnostics for the latest entries.\n\n"
             "To add or replace an assistant session, use the main Videl bot's My Bots → this clone → Music setup. "
             "Do not send session strings to this clone; this panel never accepts credentials.\n\n"
             "Playback is confirmed only by a live voice-chat staging check. A connected bot or queued track is not proof of playback."
@@ -477,8 +727,10 @@ class _BotHandlers:
             await self._owner_panel_view(c, m)
 
         @app.on_callback_query(filters.regex(
-                rf"^mcp:{bot_id}:(?:overview|page:(?:overview|settings)|"
-                r"set:(?:dj_mode|autoplay|loop_mode|speed|volume)|close)$"))
+                rf"^mcp:{bot_id}:(?:overview|page:(?:overview|settings|diagnostics|groups:\d+|roles:\d+)|"
+                r"group:-\d+|group_reset(?::confirm)?:-\d+|"
+                r"group_set:-\d+:(?:dj_mode|autoplay|loop_mode|speed|volume)|"
+                r"role_add|role_remove:\d+|set:(?:dj_mode|autoplay|loop_mode|speed|volume)|close)$"))
         async def _owner_panel_action(c, q: CallbackQuery):
             parts = (q.data or "").split(":")
             if len(parts) < 3 or parts[1] != str(self.bot_id):
@@ -494,38 +746,183 @@ class _BotHandlers:
             if action == "close":
                 await q.message.delete()
                 return await q.answer("Closed")
+            if action == "role_add":
+                nonce = secrets.token_urlsafe(6)
+                self._pending_role_input[user_id] = {
+                    "nonce": nonce, "expires_at": time.monotonic() + 120.0}
+                markup = InlineKeyboardMarkup([[
+                    _btn("Cancel", f"mcc:{self.bot_id}:{nonce}")]])
+                await q.message.edit_text(
+                    "<b>Add Music controller</b>\n\nSend the person's numeric Telegram user ID. "
+                    "They will receive only clone-scoped music-control rights, not owner or admin rights. "
+                    "The change is not saved until you confirm the next step.",
+                    reply_markup=markup, parse_mode=enums.ParseMode.HTML)
+                return await q.answer("Waiting for a numeric user ID")
+            if action.startswith("role_remove:"):
+                try:
+                    target_id = int(action.split(":", 1)[1])
+                    if target_id <= 0 or target_id == user_id:
+                        raise ValueError("invalid role target")
+                except ValueError:
+                    return await q.answer("Invalid controller ID.", show_alert=True)
+                nonce = self._new_role_confirmation(user_id, target_id, "remove")
+                markup = InlineKeyboardMarkup([[
+                    _btn("✅ Confirm removal", f"mcr:{self.bot_id}:{nonce}", style="danger"),
+                    _btn("Cancel", f"mcc:{self.bot_id}:{nonce}")]])
+                await q.message.edit_text(
+                    f"Confirm removing Music-controller rights from <code>{target_id}</code> "
+                    "for this clone only? This action will be audited.",
+                    reply_markup=markup, parse_mode=enums.ParseMode.HTML)
+                return await q.answer("Confirm the role change")
+            if action.startswith("page:roles:"):
+                offset = action.rsplit(":", 1)[-1]
+                return await self._owner_panel_view(c, q, edit=True, page=f"roles:{offset}")
+            if action.startswith("group_reset:"):
+                try:
+                    parts_reset = action.split(":")
+                    confirmed = len(parts_reset) == 3 and parts_reset[1] == "confirm"
+                    raw_chat_id = parts_reset[-1]
+                    group_id = int(raw_chat_id)
+                    if group_id >= 0 or len(parts_reset) not in (2, 3):
+                        raise ValueError("invalid group ID")
+                    if not confirmed:
+                        markup = InlineKeyboardMarkup([[
+                            _btn("✅ Reset overrides", f"mcp:{self.bot_id}:group_reset:confirm:{group_id}",
+                                 style="danger"),
+                            _btn("Cancel", f"mcp:{self.bot_id}:group:{group_id}")]])
+                        await q.message.edit_text(
+                            f"Reset all saved Music overrides for group <code>{group_id}</code>? "
+                            "The group will inherit this clone's defaults.",
+                            reply_markup=markup, parse_mode=enums.ParseMode.HTML)
+                        return await q.answer("Confirm reset")
+                    await self.store.clear_settings_override(self.bot_id, group_id)
+                except Exception as exc:
+                    _log.warning("owner panel group reset failed for clone %s (%s)",
+                                  self.bot_id, type(exc).__name__)
+                    return await q.answer("Could not reset group overrides.", show_alert=True)
+                return await self._owner_panel_view(c, q, edit=True, page=f"group:{group_id}")
+            if action.startswith("group_set:"):
+                try:
+                    _, raw_chat_id, key = action.split(":", 2)
+                    group_id = int(raw_chat_id)
+                    if group_id >= 0:
+                        raise ValueError("invalid group id")
+                    settings = await self.store.get_settings(self.bot_id, group_id)
+                    update = self._next_setting_value(settings, key)
+                    await self.store.update_settings(self.bot_id, group_id, update)
+                except Exception as exc:
+                    _log.warning("owner panel group setting write failed for clone %s (%s)",
+                                  self.bot_id, type(exc).__name__)
+                    return await q.answer("Could not save this group setting.", show_alert=True)
+                return await self._owner_panel_view(c, q, edit=True, page=f"group:{group_id}")
             if action.startswith("set:"):
                 key = action.split(":", 1)[1]
                 try:
                     settings = await self.store.get_settings(self.bot_id, 0)
-                    if key in ("dj_mode", "autoplay"):
-                        update = {key: not bool(settings.get(key))}
-                    elif key == "loop_mode":
-                        modes = ("off", "one", "all")
-                        current = settings.get(key, "off")
-                        update = {key: modes[(modes.index(current) + 1) % len(modes)]
-                                  if current in modes else "off"}
-                    elif key == "speed":
-                        values = (0.5, 0.75, 1.0, 1.25, 1.5, 2.0)
-                        current = float(settings.get(key, 1.0))
-                        update = {key: values[(values.index(current) + 1) % len(values)]
-                                  if current in values else 1.0}
-                    elif key == "volume":
-                        values = (10, 25, 50, 75, 100, 125, 150, 175, 200)
-                        current = int(settings.get(key, 100))
-                        update = {key: values[(values.index(current) + 1) % len(values)]
-                                  if current in values else 100}
-                    else:
-                        return await q.answer("Unknown setting.", show_alert=True)
-                    await self.store.update_settings(self.bot_id, 0, update)
+                    update = self._next_setting_value(settings, key)
+                    updater = getattr(self.store, "update_clone_defaults", None)
+                    if updater is None:
+                        raise RuntimeError("owner-bound clone defaults are unavailable")
+                    await updater(self.bot_id, user_id, update)
                 except Exception as exc:
                     _log.warning("owner panel setting write failed for clone %s (%s)",
                                   self.bot_id, type(exc).__name__)
                     return await q.answer("Could not save the setting; nothing was confirmed.",
                                           show_alert=True)
                 return await self._owner_panel_view(c, q, edit=True, page="settings")
-            page = "settings" if action == "page:settings" else "overview"
+            if action.startswith("page:groups:"):
+                offset = action.rsplit(":", 1)[-1]
+                return await self._owner_panel_view(c, q, edit=True, page=f"groups:{offset}")
+            if action.startswith("group:"):
+                group_id = action.split(":", 1)[1]
+                return await self._owner_panel_view(c, q, edit=True, page=f"group:{group_id}")
+            page = ("settings" if action == "page:settings" else
+                    "diagnostics" if action == "page:diagnostics" else "overview")
             return await self._owner_panel_view(c, q, edit=True, page=page)
+
+        @app.on_callback_query(filters.regex(r"^mcr:\d+:[A-Za-z0-9_-]{6,16}$"))
+        async def _confirm_music_role(c, q: CallbackQuery):
+            parts = (q.data or "").split(":")
+            if len(parts) != 3 or parts[1] != str(self.bot_id):
+                return await q.answer("This confirmation belongs to another clone.", show_alert=True)
+            chat = getattr(getattr(q, "message", None), "chat", None)
+            user_id = getattr(getattr(q, "from_user", None), "id", None)
+            if getattr(chat, "type", None) != enums.ChatType.PRIVATE:
+                return await q.answer("Confirm role changes in the owner's private chat.", show_alert=True)
+            async with self._role_lock:
+                pending = self._role_confirmations.get(parts[2])
+                if (not pending or pending.get("owner_id") != user_id
+                        or pending.get("expires_at", 0) <= time.monotonic()):
+                    self._role_confirmations.pop(parts[2], None)
+                    return await q.answer("This confirmation expired. Reopen the owner panel.",
+                                          show_alert=True)
+                if await self._current_owner_record(user_id, getattr(chat, "id", None)) is None:
+                    self._role_confirmations.pop(parts[2], None)
+                    return await q.answer("Owner verification failed.", show_alert=True)
+                self._role_confirmations.pop(parts[2], None)
+                try:
+                    result = await self.store.change_music_controller(
+                        self.bot_id, user_id, pending["target_id"], pending["action"])
+                except Exception as exc:
+                    _log.warning("Music role write failed for clone %s (%s)",
+                                  self.bot_id, type(exc).__name__)
+                    return await q.answer("Role write failed; its outcome was not confirmed. "
+                                          "Refresh the roles page before retrying.", show_alert=True)
+            if result not in ("added", "removed", "unchanged"):
+                return await q.answer({
+                    "limit": "Controller limit reached (100 per clone).",
+                    "owner_excluded": "The clone owner cannot be assigned this group-control role.",
+                    "not_owner": "Clone ownership/profile changed; no role was applied.",
+                }.get(result, "Role could not be changed."), show_alert=True)
+            return await self._owner_panel_view(c, q, edit=True, page="roles:0")
+
+        @app.on_callback_query(filters.regex(r"^mcc:\d+:[A-Za-z0-9_-]{6,16}$"))
+        async def _cancel_music_role(c, q: CallbackQuery):
+            parts = (q.data or "").split(":")
+            if len(parts) != 3 or parts[1] != str(self.bot_id):
+                return await q.answer("This control belongs to another clone.", show_alert=True)
+            chat = getattr(getattr(q, "message", None), "chat", None)
+            user_id = getattr(getattr(q, "from_user", None), "id", None)
+            if getattr(chat, "type", None) != enums.ChatType.PRIVATE:
+                return await q.answer("Use this control in the owner's private chat.", show_alert=True)
+            if await self._current_owner_record(user_id, getattr(chat, "id", None)) is None:
+                return await q.answer("Owner verification failed.", show_alert=True)
+            nonce = parts[2]
+            pending = self._role_confirmations.get(nonce)
+            if pending and pending.get("owner_id") == user_id:
+                self._role_confirmations.pop(nonce, None)
+            role_input = self._pending_role_input.get(user_id)
+            if role_input and role_input.get("nonce") == nonce:
+                self._pending_role_input.pop(user_id, None)
+            return await self._owner_panel_view(c, q, edit=True, page="roles:0")
+
+        @app.on_message(filters.private & filters.text & self._role_input_filter())
+        async def _music_role_target_input(c, m: Message):
+            user_id = getattr(getattr(m, "from_user", None), "id", None)
+            pending = self._pending_role_input.get(user_id)
+            if not pending or pending.get("expires_at", 0) <= time.monotonic():
+                self._pending_role_input.pop(user_id, None)
+                raise ContinuePropagation
+            if await self._current_owner_record(user_id, getattr(getattr(m, "chat", None), "id", None)) is None:
+                self._pending_role_input.pop(user_id, None)
+                return await m.reply_text("Owner verification failed; role setup was cancelled.")
+            raw_id = (getattr(m, "text", "") or "").strip()
+            if not re.fullmatch(r"[0-9]{1,19}", raw_id, flags=re.ASCII):
+                return await m.reply_text("Send a numeric Telegram user ID, or cancel this operation.")
+            target_id = int(raw_id)
+            if target_id <= 0 or target_id >= 2**63 or target_id == user_id:
+                self._pending_role_input.pop(user_id, None)
+                return await m.reply_text("That user ID cannot be assigned as a Music controller.")
+            self._pending_role_input.pop(user_id, None)
+            nonce = self._new_role_confirmation(user_id, target_id, "add")
+            markup = InlineKeyboardMarkup([[
+                _btn("✅ Confirm add", f"mcr:{self.bot_id}:{nonce}", style="success"),
+                _btn("Cancel", f"mcc:{self.bot_id}:{nonce}")]])
+            return await m.reply_text(
+                f"Add <code>{target_id}</code> as a Music controller for this clone only? "
+                "This does not grant clone-owner, group-admin, sudo or developer privileges. "
+                "The change will be audited.", reply_markup=markup,
+                parse_mode=enums.ParseMode.HTML)
 
         @app.on_message(filters.group & filters.command(["play", "p", "vplay", "playforce", "cplay"]))
         async def _play(c, m: Message):
@@ -950,7 +1347,14 @@ class _BotHandlers:
                 sub = parts_cb[4]
                 gate = await store.get_settings(bot_id, q.message.chat.id)
                 if gate.get("dj_mode") and not await _is_admin(c, q.message.chat.id, q.from_user.id):
-                    return await q.answer("🎧 DJ mode: admins only.", show_alert=True)
+                    checker = getattr(store, "is_music_controller", None)
+                    try:
+                        allowed_controller = bool(checker and await checker(bot_id, q.from_user.id))
+                    except Exception:
+                        allowed_controller = False
+                    if not allowed_controller:
+                        return await q.answer("🎧 DJ mode: group admins or clone-scoped Music controllers only.",
+                                              show_alert=True)
                 await self._ensure_loaded(target)
                 if sub == "queue":
                     current = self.queue.now_playing(target)
