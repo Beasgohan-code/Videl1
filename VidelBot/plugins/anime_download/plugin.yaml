@@ -1,0 +1,69 @@
+name: anime_download
+version: 1.2.0
+enabled: false
+author: Videl
+description: Legacy third-party anime source adapter; scraping and episode delivery are disabled
+entry: plugin.py
+min_bot_version: 3.0.0
+license: GPL-3.0-only
+dependencies:
+  - curl_cffi>=0.7.4,<1
+  - pycryptodome>=3.20
+permissions:
+  - network
+  - filesystem
+  - subprocess
+  - media
+  - database
+config_schema:
+  auto_download:
+    type: bool
+    default: false
+    description: Start automatic delivery for mapped titles
+  source:
+    type: string
+    default: both
+    description: both, anikoto, or animesalt
+  auto_quality:
+    type: string
+    default: all
+    description: all, auto, 360, 480, 720, or 1080
+  mapping_mode:
+    type: string
+    default: batch
+    description: batch or single newest episode per poll
+  autodel_seconds:
+    type: int
+    default: 0
+    description: Delete delivered messages after this many seconds; zero disables
+  poll_interval_seconds:
+    type: int
+    default: 900
+    description: Automatic update interval, bounded to 300 through 86400 seconds
+commands:
+  - name: animewatch
+    description: Search anime sources and choose episodes to download
+  - name: animeongoing
+    description: Browse recently updated anime
+  - name: animeschedule
+    description: Today's anime release schedule
+  - name: animemanage
+    description: Anime auto-download, source and mapping settings (admin)
+  - name: animeauto
+    description: Toggle automatic anime downloads (admin)
+  - name: animesource
+    description: Set anime scraping source (admin)
+  - name: animequality
+    description: Set auto-download quality (admin)
+  - name: animemode
+    description: Set single or batch mapping mode (admin)
+  - name: animeautodel
+    description: Set auto-delete time for delivered anime files (admin)
+  - name: animemap
+    description: Map an anime title to a destination channel (admin)
+  - name: animeunmap
+    description: Remove an anime channel mapping (admin)
+  - name: animemaps
+    description: List anime channel mappings (admin)
+  - name: animehelp
+    description: Show Anime plugin commands

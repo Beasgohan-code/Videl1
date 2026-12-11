@@ -31,6 +31,8 @@ USER_COMMANDS = [
     # clone bots
     ("clone", "🤖 Create your own FileStore bot"),
     ("mybots", "📋 Manage your clone bots"),
+    ("panel", "🎛 Owner dashboard for your Group & Music clones"),
+    ("clonegroupcheck", "🛡 Inspect an owned group clone’s rights"),
     # content saver
     ("login", "🔐 Login to save from private channels"),
     ("logout", "🚪 Logout your account"),
@@ -73,8 +75,9 @@ USER_COMMANDS = [
     ("stats", "📊 Bot statistics"),
     # tools
     ("mediainfo", "🔎 Media info (reply or HTTP link)"),
-    ("imdb", "🎬 Movie & TV info from IMDb"),
-    ("anime", "🎌 Anime, manga & character search"),
+    ("anime", "🎌 Anime search on AniList"),
+    ("manga", "📚 Manga search on AniList"),
+    ("character", "🧝 Character search on AniList"),
     ("checklist", "☑️ Interactive task checklist"),
     ("rename", "✏️ Rename a file (reply)"),
     ("upload", "☁️ Public link for a file (reply)"),
@@ -118,9 +121,9 @@ GROUP_COMMANDS = [
     ("stats", "📊 Bot statistics"),
     ("settings", "⚙️ Encoder settings"),
     ("mediainfo", "🔎 Media info (reply or HTTP link)"),
-    ("imdb", "🎬 Movie & TV info from IMDb"),
-    ("anime", "🎌 Anime & manga search"),
-    ("mdl", "🎭 Asian drama search"),
+    ("anime", "🎌 Anime search on AniList"),
+    ("manga", "📚 Manga search on AniList"),
+    ("character", "🧝 Character search on AniList"),
     ("checklist", "☑️ Interactive checklist"),
     ("leaderboard", "🏆 Top renamers"),
     ("qr", "🔳 Make a QR code"),
@@ -128,31 +131,6 @@ GROUP_COMMANDS = [
     ("id", "🆔 User / chat IDs"),
     ("info", "👤 User info"),
     ("ping", "🏓 Latency"),
-    # group moderation & Bot API 10.3 community tools
-    ("gsettings", "🛡 Group moderation & settings dashboard"),
-    ("rules", "📜 View group rules"),
-    ("setrules", "✍️ Set group rules (admin)"),
-    ("gban", "🚫 Ban a group member (admin)"),
-    ("gunban", "✅ Unban a group member (admin)"),
-    ("kick", "👢 Kick a group member (admin)"),
-    ("mute", "🔇 Mute a group member (admin)"),
-    ("unmute", "🔊 Unmute a group member (admin)"),
-    ("warn", "⚠️ Warn a group member (admin)"),
-    ("warns", "📋 Check active warnings"),
-    ("warnconfig", "⚠️ Set group warning policy (admin)"),
-    ("warnrecover", "⚠️ Recover stale warning action (admin)"),
-    ("faq", "📚 Browse this group's FAQ"),
-    ("tag", "🏷 Set custom member tag (admin)"),
-    ("deltag", "🏷 Clear member tag (admin)"),
-    ("clearreactions", "🧹 Clear reactions on message or chat (admin)"),
-    ("topic", "💬 Create, close or reopen forum topic (admin)"),
-    ("joinmode", "🚪 Configure join-request approval (admin)"),
-    ("welcome", "👋 Configure group welcome message (admin)"),
-    ("lock", "🔒 Lock links, forwards, media or bots (admin)"),
-    ("unlock", "🔓 Unlock restricted content types (admin)"),
-    ("gfilter", "💬 Add keyword auto-reply filter (admin)"),
-    ("antiraid", "🚨 Toggle emergency anti-raid shield (admin)"),
-    ("modreport", "🚨 Report a message to group admins"),
 ]
 
 ADMIN_COMMANDS = [
@@ -163,7 +141,7 @@ ADMIN_COMMANDS = [
     ("msg", "✉️ Message a user: id text"),
     ("export", "📤 Export users as CSV"),
     ("gencode", "🎟 Create redeem codes: days count uses"),
-    ("codes", "📋 Active redeem codes"),
+    ("codes", "📋 Active redeem codes: optional page"),
     ("delcode", "🗑 Delete a redeem code"),
     ("broadcast", "📢 Broadcast (reply to a message)"),
     ("ban", "🚫 Ban a user"),
@@ -182,6 +160,12 @@ ADMIN_COMMANDS = [
     ("report", "📊 Activity report now"),
     ("setcommands", "🔄 Re-sync command menus"),
     ("restart", "♻️ Restart the bot"),
+]
+
+# Keep these commands callable but out of Telegram's owner menu: they are
+# infrequent, destructive, or resource-heavy. This preserves space for all
+# owner commands under Telegram's per-scope 100-command limit.
+UNLISTED_ADMIN_COMMANDS = [
     ("clean", "🧹 Delete encoder junk files"),
     ("clear", "🗑 Clear the encoder queue"),
     ("logs", "📜 Get the log file"),
@@ -200,8 +184,7 @@ OWNER_COMMANDS = [
     ("bots", "📋 All clone bots"),
     ("check", "🩺 Health-check every clone bot"),
     ("plugins", "🧩 Manage, toggle & install plugins"),
-    ("sys", "🖥 CPU / RAM / disk"),
-    # /exec and /sh remain owner-only but are not advertised to keep the menu under 100.
+    # /exec, /sh and /sys remain owner-only but are not advertised to keep menus within Telegram's limit.
 ]
 
 
@@ -212,7 +195,9 @@ def _cmds(*groups):
             if name not in seen:
                 seen.add(name)
                 out.append(BotCommand(name, desc[:256]))
-    return out[:100]  # Telegram limit per scope
+    if len(out) > 100:
+        raise ValueError(f"Telegram command scope exceeds the 100-command limit ({len(out)})")
+    return out
 
 
 async def register_commands(client) -> dict:

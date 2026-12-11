@@ -53,14 +53,21 @@ add_html_hook = rg.add_html_hook
 
 # Callback data whose handlers are safe on a rich message (Bot API / WzGram edits, new messages, answers).
 SAFE_CALLBACKS = re.compile(
-    r"^(close_btn|start_btn|help_btn|about_btn|settings_btn|v_settings|hub_save|buy_premium|back_menu|help_enc|"
+    r"^(close_btn|start_btn|help_btn|about_btn|settings_btn|v_settings|hub_save|buy_premium|back_menu|my_bots|create_bot|vx_home|ownerbots:\d+|help_enc|"
     r"help_tools|help_admin|help_clone|clone_help|clone_about|help_saver|help_rename|cmd_list_btn|"
     r"premium_plans_btn|myplan_back_btn|settings_back_btn|dump_chat_btn|thumb_btn|caption_btn|user_stats_btn|"
     r"rn:[\w:]+|rnlb:\w+|status( (ref|page \d+ \w+|filter \w+|cancel \w+))?|refer_btn|noop(:.*)?|stars_buy:\d+|stars_sub|sub_toggle:(cancel|resume)|"
     r"plg_mgr:(list|(info|tog|rel):[\w_-]+)|plg_stg:(ok|no):[\w_-]+|plg_imdb:(pick|back):[\w:_-]+|"
     r"plg_ani:v:\w+:\d+:\w+:\d+|plg_mdl:(pick|back):[\w:/._-]+|"
     r"plg_sess:(export|cancel)|plg_gmod:[\w:_-]+|chk_(tog|all|del):[\w:_-]+|spd_rerun|"
-    r"adm_st:(main|runtime|health)|bkr:(dedupe_ok|encrypt_ok))$"
+    r"adm_st:(main|runtime|health)|bkr:(dedupe_ok|encrypt_ok)|"
+    r"clone_mode_[A-Za-z0-9_-]{11}_(filestore|group|music|keep)|"
+    r"clone_setup_[A-Za-z0-9_-]{11}_(cancel|telegram|manual)|"
+    r"(clmusic|startcfg|set_startmsg|set_startpic|set_botphoto|dashboard|"
+    r"set_channel|auto_delete|toggle_permanent_link|fsub|shortener|admins|captioncfg|stats|"
+    r"toggle_protect|transfer|restart_bot|banned_list|clone_settings|backup_bot|restore_bot|"
+    r"toggle_maint|clprofile|xtr|xan|confirm_delete|toggle_bot|rotate_tok)_[0-9]+|"
+    r"gw:\d+:(?:nav:commands|grouphelp:(?:home|moderation|setup|safety|utilities)))$"
 )
 
 
@@ -462,6 +469,17 @@ def _wzgram_rich_enabled(client) -> bool:
     return bool(WZGRAM_NATIVE_RICH and RICH_AVAILABLE and is_wzgram_client(client))
 
 
+def _wzgram_bot_id(client):
+    """Return the active WzGram bot ID used to gate premium text and button icons."""
+    return getattr(getattr(client, "me", None), "id", None)
+
+
+def _wzgram_html(doc: Doc, client) -> str:
+    """Decorate rich-message text nodes with registered premium emoji when supported."""
+    from core import premium_icons
+    return premium_icons.premiumize_html(doc.rich(), _wzgram_bot_id(client))
+
+
 # (chat_id, message_id) of messages we sent / edited as rich messages – lets the classic edit
 # helpers (core.ui.smart_edit / edit_with_preview) replace them if Telegram refuses a rich → text edit.
 _RICH_IDS: "OrderedDict[tuple, None]" = OrderedDict()
@@ -489,7 +507,7 @@ async def _wzgram_send_rich(client, chat_id: int, doc: Doc, reply_markup=None, r
     from core.ui import reply_parameters, wzgram_markup
     try:
         irm = InputRichMessage(
-            html=doc.rich(),
+            html=_wzgram_html(doc, client),
             skip_entity_detection=True if doc.skip_entities else None,
             media=doc.media or None,
         )
@@ -499,7 +517,7 @@ async def _wzgram_send_rich(client, chat_id: int, doc: Doc, reply_markup=None, r
             irm,
             disable_web_page_preview=not bool(doc.preview_url),
             reply_parameters=reply_parameters(reply_to),
-            reply_markup=wzgram_markup(reply_markup),
+            reply_markup=wzgram_markup(reply_markup, bot_id=_wzgram_bot_id(client)),
             ephemeral_message_parameters=ephem,
         )
         return getattr(sent, "id", None)
@@ -513,7 +531,7 @@ async def _wzgram_edit_rich(client, message, doc: Doc, reply_markup=None) -> boo
     from core.ui import wzgram_markup
     try:
         irm = InputRichMessage(
-            html=doc.rich(),
+            html=_wzgram_html(doc, client),
             skip_entity_detection=True if doc.skip_entities else None,
             media=doc.media or None,
         )
@@ -522,7 +540,7 @@ async def _wzgram_edit_rich(client, message, doc: Doc, reply_markup=None) -> boo
             message.id,
             rich_text=irm,
             rich_text_media=doc.media or None,
-            reply_markup=wzgram_markup(reply_markup),
+            reply_markup=wzgram_markup(reply_markup, bot_id=_wzgram_bot_id(client)),
         )
         return True
     except Exception as e:
@@ -550,19 +568,27 @@ async def send(client, chat_id: int, doc: Doc, reply_markup=None, reply_to: int 
         res = await send_with_preview(client, chat_id, doc.classic()[:4096], reply_markup=reply_markup,
                                       pic=doc.preview_url, reply_to=reply_to)
         return getattr(res, "id", None)
-    from core.ui import HTML, is_wzgram_client, link_preview_options, reply_parameters, wzgram_markup
+    from core.ui import HTML, _premium_html_call, _wzgram_markup_call, is_wzgram_client, link_preview_options, reply_parameters
     if is_wzgram_client(client):
-        m = await client.send_message(
-            chat_id,
-            doc.classic()[:4096],
-            reply_markup=wzgram_markup(reply_markup),
-            parse_mode=HTML,
-            link_preview_options=link_preview_options(is_disabled=True),
-            reply_parameters=reply_parameters(reply_to),
+        html_text = doc.classic()[:4096]
+        m = await _wzgram_markup_call(
+            client,
+            lambda kb, body: client.send_message(
+                chat_id,
+                body,
+                reply_markup=kb,
+                parse_mode=HTML,
+                link_preview_options=link_preview_options(is_disabled=True),
+                reply_parameters=reply_parameters(reply_to),
+            ),
+            reply_markup,
+            text=html_text,
         )
         return getattr(m, "id", None)
-    m = await client.send_message(chat_id, doc.classic()[:4096], reply_markup=reply_markup, parse_mode=HTML,
-                                  disable_web_page_preview=True, reply_to_message_id=reply_to)
+    html_text = doc.classic()[:4096]
+    m = await _premium_html_call(client, lambda body: client.send_message(
+        chat_id, body, reply_markup=reply_markup, parse_mode=HTML,
+        disable_web_page_preview=True, reply_to_message_id=reply_to), html_text)
     return getattr(m, "id", None)
 
 
@@ -616,18 +642,26 @@ async def reply(message, doc: Doc, reply_markup=None, quote: bool = False):
             reply_to=message.id if quote else None,
         )
         return getattr(res, "id", None)
-    from core.ui import HTML, is_wzgram_client, link_preview_options, wzgram_markup
+    from core.ui import HTML, _premium_html_call, _wzgram_markup_call, is_wzgram_client, link_preview_options
     if is_wzgram_client(client):
-        m = await message.reply_text(
-            doc.classic()[:4096],
-            reply_markup=wzgram_markup(reply_markup),
-            parse_mode=HTML,
-            link_preview_options=link_preview_options(is_disabled=True),
-            quote=quote,
+        html_text = doc.classic()[:4096]
+        m = await _wzgram_markup_call(
+            client,
+            lambda kb, body: message.reply_text(
+                body,
+                reply_markup=kb,
+                parse_mode=HTML,
+                link_preview_options=link_preview_options(is_disabled=True),
+                quote=quote,
+            ),
+            reply_markup,
+            text=html_text,
         )
         return getattr(m, "id", None)
-    m = await message.reply_text(doc.classic()[:4096], reply_markup=reply_markup, parse_mode=HTML,
-                                 disable_web_page_preview=True, quote=quote)
+    html_text = doc.classic()[:4096]
+    m = await _premium_html_call(client, lambda body: message.reply_text(
+        body, reply_markup=reply_markup, parse_mode=HTML,
+        disable_web_page_preview=True, quote=quote), html_text)
     return getattr(m, "id", None)
 
 
@@ -681,8 +715,8 @@ async def answer_ephemeral(query, doc: Doc, reply_markup=None, replace: bool = F
         try:
             await rg.rich_answer(
                 query,
-                doc.rich(),
-                reply_markup=wzgram_markup(reply_markup),
+                _wzgram_html(doc, client),
+                reply_markup=wzgram_markup(reply_markup, bot_id=_wzgram_bot_id(client)),
                 client=client,
             )
             return True
@@ -736,8 +770,8 @@ async def ephemeral_edit(client, chat_id: int, user_id: int, message_id: int,
                 chat_id,
                 user_id,
                 message_id,
-                rich_text=InputRichMessage(html=doc.rich(), media=doc.media or None),
-                reply_markup=wzgram_markup(reply_markup),
+                rich_text=InputRichMessage(html=_wzgram_html(doc, client), media=doc.media or None),
+                reply_markup=wzgram_markup(reply_markup, bot_id=_wzgram_bot_id(client)),
             )
             return True
         except Exception as e:

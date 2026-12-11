@@ -27,6 +27,7 @@ class Engine:
     async def stop_worker(self, bot_id):
         self.stopped.append(bot_id)
         self.workers.pop(bot_id, None)
+        return True
 
     async def start_worker(self, bot):
         self.started.append(bot["_id"])
@@ -39,7 +40,8 @@ class Engine:
 def _bot(bot_id, idle_days, owner=5, **extra):
     from filestore.database.main_db import MainDB
     doc = {"_id": bot_id, "bot_username": f"b{bot_id}_bot", "owner_id": owner, "is_active": True,
-           "last_active": _naive(NOW - timedelta(days=idle_days)), "created_at": _naive(NOW - timedelta(days=30))}
+           "last_active": _naive(NOW - timedelta(days=idle_days)), "created_at": _naive(NOW - timedelta(days=30)),
+           "bot_token_encrypted": "test-encrypted-token"}
     doc.update(extra)
     run(MainDB().bots.insert_one(doc))
 
@@ -63,6 +65,7 @@ def test_sweep_warns_then_deactivates_after_seven_days(monkeypatch):
     _bot(2, 6.5)        # inside the warning window
     _bot(3, 1)          # busy
     eng, app = Engine(), FakeClient()
+    eng.workers[1] = object()
     done = run(cl.sweep(app, eng, now=NOW))
     assert done == {"warned": [2], "deactivated": [1]}
     assert eng.stopped == [1]
@@ -94,7 +97,8 @@ def test_legacy_docs_without_last_active_use_created_at(monkeypatch):
     from filestore.main_bot.plugins import clone_lifecycle as cl
     monkeypatch.setattr(config, "CLONE_INACTIVE_DAYS", 7)
     _bot(1, 0, last_active=None)          # created 30 days ago, never used
-    assert run(cl.sweep(FakeClient(), Engine(), now=NOW))["deactivated"] == [1]
+    eng = Engine(); eng.workers[1] = object()
+    assert run(cl.sweep(FakeClient(), eng, now=NOW))["deactivated"] == [1]
 
 
 def test_reactivating_restarts_the_inactivity_clock(monkeypatch):
@@ -130,7 +134,7 @@ def test_reactivate_button_is_owner_only_and_starts_the_worker(monkeypatch):
     q = FakeQuery("cl_on_1", uid=5)
     run(cl.reactivate_cb(FakeClient(), q))
     assert eng.started == [1] and _doc(1)["is_active"] is True
-    assert "back online" in q.message.edits[-1]
+    assert "Clone marked active; a local client was found" in q.message.edits[-1]
 
 
 def test_keep_running_resets_the_timer(monkeypatch):
@@ -207,6 +211,43 @@ def test_home_keyboard_keeps_every_callback():
     data = set(_markup_data(home_kb()))
     assert {"back_menu", "help_enc", "help_rename", "help_tools", "settings_btn", "help_btn",
             "buy_premium", "refer_btn", "about_btn"} <= data
+
+
+def test_home_keyboard_has_the_requested_small_caps_actions_and_verified_emoji(monkeypatch):
+    import core.menus as menus
+    monkeypatch.setattr(menus, "OWNERS", [99])
+    monkeypatch.setattr(menus, "SUPPORT_ENABLED", True)
+    monkeypatch.setattr(menus, "SUPPORT_URL", "")
+    monkeypatch.setattr(menus, "UPDATES_URL", "")
+    markup = menus.home_kb("en", "VidelBot")
+    buttons = [button for row in markup.inline_keyboard for button in row]
+    labels = {button.text for button in buttons}
+    assert labels == {
+        "➕ ᴀᴅᴅ ᴍᴇ", "💬 ꜱᴜᴘᴘᴏʀᴛ", "❓ ʜᴇʟᴘ", "🌐 ʟᴀɴɢᴜᴀɢᴇ", "🤖 ᴅᴇᴠ", "ℹ️ ᴀʙᴏᴜᴛ",
+        "⚡ ᴄʟᴏɴᴇ ʙᴏᴛ", "🎬 ᴇɴᴄᴏᴅᴇʀ", "✏️ ᴀᴜᴛᴏ-ʀᴇɴᴀᴍᴇ", "🧰 ᴛᴏᴏʟꜱ", "⚙️ ꜱᴇᴛᴛɪɴɢꜱ",
+        "💎 ᴘʀᴇᴍɪᴜᴍ", "🤝 ʀᴇꜰᴇʀ & ᴇᴀʀɴ",
+    }
+    assert "https://t.me/VidelBot?startgroup=true" in {button.url for button in buttons if button.url}
+    assert "tg://user?id=99" in {button.url for button in buttons if button.url}
+    from core import premium_icons
+    for emoji in ("➕", "💬", "❓", "🌐", "🤖"):
+        assert premium_icons.emoji_id_for(emoji)
+
+
+def test_help_button_answers_and_opens_the_same_help_document(monkeypatch):
+    from core import rich
+    from core.menus import help_doc, menu_callbacks
+    edits = []
+
+    async def record_edit(message, doc, reply_markup=None):
+        edits.append((message, doc, reply_markup))
+
+    monkeypatch.setattr(rich, "edit", record_edit)
+    query = FakeQuery("help_btn")
+    run(menu_callbacks(FakeClient(), query))
+    assert query.answers and query.answers[0] == (None, False)
+    assert len(edits) == 1
+    assert edits[0][1].classic() == help_doc().classic()
 
 
 def test_start_sends_one_draft_and_no_typewriter_delay():

@@ -1,4 +1,4 @@
-"""Removal checks do not imply live worker rollout or database deletion."""
+"""Only the requested AniList and Widget plugins remain bundled."""
 import json
 from pathlib import Path
 
@@ -7,20 +7,28 @@ from tests.harness import load_all
 load_all()
 
 
-def test_removed_plugins_are_not_discoverable_or_advertised():
-    from core.commands import ADMIN_COMMANDS, GROUP_COMMANDS, OWNER_COMMANDS, USER_COMMANDS
-    from core.middleware import _ANON_GROUP_MOD_CMDS
+def test_only_anilist_and_widget_plugins_are_bundled_or_advertised():
+    from core.commands import GROUP_COMMANDS, USER_COMMANDS
     from core.plugin_manager import plugin_manager
 
-    removed_plugins = {"group_activity", "group_insights"}
-    removed_commands = {"rankings", "mystats", "topusers", "topgroups", "policysim", "ghealth", "activity", "topmembers", "myactivity", "memberactivity", "groupactivity", "activityprivacy"}
+    kept = {"anilist", "anime_download", "widget"}
+    plugin_manager.set_plugins_dir(Path("plugins"))
     discovered = plugin_manager.discover()
-    assert removed_plugins.isdisjoint(discovered)
-    assert "group_mod" in discovered
+    assert set(discovered) == kept
+
     index = json.loads(Path("plugins/index.json").read_text(encoding="utf-8"))
-    assert removed_plugins.isdisjoint(p["name"] for p in index["plugins"])
-    assert "group_mod" in {p["name"] for p in index["plugins"]}
-    advertised = {name for group in (USER_COMMANDS, GROUP_COMMANDS, ADMIN_COMMANDS, OWNER_COMMANDS) for name, _ in group}
+    assert {plugin["name"] for plugin in index["plugins"]} == kept
+    assert (Path("plugins/anilist/plugin.py")).is_file()
+    assert (Path("plugins/anime_download/plugin.py")).is_file()
+    assert (Path("plugins/widget/plugin.py")).is_file()
+
+    removed_commands = {
+        "imdb", "mdl", "mydramalist", "exportsession", "gensession", "gsettings",
+        "gban", "gunban", "kick", "mute", "unmute", "warn", "warns", "faq", "modcase",
+    }
+    advertised = {name for group in (USER_COMMANDS, GROUP_COMMANDS) for name, _ in group}
     assert removed_commands.isdisjoint(advertised)
-    assert removed_commands.isdisjoint(_ANON_GROUP_MOD_CMDS)
-    assert not any((Path("plugins") / name).exists() for name in removed_plugins)
+    assert {"anime", "manga", "character"} <= advertised
+
+    removed_dirs = {"exportsession", "group_cases", "group_knowledge", "group_mod", "imdb", "mydramalist"}
+    assert all(not (Path("plugins") / name).exists() for name in removed_dirs)
