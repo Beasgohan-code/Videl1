@@ -575,6 +575,14 @@ def test_music_resolver_search_and_direct_link():
         direct = await resolve_title("https://youtu.be/xyz", extractor_factory=FakeYDL)
         assert direct["source"] == "https://stream.example/high"  # best audio-only
         assert await resolve_title("   ", extractor_factory=FakeYDL) is None
+        last_target = seen["target"]
+        for unsafe in ("file:///etc/passwd", "ftp://example.org/track",
+                       "http://127.0.0.1:8080/private", "http://0177.0.0.1/private",
+                       "http://0x7f.0x0.0x0.0x1/private", "https://localhost/audio",
+                       "https://user:secret@youtube.com/watch?v=xyz"):
+            assert await resolve_title(unsafe, extractor_factory=FakeYDL) is None
+        assert seen["target"] == last_target  # invalid URLs never reach yt-dlp
+        assert await resolve_title("x" * 513, extractor_factory=FakeYDL) is None
 
         class DeadYDL(FakeYDL):
             def extract_info(self, target, download=False):
@@ -742,6 +750,11 @@ def test_music_stage5_resolver_many_and_video():
         assert captured["target"] == "ytsearch3:lofi beats"
         assert [h["title"] for h in hits] == ["One", "Two"]
         assert all(h["source"] is None for h in hits)  # resolved lazily at play
+        await resolve_many("lofi beats", 999, extractor_factory=FakeYDL)
+        assert captured["target"] == "ytsearch10:lofi beats"
+        assert await resolve_many("lofi beats", -5, extractor_factory=FakeYDL)
+        assert captured["target"] == "ytsearch1:lofi beats"
+        assert await resolve_many("x" * 513, 3, extractor_factory=FakeYDL) == []
         await resolve_title("x", extractor_factory=FakeYDL, video=True)
         assert captured["format"] == "best"  # video mode keeps video formats
 
