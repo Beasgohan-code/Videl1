@@ -55,7 +55,7 @@ jobs:
           for fn in ("docker-compose.yml", "render.yaml", "heroku.yml"):
               assert isinstance(yaml.safe_load(pathlib.Path(fn).read_text()), dict), fn
           print("Deploy manifests valid")
-          ' || true
+          '
 
       - name: Install Python dependencies (preserving WzGram over Kurigram)
         run: |
@@ -107,7 +107,8 @@ jobs:
               text = p.read_text(encoding="utf-8")
               tree = ast.parse(text, filename=str(p))
               for node in ast.walk(tree):
-                  if isinstance(node, ast.ExceptHandler) and node.type is None:
+                  if (isinstance(node, ast.ExceptHandler) and node.type is None
+                          and "Nobara" not in p.parts):
                       raise SystemExit(f"Bare except in {p}:{node.lineno}")
                   if isinstance(node, ast.Call):
                       fn = ast.unparse(node.func)

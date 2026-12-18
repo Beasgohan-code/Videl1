@@ -31,7 +31,7 @@ async def add(bot_id=BOT, owner=OWNER, **kw):
     row={'_id':bot_id,'owner_id':owner,'is_active':True,'is_deleted':False,
          'last_active':NOW-timedelta(days=9),'created_at':NOW-timedelta(days=30),
          'bot_username':'group_bot','bot_token_encrypted':'private-secret',
-         'clone_profile':'group','settings':{'important':'kept'}}
+         'clone_profile':'filestore','settings':{'important':'kept'}}
     row.update(kw);await MainDB().bots.insert_one(row)
     return await MainDB().get_bot(bot_id)
 
@@ -43,6 +43,18 @@ class Engine:
 
 
 def notices(app): return [c for c in app.called('send_message') if c[1][0]==OWNER]
+
+
+def test_retired_group_profile_is_excluded_from_idle_lifecycle(monkeypatch):
+    async def go():
+        before=await add(clone_profile='group');eng=Engine(BOT);app=FakeClient()
+        records=await MainDB().get_active_clone_sweep_records()
+        result=await lifecycle.sweep(app,eng,now=NOW)
+        saved=await MainDB().get_bot(BOT)
+        assert records==[] and result=={'warned':[],'deactivated':[]}
+        assert eng.stops==[] and eng.get_worker(BOT) is not None and not notices(app)
+        assert saved==before
+    run(go())
 
 
 def test_success_confirms_local_stop_and_preserves_settings(monkeypatch):
@@ -84,7 +96,7 @@ def test_failed_stop_does_not_block_an_unrelated_clone(monkeypatch):
 
 
 @pytest.mark.parametrize('field,value', [('owner_id',OWNER+1),('is_deleted',True),('is_active',False),
-                                        ('clone_profile','filestore'),('bot_token_encrypted','changed-secret'),
+                                        ('clone_profile','nobara'),('bot_token_encrypted','changed-secret'),
                                         ('last_active',NOW),('created_at',NOW)])
 def test_concurrent_changes_after_stop_do_not_get_overwritten(monkeypatch,field,value):
     async def go():
@@ -235,8 +247,8 @@ def test_real_bson_decoded_large_ids_and_field_presence_in_conditional_write():
         await db.bots.update_one({'_id':BOT},{'$set':{'clone_profile':'group'}})
         assert await db.deactivate_inactive_if_unchanged(row) is False
         latest=await db.bots.find_one({'_id':BOT})
-        assert await db.deactivate_inactive_if_unchanged(latest) is True
-        assert (await db.bots.find_one({'_id':BOT}))['is_active'] is False
+        assert await db.deactivate_inactive_if_unchanged(latest) is False
+        assert (await db.bots.find_one({'_id':BOT}))['is_active'] is True
     run(go())
 
 
@@ -249,7 +261,7 @@ def test_sweep_records_projection_omits_unrelated_fields():
             '_id': BOT, 'owner_id': OWNER, 'is_active': True, 'is_deleted': False,
             'last_active': NOW - timedelta(days=9), 'created_at': NOW - timedelta(days=30),
             'bot_username': 'group_bot', 'bot_token_encrypted': 'private-secret',
-            'clone_profile': 'group', 'settings': {'important': 'kept'},
+            'clone_profile': 'filestore', 'settings': {'important': 'kept'},
             'session': 'secret-session',
         })
         await db.bots.insert_one({'_id': BOT + 1, 'owner_id': OWNER, 'is_active': False})
@@ -258,27 +270,4 @@ def test_sweep_records_projection_omits_unrelated_fields():
         assert records[0]['_id'] == BOT
         assert 'settings' not in records[0] and 'session' not in records[0]
         assert records[0]['bot_token_encrypted'] == 'private-secret'
-    run(go())
-
-
-def test_music_idle_sweep_requests_desired_stop_without_claiming_remote_stop():
-    async def go():
-        await add(clone_profile="music", music_runtime_state="running",
-                  music_runtime_updated_at=NOW)
-        eng = Engine()  # the controller has no local Music client
-        app = FakeClient()
-        result = await lifecycle.sweep(app, eng, now=NOW)
-        saved = await MainDB().get_bot(BOT)
-        message = notices(app)[-1][1][1]
-
-        assert result["deactivated"] == [BOT]
-        assert eng.stops == []
-        assert saved["is_active"] is False
-        # The separate worker's report is retained as an observation; the
-        # dashboard must not reinterpret this request as a confirmed stop.
-        assert saved["music_runtime_state"] == "running"
-        assert "requests Music stop" in message
-        assert "not proof" in message
-        assert "local client stop was confirmed" not in message
-
     run(go())

@@ -6,7 +6,6 @@ import secrets
 import time
 from datetime import datetime, timedelta
 
-import config
 from pyrogram import Client, enums, filters
 from pyrogram.types import (
     CallbackQuery,
@@ -29,61 +28,12 @@ main_db = MainDB()
 # Track users currently in bot creation flow
 _creation_state = {}  # user_id -> {"step": str, "data": dict}
 _verification_stops = {}  # Clients whose stop could not be confirmed in this process.
-PROFILE_SELECTION_TIMEOUT = 300
 
 # Native channel picker (KeyboardButtonRequestPeer) used wherever a channel ID
 # is asked for. The shared channel arrives as a service message with
 # ``chats_shared`` and is converted to its -100… ID, so typing the ID still works.
 CHANNEL_PICKER_ID = 11
-CHANNEL_STEPS = ("awaiting_channel", "awaiting_new_log_channel", "awaiting_fsub_channel",
-                 "awaiting_music_log_channel")
-
-
-async def _verify_music_log_channel(bot_record: dict, channel_id: int) -> tuple[bool, str]:
-    """Check the clone bot itself can post in the target channel, without polling updates."""
-    api = None
-    valid = False
-    reason = "Channel access could not be confirmed."
-    cleanup_ok = True
-    try:
-        from aiogram import Bot
-        from filestore.utils.security import decrypt_token
-        token = decrypt_token(bot_record.get("bot_token_encrypted", ""))
-        api = Bot(token=token)
-        me = await asyncio.wait_for(api.get_me(), timeout=10.0)
-        if getattr(me, "id", None) != bot_record.get("_id"):
-            reason = "The token identity does not match this clone record."
-        else:
-            chat = await asyncio.wait_for(api.get_chat(channel_id), timeout=10.0)
-            chat_type = getattr(getattr(chat, "type", None), "value", getattr(chat, "type", None))
-            if chat_type != "channel" or getattr(chat, "id", None) != channel_id:
-                reason = "Choose a Telegram broadcast channel, not a group or another chat."
-            else:
-                member = await asyncio.wait_for(api.get_chat_member(channel_id, bot_record["_id"]), timeout=10.0)
-                status = getattr(getattr(member, "status", None), "value", getattr(member, "status", None))
-                if status not in ("administrator", "creator"):
-                    reason = "Add the clone bot to the channel as an administrator first."
-                elif getattr(member, "can_post_messages", False) is not True:
-                    reason = "The clone bot needs permission to post messages in that channel."
-                else:
-                    valid, reason = True, ""
-    except asyncio.CancelledError:
-        raise
-    except Exception as exc:
-        # Do not include exception text or bot token in owner-facing output/logs.
-        reason = f"Access check failed ({type(exc).__name__})."
-    finally:
-        if api is not None:
-            try:
-                await asyncio.wait_for(api.session.close(), timeout=5.0)
-            except asyncio.CancelledError:
-                raise
-            except Exception:
-                cleanup_ok = False
-                log.warning("Music log-channel API client cleanup failed.")
-    if not cleanup_ok:
-        return False, "The access check client could not be closed; the setting was not saved."
-    return valid, reason
+CHANNEL_STEPS = ("awaiting_channel", "awaiting_new_log_channel", "awaiting_fsub_channel")
 
 
 # A nonce is scoped to both this in-process wizard and its displayed stage.
@@ -92,7 +42,6 @@ _CREATION_STAGE_STEPS = {
     "choice": ("awaiting_token", "verifying_token"),
     "token": ("awaiting_token", "verifying_token"),
     "channel": ("awaiting_channel", "verifying_channel"),
-    "profile": ("awaiting_profile",),
 }
 
 
@@ -205,14 +154,19 @@ async def accept_token(client: Client, user_id: int, token: str, status_msg, man
             return False
 
         data = state["data"]
-        for key in ("restore_deleted", "restore_expected_token", "restore_expected_profile", "restore_profile_present"):
+        for key in ("restore_deleted", "restore_expected_token"):
             data.pop(key, None)
         data["managed"] = bool(managed)
+        data["clone_profile"] = existing.get("clone_profile", "filestore") if existing else "nobara"
         if existing:
             data["restore_deleted"] = True
             data["restore_expected_token"] = existing["bot_token_encrypted"]
-            data["restore_profile_present"] = "clone_profile" in existing
-            data["restore_expected_profile"] = existing.get("clone_profile")
+            if "clone_profile" in existing and existing.get("clone_profile") not in {"filestore", "nobara"}:
+                _creation_state.pop(user_id, None)
+                await status_msg.edit_text(
+                    "<b>❌ This saved clone uses an unsupported legacy mode.</b>\n\n"
+                    "Its record is preserved and cannot be restored automatically. Contact the operator.")
+                return False
         data["token"] = token
         data["bot_info"] = bot_info
         state["step"] = "awaiting_channel"
@@ -232,6 +186,9 @@ async def accept_token(client: Client, user_id: int, token: str, status_msg, man
 
     bot_name = bot_info.get("first_name", "Unknown")
     bot_username = bot_info.get("username", "unknown")
+    channel_note = ("File Store uses it for file delivery and logs."
+                    if state["data"].get("clone_profile", "nobara") == "filestore"
+                    else "Nobara uses it for clone log and error reports.")
     restore_notice = (
         "<b>Restoring a removed clone:</b> Continuing will update its token and channel "
         "and reactivate its saved settings, including any shortener configuration. "
@@ -243,8 +200,8 @@ async def accept_token(client: Client, user_id: int, token: str, status_msg, man
         f"<b>✅ Token verified!</b>\n\n"
         f"<blockquote>Bot: <b>{html.escape(str(bot_name))}</b> (@{html.escape(str(bot_username))})\n\n"
         f"{restore_notice}"
-        f"<b>Step 2/3:</b> Send me the <b>Log Channel ID</b>.\n\n"
-        f"File Store uses it to store files; the other profiles still require this channel during setup.\n"
+        f"<b>Step 2/2:</b> Send me the <b>Log Channel ID</b>.\n\n"
+        f"{channel_note}\n"
         f"Make sure the bot (@{html.escape(str(bot_username))}) is an admin in the channel.\n\n"
         f"Example: <code>-1001234567890</code></blockquote>",
         reply_markup=_creation_cancel_kb(state, "channel"),
@@ -255,95 +212,11 @@ async def accept_token(client: Client, user_id: int, token: str, status_msg, man
     return False
 
 
-def _expire_profile_selection(user_id: int, nonce: str):
-    state = _creation_state.get(user_id)
-    if state and state.get("step") == "awaiting_profile" and state.get("profile_nonce") == nonce:
-        _creation_state.pop(user_id, None)
-        state.get("data", {}).pop("registration_token", None)
-        state.get("data", {}).pop("restore_expected_token", None)
-
-
-async def _show_creation_profiles(status_msg, user_id: int, state: dict):
-    nonce = secrets.token_urlsafe(8)
-    state["step"] = "awaiting_profile"
-    state["profile_nonce"] = nonce
-    state["profile_deadline"] = time.monotonic() + PROFILE_SELECTION_TIMEOUT
-    state["profile_timer"] = asyncio.get_running_loop().call_later(PROFILE_SELECTION_TIMEOUT, _expire_profile_selection, user_id, nonce)
-    restored = bool(state["data"].get("restore_deleted"))
-    saved = state["data"].get("restore_expected_profile")
-    present = state["data"].get("restore_profile_present", False)
-    if restored:
-        label = {"filestore": "File Store", "group": "Group Management", "music": "Music"}.get(
-            saved if present else "filestore", "Unsupported")
-    from core import rich
-    from core.ui import styled_button
-    if restored:
-        mode_buttons = [[styled_button(f"♻️ Keep saved mode · {label}", style="success",
-                                       callback_data=f"clone_mode_{nonce}_keep")]]
-    else:
-        mode_buttons = [
-            [styled_button("📁 File Store", style="primary", callback_data=f"clone_mode_{nonce}_filestore")],
-            [styled_button("🛡 Group Management" + ("" if config.CLONE_PROFILES_SINGLE_INSTANCE else " · disabled"),
-                           style="primary", callback_data=f"clone_mode_{nonce}_group")],
-            [styled_button("🎵 Music", style="success", callback_data=f"clone_mode_{nonce}_music")],
-        ]
-    mode_buttons.extend(_creation_cancel_kb(state, "profile").inline_keyboard)
-    doc = rich.Doc("🧩", "Choose a bot mode", "Step 3 of 3 · expires in 5 minutes")
-    if restored:
-        doc.status("info", "Restoring saved profile", label)
-    (doc.status("info", "One mode per clone", "You can change it later from the dashboard after stopping the bot")
-        .h("📁", "File Store").text("File links, storage and delivery.")
-        .h("🛡", "Group Management").text("Moderation, rules and welcomes; add the bot as a group admin.")
-        .h("🎵", "Music").text("Voice-chat playback through an assistant account. You will set up its encrypted session after registering.")
-        .status("warning" if not config.CLONE_PROFILES_SINGLE_INSTANCE else "info",
-                "Group mode", "Disabled until the operator verifies one current worker" if not config.CLONE_PROFILES_SINGLE_INSTANCE else "Experimental · one current worker")
-        .footer("This selection expires in 5 minutes."))
-    await rich.edit(status_msg, doc, reply_markup=InlineKeyboardMarkup(mode_buttons))
-
-
-@Client.on_callback_query(filters.regex(r"^clone_mode_([A-Za-z0-9_-]{1,32})_(filestore|group|music|keep)$"))
-async def creation_profile_callback(client: Client, query: CallbackQuery):
-    user = getattr(query, "from_user", None)
-    chat = getattr(getattr(query, "message", None), "chat", None)
-    if (user is None or getattr(user, "is_bot", False) or chat is None
-            or getattr(chat, "type", None) != enums.ChatType.PRIVATE or getattr(chat, "id", None) != user.id):
-        return await query.answer("Setup is available only in your private chat.", show_alert=True)
-    match = re.fullmatch(r"clone_mode_([A-Za-z0-9_-]{11})_(filestore|group|music|keep)", query.data or "")
-    state = _creation_state.get(user.id)
-    if not match or not state or state.get("step") != "awaiting_profile" or state.get("profile_nonce") != match.group(1):
-        return await query.answer("This selection has expired. Start setup again.", show_alert=True)
-    if time.monotonic() >= state.get("profile_deadline", 0):
-        _expire_profile_selection(user.id, match.group(1))
-        return await query.answer("This selection has expired. Start setup again.", show_alert=True)
-    mode = match.group(2)
-    restored = bool(state["data"].get("restore_deleted"))
-    if (mode == "keep") != restored:
-        return await query.answer("This choice is not available for this setup.", show_alert=True)
-    saved = state["data"].get("restore_expected_profile")
-    present = state["data"].get("restore_profile_present", False)
-    if restored:
-        if present and saved not in ("filestore", "group", "music"):
-            return await query.answer("The saved mode is unsupported. Contact the operator.", show_alert=True)
-        mode = saved if present else "filestore"
-    if mode == "group" and not config.CLONE_PROFILES_SINGLE_INSTANCE:
-        return await query.answer("Group mode is disabled until the operator verifies a single current worker.", show_alert=True)
-    if not CLONE_ENABLED and user.id not in OWNERS:
-        return await query.answer("Clone creation is currently disabled.", show_alert=True)
-    # Claim the choice before awaiting: duplicate callbacks must not repeat a write.
+async def _register_clone(client, user, status_msg, state: dict):
+    """Complete clone registration immediately after log-channel verification."""
     state["step"] = "registering"
-    timer = state.pop("profile_timer", None)
-    if timer:
-        timer.cancel()
-    try:
-        try:
-            await query.answer("⏳ Registering clone…")
-        except Exception:
-            pass  # An expired callback must not strand the registration state.
-        await _finish_creation(client, query, state, mode)
-    except asyncio.CancelledError:
-        _clear_registration(user.id, state)
-        log.warning("Clone registration was interrupted; its result may be uncertain.")
-        raise
+    await _finish_creation(client, user, status_msg, state)
+
 
 
 def _clear_registration(user_id, state):
@@ -353,9 +226,8 @@ def _clear_registration(user_id, state):
     state.get("data", {}).pop("restore_expected_token", None)
 
 
-async def _finish_creation(client, query, state, mode):
-    user_id = query.from_user.id
-    status_msg = query.message
+async def _finish_creation(client, user, status_msg, state):
+    user_id = user.id
     data = state["data"]
     bot_info = data["bot_info"]
     bot_id = bot_info["id"]
@@ -369,9 +241,6 @@ async def _finish_creation(client, query, state, mode):
             if _creation_state.get(user_id) is not state:
                 _clear_registration(user_id, state)
                 return await status_msg.edit_text("<b>Setup was closed.</b> No registration was attempted.")
-            if mode == "group" and not config.CLONE_PROFILES_SINGLE_INSTANCE:
-                _clear_registration(user_id, state)
-                return await status_msg.edit_text("<b>Group mode is disabled.</b> No registration was attempted.")
             if (worker_engine.get_worker(bot_id) is not None or bot_id in worker_engine._uncertain_stops
                     or bot_id in _verification_stops):
                 _clear_registration(user_id, state)
@@ -380,15 +249,8 @@ async def _finish_creation(client, query, state, mode):
                     "A running or uncertain worker was found in this process. Contact the operator before retrying.")
             kwargs = dict(bot_id=bot_id, owner_id=user_id, bot_token_encrypted=data["registration_token"],
                           bot_username=bot_username, log_channel_id=channel_id, managed=bool(data.get("managed")),
+                          clone_profile=data.get("clone_profile", "nobara"),
                           restore_deleted=bool(data.get("restore_deleted")), expected_old_token=data.get("restore_expected_token"))
-            if data.get("restore_deleted"):
-                kwargs["expected_old_profile"] = data.get("restore_expected_profile") if data.get("restore_profile_present") else None
-            elif mode == "music":
-                kwargs["initial_profile"] = "filestore"  # temporary safe profile; no File Store client starts
-                kwargs["initial_active"] = False
-                kwargs["music_setup_pending"] = True
-            else:
-                kwargs["initial_profile"] = mode
             await main_db.add_bot(**kwargs)
     except BotRegistrationConflict:
         _clear_registration(user_id, state)
@@ -415,23 +277,17 @@ async def _finish_creation(client, query, state, mode):
             reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("🔙 Back to Menu", callback_data="back_menu")]]))
     try:
         bot_doc = await main_db.get_bot(bot_id)
-        if mode == "music":
-            # Music clones are served by the dedicated Music clone worker,
-            # never by this process's File Store/Group worker engine.
-            worker_started = False
-        else:
-            await worker_engine.start_worker(bot_doc)
-            worker_started = worker_engine.get_worker(bot_id) is not None
+        await worker_engine.start_worker(bot_doc)
+        worker_started = worker_engine.get_worker(bot_id) is not None
         try:
             from core import botlog
             user_bots = await main_db.bots.count_documents({"owner_id": user_id, "is_deleted": {"$ne": True}})
             total_bots = await main_db.bots.count_documents({"is_deleted": {"$ne": True}})
             await botlog.event("CloneCreated", (
-                f"{botlog.user_block(query.from_user)}\n\n"
+                f"{botlog.user_block(user)}\n\n"
                 f"<b>🤖 Clone bot:</b> {botlog.esc(bot_info.get('first_name', ''))} (@{botlog.esc(bot_username)})\n"
                 f"<b>🆔 Bot ID:</b> <code>{bot_id}</code>\n"
                 f"<b>📦 DB channel:</b> {botlog.esc(channel_title)} (<code>{channel_id}</code>)\n"
-                f"<b>🧩 Mode:</b> {botlog.esc(mode)}\n"
                 f"<b>📊 Clones of this user:</b> {user_bots} · <b>Platform total:</b> {total_bots}"
             ), client=client)
         except Exception:
@@ -439,32 +295,22 @@ async def _finish_creation(client, query, state, mode):
     except Exception:
         log.error("Clone worker start could not be confirmed.")
         worker_started = False
-    if mode == "music":
-        icon = "🎵"
-        status = "Music mode — set up the assistant session, then start it from the Music clone worker"
-    else:
-        icon = "🟢" if worker_started else "🟡"
-        status = "Observed running in this process" if worker_started else "Not observed running in this process"
+    status = "Observed running in this process" if worker_started else "Not observed running in this process"
     title = "Clone restored" if data.get("restore_deleted") else "Clone registered"
-    label = {"filestore": "File Store", "group": "Group Management", "music": "Music"}[mode]
     from core import rich
     from core.ui import styled_button
-    buttons = [[styled_button("⚙️ Bot dashboard", style="primary", callback_data=f"dashboard_{bot_id}")]]
-    if mode == "music":
-        buttons.append([styled_button("🎵 Set up assistant session", style="success",
-                                      callback_data=f"clmusic_{bot_id}")])
-    buttons.append([styled_button("🔙 Back to menu", callback_data="back_menu")])
-    doc = (rich.Doc("✅", title, "Clone creation complete")
-           .status("success" if worker_started or mode == "music" else "warning", status)
+    buttons = [
+        [styled_button("⚙️ Bot dashboard", style="primary", callback_data=f"dashboard_{bot_id}")],
+        [styled_button("🔙 Back to menu", callback_data="back_menu")],
+    ]
+    mode_label = "Nobara" if data.get("clone_profile") == "nobara" else "File Store"
+    doc = (rich.Doc("✅", title, f"{mode_label} clone creation complete")
+           .status("success" if worker_started else "warning", status)
            .kv_table([
                ("Bot", rich.code("@" + str(bot_username))),
                ("Channel", rich.code(channel_id)),
-               ("Mode", label),
            ])
            .text("Registration is saved. A saved record does not guarantee a running worker or prove which token a running worker uses."))
-    if mode == "music":
-        doc.h("🎵", "Next step")
-        doc.text("Set up the assistant account that will join voice chats. Its session is encrypted before storage.")
     await rich.edit(status_msg, doc, reply_markup=InlineKeyboardMarkup(buttons))
 
 
@@ -506,9 +352,6 @@ async def _begin_creation(client: Client, query: CallbackQuery, *, manual: bool 
     state = {"step": "starting", "data": {}}
     _creation_state[user_id] = state
     if old:
-        timer = old.pop("profile_timer", None)
-        if timer:
-            timer.cancel()
         for key in ("token", "registration_token", "restore_expected_token"):
             old.get("data", {}).pop(key, None)
 
@@ -596,7 +439,7 @@ async def _show_manual_token_prompt(query, state):
     kb = _creation_cancel_kb(state, "token")
     try:
         from core import rich
-        doc = (rich.Doc("🔑", "Connect a bot", "Step 1 of 3 · private token entry")
+        doc = (rich.Doc("🔑", "Connect a bot", "Step 1 of 2 · private token entry")
                .text("Send your bot token from @BotFather in this private chat.")
                .status("warning", "Keep it secret", "Never share the token in a group or with anyone else"))
         await rich.edit(query.message, doc, reply_markup=kb)
@@ -657,8 +500,6 @@ async def _cancel_current_creation(client: Client, query: CallbackQuery, expecte
     if expected_state.get("step") == "registering":
         return await query.answer("Registration is already being processed. Check My Bots before retrying.", show_alert=True)
     old = _creation_state.pop(user_id)
-    if old.get("profile_timer"):
-        old["profile_timer"].cancel()
     for key in ("token", "registration_token", "restore_expected_token"):
         old.get("data", {}).pop(key, None)
     if old.get("picker"):
@@ -701,8 +542,6 @@ async def handle_creation_input(client: Client, message: Message):
     step = state["step"]
     if step in ("verifying_token", "verifying_managed", "verifying_channel", "registering"):
         return await message.reply("⏳ This setup step is already being processed. Please wait.")
-    if step == "awaiting_profile":
-        return await message.reply("Choose a profile using the buttons above, or cancel setup.")
 
     # 📢 Channel shared through the native picker → treat it as a typed ID
     if getattr(message, "chat_shared", None) or getattr(message, "chats_shared", None):
@@ -898,7 +737,7 @@ async def handle_creation_input(client: Client, message: Message):
         state["data"].pop("token", None)
         state["data"]["channel_id"] = channel_id
         state["data"]["channel_title"] = channel_title
-        await _show_creation_profiles(status_msg, user_id, state)
+        await _register_clone(client, message.from_user, status_msg, state)
 
     # -------------------------------------------------------------------------
     # STEP: Awaiting shortener API key (from bot_settings.py)
@@ -934,41 +773,6 @@ async def handle_creation_input(client: Client, message: Message):
     elif step == "awaiting_new_log_channel":
         from filestore.main_bot.plugins.bot_settings import handle_log_channel_input
         await handle_log_channel_input(client, message, state)
-
-    # -------------------------------------------------------------------------
-    # STEP: Music playback logger channel
-    # -------------------------------------------------------------------------
-    elif step == "awaiting_music_log_channel":
-        if _creation_state.get(user_id) is not state or state.get("step") != step:
-            return
-        try:
-            channel_id = int(message.text.strip())
-        except (TypeError, ValueError):
-            return await message.reply("Send a channel ID such as <code>-1001234567890</code>.")
-        if not -(2**63) < channel_id < 0:
-            return await message.reply("That doesn't look like a Telegram channel ID. Send a negative channel ID.")
-        bot_id = state.get("data", {}).get("bot_id")
-        bot = await main_db.get_bot(bot_id) if type(bot_id) is int else None
-        if not bot or bot.get("owner_id") != user_id or bot.get("clone_profile") != "music" or bot.get("is_deleted"):
-            _creation_state.pop(user_id, None)
-            return await message.reply("<b>❌ Bot not found or access denied.</b>")
-        verified, reason = await _verify_music_log_channel(bot, channel_id)
-        if not verified:
-            return await message.reply(
-                "The clone bot's channel access was not confirmed, so the setting was not saved. " + reason)
-        try:
-            saved = await main_db.update_music_log_channel(bot_id, user_id, channel_id)
-        except Exception:
-            saved = False
-        if not saved:
-            return await message.reply("The Music logger couldn't be saved. Reopen its settings and retry.")
-        if _creation_state.get(user_id) is state:
-            _creation_state.pop(user_id, None)
-        await message.reply(
-            f"✅ Music playback logger verified and saved for <code>{channel_id}</code>. "
-            "The clone bot was confirmed as a channel administrator with posting permission. Delivery is attempted on the next track.",
-            reply_markup=InlineKeyboardMarkup([[
-                InlineKeyboardButton("⚙️ Music settings", callback_data=f"clmusicsettings_{bot_id}")]]))
 
     # -------------------------------------------------------------------------
     # STEP: Awaiting auto-delete time (from bot_settings.py)

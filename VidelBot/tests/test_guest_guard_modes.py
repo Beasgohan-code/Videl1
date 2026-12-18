@@ -147,7 +147,7 @@ def test_real_plugin_loader_registers_priority_handlers():
     assert by_callback[modes.guardian_manual_queue] == -10
     assert by_callback[modes.guardian_check] == 0
     assert by_callback[fsub.record_join_request] == 0
-    assert set(plugin_manager.discover()) == {"anilist", "anime_download", "widget"}
+    assert set(plugin_manager.discover()) == {"anilist", "widget"}
     assert not app_run.boot_import_errors
 
 

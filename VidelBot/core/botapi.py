@@ -179,11 +179,11 @@ _DANGER_CALLBACKS = (
 )
 _SUCCESS_CALLBACKS = (
     "stars_buy:", "stars_sub", "gift_buy:", "buy_premium", "trial_btn", "create_bot", "uadm:p",
-    "sub_toggle:resume", "clone_mode_",
+    "sub_toggle:resume",
 )
 _PRIMARY_CALLBACKS = (
     "dashboard_", "my_bots", "vx_home", "ownerbots:", "set_channel_", "auto_delete_", "restart_bot_", "backup_bot_",
-    "restore_bot_", "clone_settings_", "clprofile_", "fsub_", "shortener_", "admins_", "banned_list_",
+    "restore_bot_", "clone_settings_", "fsub_", "shortener_", "admins_", "banned_list_",
     "startcfg_", "captioncfg_", "stats_", "toggle_bot_", "toggle_maint_", "do_toggle_maint_",
     "toggle_permanent_link_", "toggle_protect_", "transfer_", "clone_setup_",
 )
@@ -498,32 +498,6 @@ async def delete_ephemeral(chat_id: int, user_id: int, message_id: int) -> bool:
         return False
     return bool(await try_call(lambda b: b.delete_ephemeral_message(
         chat_id=chat_id, receiver_user_id=user_id, ephemeral_message_id=message_id)))
-
-
-async def set_chat_member_tag(chat_id: int, user_id: int, tag: str | None = None) -> bool:
-    """Bot API ``setChatMemberTag`` (pass ``tag=None`` or ``""`` to clear)."""
-    if not enabled():
-        return False
-    clean = (tag or "").strip()[:16] or None
-    return bool(await try_call(lambda b: b.set_chat_member_tag(chat_id=chat_id, user_id=user_id, tag=clean)))
-
-
-async def delete_message_reaction(chat_id: int, message_id: int, user_id: int | None = None,
-                                  actor_chat_id: int | None = None) -> bool:
-    """Bot API 10.3 ``deleteMessageReaction``."""
-    if not enabled():
-        return False
-    return bool(await try_call(lambda b: b.delete_message_reaction(
-        chat_id=chat_id, message_id=message_id, user_id=user_id, actor_chat_id=actor_chat_id)))
-
-
-async def delete_all_message_reactions(chat_id: int, user_id: int | None = None,
-                                       actor_chat_id: int | None = None) -> bool:
-    """Bot API 10.3 ``deleteAllMessageReactions`` (wipes a participant's reactions across *chat_id*)."""
-    if not enabled():
-        return False
-    return bool(await try_call(lambda b: b.delete_all_message_reactions(
-        chat_id=chat_id, user_id=user_id, actor_chat_id=actor_chat_id)))
 
 
 async def get_managed_bot_access_settings(bot_user_id: int):

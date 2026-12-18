@@ -8,7 +8,6 @@ from PIL import Image, ImageDraw, ImageFont
 
 from Videl import LOGGER
 from Videl.custom_filter import register
-from Videl.helper.disable import disable
 from Videl.helper.forward_origin import fwd_date
 from Videl.utils.decorators import *
 
@@ -16,8 +15,7 @@ from Videl.utils.decorators import *
 @usage("/mmf [text/reply to sticker]")
 @example("/mmf meow ; cat")
 @description("Write text on stickers. (The sticker should not be animated)")
-@register(pattern="mmf", disable=True)
-@disable
+@register(pattern="mmf")
 async def handler(client, message):
     if fwd_date(message):
         return

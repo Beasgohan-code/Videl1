@@ -5,7 +5,7 @@ Manages the registry of user-created bots and main bot users.
 """
 
 import time
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from pymongo import ReturnDocument
 from pymongo.collation import Collation
 from pymongo.errors import DuplicateKeyError
@@ -15,32 +15,6 @@ log = LOGGER(__name__)
 
 class BotRegistrationConflict(Exception):
     """The ID is already claimed or the requested restoration is no longer valid."""
-
-
-_PROFILE_NOT_CHECKED = object()
-MUSIC_RUNTIME_STALE_SECONDS = 120
-_MUSIC_ACTIVE_RUNTIME_STATES = ("starting", "running", "stopping", "uncertain")
-
-
-def music_runtime_report_is_fresh(bot: dict, *, now=None) -> bool:
-    """Whether an active Music observation is recent enough to block recovery.
-
-    A missing/malformed timestamp is treated conservatively as fresh. A stale
-    observation can only permit owner-confirmed recovery; it is not proof that a
-    separate worker has stopped.
-    """
-    if not isinstance(bot, dict) or bot.get("music_runtime_state") not in _MUSIC_ACTIVE_RUNTIME_STATES:
-        return False
-    observed_at = bot.get("music_runtime_updated_at")
-    if not isinstance(observed_at, datetime):
-        return True
-    if observed_at.tzinfo is None:
-        observed_at = observed_at.replace(tzinfo=timezone.utc)
-    now = now or datetime.now(timezone.utc)
-    if now.tzinfo is None:
-        now = now.replace(tzinfo=timezone.utc)
-    age = (now - observed_at).total_seconds()
-    return age <= MUSIC_RUNTIME_STALE_SECONDS
 
 
 class MainDB:
@@ -114,30 +88,25 @@ class MainDB:
         managed: bool = False,
         restore_deleted: bool = False,
         expected_old_token: str | None = None,
-        initial_profile: str | None = None,
-        initial_active: bool = True,
-        music_setup_pending: bool = False,
-        expected_old_profile=_PROFILE_NOT_CHECKED,
+        clone_profile: str = "filestore",
     ) -> dict:
-        """Insert a clone, or explicitly restore an owner's soft-deleted record.
+        """Insert a selected profile (File Store for older callers) or restore saved mode.
 
-        Music onboarding may create a paused File Store-default record marked
-        ``music_setup_pending``; it must not save the Music profile until an
-        encrypted assistant session is available. MongoDB's unique _id prevents
-        check-then-write races. Restoration uses a conditional update.
+        Legacy records with unknown profile fields are preserved but cannot be
+        converted through this path. Missing profile means legacy File Store.
         """
-        if (initial_profile not in (None, "filestore", "group")
-                or (restore_deleted and (initial_profile is not None or music_setup_pending))
-                or type(initial_active) is not bool
-                or (music_setup_pending and (initial_active or initial_profile not in (None, "filestore")))):
-            raise ValueError("Invalid initial clone profile or state")
+        if clone_profile not in {"filestore", "nobara"}:
+            raise BotRegistrationConflict
+        if restore_deleted and not isinstance(expected_old_token, str):
+            raise BotRegistrationConflict
         doc = {
+            "clone_profile": clone_profile,
             "_id": bot_id,
             "owner_id": owner_id,
             "bot_token_encrypted": bot_token_encrypted,
             "bot_username": bot_username,
             "log_channel_id": log_channel_id,
-            "is_active": initial_active,
+            "is_active": True,
             "is_deleted": False,
             "managed": bool(managed),
             "created_at": datetime.now(timezone.utc),
@@ -156,17 +125,16 @@ class MainDB:
                 "domain": "",
             },
         }
-        if initial_profile is not None:
-            doc["clone_profile"] = initial_profile
-        if music_setup_pending:
-            doc["music_setup_pending"] = True
         if restore_deleted:
             if not isinstance(expected_old_token, str):
                 raise BotRegistrationConflict
             match = {"_id": bot_id, "owner_id": owner_id, "is_deleted": True,
                      "bot_token_encrypted": expected_old_token}
-            if expected_old_profile is not _PROFILE_NOT_CHECKED:
-                match["clone_profile"] = ({"$exists": False} if expected_old_profile is None else expected_old_profile)
+            saved_profile = clone_profile
+            match["$or"] = ([{"clone_profile": {"$exists": False}},
+                             {"clone_profile": "filestore"}]
+                            if saved_profile == "filestore" else
+                            [{"clone_profile": "nobara"}])
             restored = await self.bots.find_one_and_update(
                 match,
                 {"$set": {"bot_token_encrypted": bot_token_encrypted,
@@ -259,28 +227,17 @@ class MainDB:
         valid = await self.bots.count_documents(self._clone_directory_valid_filter())
         return max(0, non_deleted - valid)
 
-    async def clone_directory_profile_counts(self) -> dict:
-        """Bounded profile aggregation for `/clonestats` (no record loading).
-
-        Missing `clone_profile` means the legacy File Store profile; any
-        other present value outside filestore/group/music counts as unknown.
-        """
+    async def clone_directory_support_counts(self) -> dict:
+        """Count supported File Store/Nobara profiles separately from legacy modes."""
         filt = self._clone_directory_valid_filter()
         total = await self.bots.count_documents(filt)
-        missing = await self.bots.count_documents(
-            {**filt, "clone_profile": {"$exists": False}})
-        groups: dict = {}
-        async for row in self.bots.aggregate([
-                {"$match": filt},
-                {"$group": {"_id": "$clone_profile", "count": {"$sum": 1}}},
-        ]):
-            groups[row.get("_id")] = row.get("count", 0)
-        filestore = missing + int(groups.get("filestore", 0) or 0)
-        group = int(groups.get("group", 0) or 0)
-        music = int(groups.get("music", 0) or 0)
-        unknown = max(0, total - filestore - group - music)
-        return {"filestore": filestore, "group": group, "music": music,
-                "unknown": unknown, "total": total}
+        filestore = await self.bots.count_documents({
+            "$and": [filt, {"$or": [{"clone_profile": {"$exists": False}},
+                                     {"clone_profile": "filestore"}]}]
+        })
+        nobara = await self.bots.count_documents({"$and": [filt, {"clone_profile": "nobara"}]})
+        return {"filestore": filestore, "nobara": nobara,
+                "unsupported": max(0, total - filestore - nobara), "total": total}
 
     async def iter_clone_directory_ids(self):
         """Stream valid directory `_id`s one at a time (bounded memory)."""
@@ -290,83 +247,14 @@ class MainDB:
             yield doc["_id"]
 
     async def get_all_active_bots(self) -> list:
-        """Get active File Store bots for the in-process File Store worker.
-
-        Legacy records without ``clone_profile`` remain File Store clones. Group
-        and Music runtimes are separate processes and must not be started by the
-        File Store engine/watchdog.
-        """
+        """Get active supported workers; unknown legacy profiles are never started."""
         cursor = self.bots.find({
             "is_active": True,
             "is_deleted": {"$ne": True},
             "$or": [{"clone_profile": {"$exists": False}},
-                    {"clone_profile": "filestore"}],
+                    {"clone_profile": {"$in": ["filestore", "nobara"]}}],
         })
         return await cursor.to_list(length=None)
-
-    async def get_active_bots_for_profile(self, profile: str) -> list:
-        """Get active clones owned by a profile-specific worker runtime."""
-        if profile not in ("group", "music"):
-            raise ValueError("Unsupported clone worker profile")
-        projection = {"_id": 1, "owner_id": 1, "clone_profile": 1, "is_active": 1,
-                      "bot_token_encrypted": 1}
-        if profile == "music":
-            projection["music_session_encrypted"] = 1
-        cursor = self.bots.find({"is_active": True, "clone_profile": profile,
-                                 "is_deleted": {"$ne": True}}, projection)
-        return await cursor.to_list(length=None)
-
-    async def set_profile_active(self, bot_id: int, owner_id: int,
-                                 profile: str, active: bool) -> bool:
-        """Change a profile clone's desired state using owner/profile CAS."""
-        if profile not in ("group", "music") or type(active) is not bool:
-            return False
-        now = datetime.now(timezone.utc)
-        update = {"$set": {"is_active": active}}
-        if active:
-            update["$set"]["last_active"] = now
-            update["$unset"] = {"deactivated_at": "", "deactivated_reason": "",
-                                "inactive_warned": ""}
-        result = await self.bots.update_one(
-            {"_id": bot_id, "owner_id": owner_id, "is_deleted": {"$ne": True},
-             "clone_profile": profile, "is_active": {"$ne": active}},
-            update,
-        )
-        return result.matched_count == 1
-
-    async def set_music_runtime_state(self, bot_id: int, state: str) -> bool:
-        """Publish a Music worker observation; not a distributed lease."""
-        if state not in ("starting", "running", "stopping", "stopped", "uncertain"):
-            return False
-        result = await self.bots.update_one(
-            {"_id": bot_id, "clone_profile": "music", "is_deleted": {"$ne": True}},
-            {"$set": {"music_runtime_state": state,
-                      "music_runtime_updated_at": datetime.now(timezone.utc)}},
-        )
-        return result.matched_count == 1
-
-    async def recover_music_profile(self, bot_id: int, owner_id: int,
-                                    target_profile: str = "filestore") -> bool:
-        """Owner-confirmed fallback when Music is inactive and no fresh active report exists.
-
-        Missing report timestamps fail closed. Stale reports pass only with the
-        owner's explicit confirmation in the calling UI; this is not a lease.
-        """
-        if target_profile not in ("filestore", "group"):
-            return False
-        cutoff = datetime.now(timezone.utc) - timedelta(seconds=MUSIC_RUNTIME_STALE_SECONDS)
-        result = await self.bots.update_one(
-            {"_id": bot_id, "owner_id": owner_id, "is_deleted": {"$ne": True},
-             "clone_profile": "music", "is_active": False,
-             "$or": [
-                 {"music_runtime_state": {"$nin": list(_MUSIC_ACTIVE_RUNTIME_STATES)}},
-                 {"music_runtime_state": {"$in": list(_MUSIC_ACTIVE_RUNTIME_STATES)},
-                  "music_runtime_updated_at": {"$lt": cutoff}},
-             ]},
-            {"$set": {"clone_profile": target_profile},
-             "$unset": {"music_runtime_state": "", "music_runtime_updated_at": ""}},
-        )
-        return result.matched_count == 1
 
     async def get_active_clone_sweep_records(self) -> list:
         """Projected active records for the idle sweep (no unrelated fields)."""
@@ -374,7 +262,12 @@ class MainDB:
                       "bot_token_encrypted": 1, "clone_profile": 1,
                       "last_active": 1, "created_at": 1, "bot_username": 1,
                       "inactive_warned": 1}
-        cursor = self.bots.find({"is_active": True}, projection)
+        cursor = self.bots.find({
+            "is_active": True,
+            "is_deleted": {"$ne": True},
+            "$or": [{"clone_profile": {"$exists": False}},
+                    {"clone_profile": {"$in": ["filestore", "nobara"]}}],
+        }, projection)
         return await cursor.to_list(length=None)
 
     async def count_all_clone_records(self) -> int:
@@ -411,58 +304,6 @@ class MainDB:
             {"$set": {"owner_id": new_owner, "transferred_at": datetime.now(timezone.utc)}},
         )
 
-    async def update_music_log_channel(self, bot_id: int, owner_id: int,
-                                       channel_id: int | None) -> bool:
-        """Set or clear the Music playback-log destination for its current owner."""
-        if channel_id is not None and (
-                type(channel_id) is not int or not -(2**63) < channel_id < 0):
-            return False
-        update = ({"$unset": {"music_log_channel_id": ""}} if channel_id is None else
-                  {"$set": {"music_log_channel_id": channel_id}})
-        result = await self.bots.update_one(
-            {"_id": bot_id, "owner_id": owner_id, "is_deleted": {"$ne": True},
-             "clone_profile": "music"}, update)
-        return result.matched_count == 1
-
-    async def update_music_settings_defaults(self, bot_id: int, owner_id: int,
-                                             updates: dict) -> bool:
-        """Owner/profile-checked atomic update for Music-wide defaults."""
-        if not isinstance(updates, dict) or not updates:
-            return False
-        allowed = {"dj_mode", "autoplay", "loop_mode", "volume", "speed"}
-        if not set(updates).issubset(allowed):
-            return False
-        if any(key in updates and type(updates[key]) is not bool
-               for key in ("dj_mode", "autoplay")):
-            return False
-        if "loop_mode" in updates and updates["loop_mode"] not in ("off", "one", "all"):
-            return False
-        if "volume" in updates and (type(updates["volume"]) is not int
-                                     or not 10 <= updates["volume"] <= 200):
-            return False
-        if "speed" in updates:
-            value = updates["speed"]
-            if (isinstance(value, bool) or not isinstance(value, (int, float))
-                    or not 0.25 <= value <= 4.0):
-                return False
-        result = await self.bots.update_one(
-            {"_id": bot_id, "owner_id": owner_id, "is_deleted": {"$ne": True},
-             "clone_profile": "music"},
-            {"$set": {f"music_settings_defaults.{key}": value
-                      for key, value in updates.items()}},
-        )
-        return result.matched_count == 1
-
-    async def set_music_session(self, bot_id: int, owner_id: int, session_encrypted: str) -> bool:
-        """Store an encrypted assistant session only for its current live owner."""
-        if not isinstance(session_encrypted, str) or not session_encrypted.startswith("enc:"):
-            return False
-        result = await self.bots.update_one(
-            {"_id": bot_id, "owner_id": owner_id, "is_deleted": {"$ne": True}},
-            {"$set": {"music_session_encrypted": session_encrypted}},
-        )
-        return result.matched_count == 1
-
     async def set_bot_active(self, bot_id: int, active: bool):
         """Enable or disable a bot. Turning it on also restarts the inactivity clock – otherwise a clone
         woken after a long sleep would be switched off again by the very next sweep."""
@@ -480,8 +321,10 @@ class MainDB:
         A failed acknowledgement is uncertain and must not be retried blindly.
         This is not a lifecycle lease or transaction with the Telegram client.
         """
-        match = {"_id": bot["_id"], "owner_id": bot["owner_id"], "is_active": False}
-        for field in ("is_deleted", "bot_token_encrypted", "clone_profile", "last_active"):
+        match = {"_id": bot["_id"], "owner_id": bot["owner_id"], "is_active": False,
+                 "$or": [{"clone_profile": {"$exists": False}},
+                         {"clone_profile": {"$in": ["filestore", "nobara"]}}]}
+        for field in ("is_deleted", "bot_token_encrypted", "last_active", "clone_profile"):
             match[field] = ({"$exists": True, "$eq": bot[field]} if field in bot
                             else {"$exists": False})
         update = {"$set": {"is_active": True, "last_active": datetime.now(timezone.utc)},
@@ -497,8 +340,11 @@ class MainDB:
         This write is not atomic with stopping a Telegram client, other writers,
         or in-memory activity. Failed acknowledgements remain uncertain.
         """
-        match = {"_id": bot["_id"], "owner_id": bot["owner_id"], "is_active": True}
-        for field in ("is_deleted", "bot_token_encrypted", "clone_profile", "last_active", "created_at"):
+        match = {"_id": bot["_id"], "owner_id": bot["owner_id"], "is_active": True,
+                 "$or": [{"clone_profile": {"$exists": False}},
+                         {"clone_profile": {"$in": ["filestore", "nobara"]}}]}
+        for field in ("is_deleted", "bot_token_encrypted", "last_active", "created_at",
+                      "clone_profile"):
             match[field] = ({"$exists": True, "$eq": bot[field]} if field in bot
                             else {"$exists": False})
         result = await self.bots.update_one(

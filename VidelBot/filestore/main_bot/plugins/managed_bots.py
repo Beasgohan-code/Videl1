@@ -400,7 +400,7 @@ async def rotate_token(client: Client, query: CallbackQuery):
     back = [InlineKeyboardButton("🔙 Dashboard", callback_data=f"dashboard_{bot_id}")]
     if not config.MANAGED_ROTATION_ENABLED:
         return await query.answer("Token rotation is disabled. Contact the operator.", show_alert=True)
-    if not config.CLONE_PROFILES_SINGLE_INSTANCE:
+    if not config.MANAGED_ROTATION_SINGLE_INSTANCE:
         return await query.answer("Rotation requires an operator-verified single current worker. Contact the operator.", show_alert=True)
     if bot_id in _rotation_in_flight:
         return await query.answer("Rotation is already being processed. Do not retry.", show_alert=True)
@@ -449,7 +449,7 @@ async def rotate_token(client: Client, query: CallbackQuery):
         async with worker_engine._operation_lock(bot_id):
             current = await main_db.get_bot(bot_id)
             cipher = security._get_fernet()
-            if (not config.MANAGED_ROTATION_ENABLED or not config.CLONE_PROFILES_SINGLE_INSTANCE or not current
+            if (not config.MANAGED_ROTATION_ENABLED or not config.MANAGED_ROTATION_SINGLE_INSTANCE or not current
                     or current.get("owner_id") != user.id or current.get("is_deleted")
                     or current.get("managed") is not True or current.get("bot_token_encrypted") != pending["old"]
                     or _ROTATION_MARKER in current or bot_id in worker_engine._uncertain_stops or not cipher):

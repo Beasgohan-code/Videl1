@@ -29,8 +29,9 @@ def _get_state():
 async def _verify_ownership(query: CallbackQuery, bot_id: int):
     """Verify that the user owns the given bot. Returns bot doc or None."""
     bot = await main_db.get_bot(bot_id)
-    if not bot or bot["owner_id"] != query.from_user.id:
-        await query.answer("❌ Access denied!", show_alert=True)
+    if (not bot or bot["owner_id"] != query.from_user.id
+            or bot.get("clone_profile", "filestore") != "filestore"):
+        await query.answer("❌ Access denied or unsupported legacy mode!", show_alert=True)
         return None
     return bot
 
@@ -39,7 +40,8 @@ async def _verify_message_ownership(message: Message, bot_id: int):
     """Re-verify bot ownership before processing any pending text/media input."""
     uid = message.from_user.id
     bot = await main_db.get_bot(bot_id)
-    if not bot or bot.get("owner_id") != uid:
+    if (not bot or bot.get("owner_id") != uid
+            or bot.get("clone_profile", "filestore") != "filestore"):
         _get_state().pop(uid, None)
         await message.reply("<b>❌ Access denied!</b>")
         return None

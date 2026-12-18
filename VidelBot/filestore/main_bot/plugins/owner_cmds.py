@@ -1,5 +1,5 @@
 """
-Owner commands for the Videl clone (FileStore) platform
+Owner commands for the Videl clone platform (File Store and Nobara workers)
 /fsstats - Clone platform overview
 /bots   - List all bots
 /sys    - System resource usage
@@ -78,16 +78,10 @@ def _registry_view(records):
     return visible, invalid
 
 
-def _profile(bot):
-    # Only the missing field implies the legacy File Store profile; malformed
-    # and unsupported values must not be relabelled as File Store or working Music.
-    mode = bot.get('clone_profile', 'filestore')
-    return mode if isinstance(mode, str) and mode in ('filestore', 'group', 'music') else 'unknown'
-
-
 def _profile_label(bot):
-    return {'filestore': 'File Store', 'group': 'Group Management',
-            'music': 'Music', 'unknown': 'Unknown / unsupported'}[_profile(bot)]
+    """Display only the supported mode; never reinterpret legacy metadata."""
+    profile = bot.get("clone_profile", "filestore")
+    return {"filestore": "File Store", "nobara": "Nobara"}.get(profile, "Unsupported legacy mode")
 
 
 def _local_client(worker_engine, bot_id):
@@ -112,7 +106,7 @@ def _fleet_buttons():
 async def platform_stats(client: Client, message: Message):
     """Owner registry totals and process-local observations, without mutation."""
     try:
-        profiles = await main_db.clone_directory_profile_counts()
+        counts = await main_db.clone_directory_support_counts()
         invalid = await main_db.count_invalid_clone_directory_records()
     except Exception:
         return await message.reply_text('⚠️ Clone registry is unavailable. No fleet totals are available.')
@@ -136,17 +130,16 @@ async def platform_stats(client: Client, message: Message):
         local_count = 'Unavailable'
     doc = Doc('📊', 'Clone Platform Stats', 'Registry records · local process snapshot').kv_table([
         ('👥 Registered users', users),
-        ('🤖 Non-deleted clone records', f"{profiles['total']:,}"),
-        ('📁 File Store records', f"{profiles['filestore']:,}"),
-        ('🛡 Group Management records', f"{profiles['group']:,}"),
-        ('🎵 Music records', f"{profiles['music']:,}"),
-        ('❔ Unknown profiles', f"{profiles['unknown']:,}"),
+        ('🤖 Non-deleted clone records', f"{counts['total']:,}"),
+        ('📁 File Store records', f"{counts['filestore']:,}"),
+        ('🛡️ Nobara clones', f"{counts['nobara']:,}"),
+        ('⚠️ Unsupported legacy modes', f"{counts['unsupported']:,}"),
         ('⚠️ Invalid records excluded', f'{invalid:,}'),
         ('👷 Local clients found', local_count),
         ('🔢 Max bots per user', str(MAX_BOTS_PER_USER)),
         ('💤 Auto-off', f'{HIBERNATION_HOURS} hours' if HIBERNATION_HOURS else 'Off'),
     ], key_header='Metric', val_header='Value')
-    doc.footer('Stored modes are not runtime health. Local clients do not prove availability or exclusive ownership. Music playback has not been live-verified.')
+    doc.footer('Registry labels are not runtime health. Local clients do not prove availability or exclusive ownership.')
     await rich.reply(message, doc, reply_markup=_fleet_buttons())
 
 
@@ -200,7 +193,7 @@ async def _render_directory_page(client, message, page, *, edit=False):
     adjusted = f' Requested page {requested} was adjusted.' if requested != page else ''
     page_limit = ' Pages after 1000 are not available here.' if pages > _CLONE_MAX_PAGE else ''
     doc.footer(f'{total} valid non-deleted records; {invalid} invalid excluded.{adjusted}{page_limit} '
-               'Use /bots [page]. Pages can shift; local client presence is not health. Music playback has not been live-verified.')
+               'Use /bots [page]. Pages can shift; local client presence is not health.')
     markup = _directory_keyboard(page, pages)
     return await rich.edit(message, doc, reply_markup=markup) if edit else await rich.reply(message, doc, reply_markup=markup)
 

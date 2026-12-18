@@ -3,7 +3,6 @@
 import random
 
 from Videl.custom_filter import register
-from Videl.helper.disable import disable
 from Videl.utils.async_http import get
 from Videl.utils.decorators import exception
 
@@ -24,8 +23,7 @@ MemesReddit = [
 ]
 
 
-@register(pattern="memes", disable=True)
-@disable
+@register(pattern="memes")
 @exception
 async def mimi(client, message):
     memereddit = random.choice(MemesReddit)
@@ -35,8 +33,7 @@ async def mimi(client, message):
     await message.reply_photo(q_json["url"], caption=q_json["title"])
 
 
-@register(pattern="dank", disable=True)
-@disable
+@register(pattern="dank")
 @exception
 async def mimi(client, message):
     meme_link = "https://meme-api.com/gimme/dankmemes"
@@ -45,8 +42,7 @@ async def mimi(client, message):
     await message.reply_photo(q_json["url"], caption=q_json["title"])
 
 
-@register(pattern="lolimeme", disable=True)
-@disable
+@register(pattern="lolimeme")
 @exception
 async def mimi(client, message):
     meme_link = "https://meme-api.com/gimme/LoliMemes"
@@ -55,8 +51,7 @@ async def mimi(client, message):
     await message.reply_photo(q_json["url"], caption=q_json["title"])
 
 
-@register(pattern="hornyjail", disable=True)
-@disable
+@register(pattern="hornyjail")
 @exception
 async def mimi(client, message):
     meme_link = "https://meme-api.com/gimme/Hornyjail"
@@ -65,8 +60,7 @@ async def mimi(client, message):
     await message.reply_photo(q_json["url"], caption=q_json["title"])
 
 
-@register(pattern="wmeme", disable=True)
-@disable
+@register(pattern="wmeme")
 @exception
 async def mimi(client, message):
     meme_link = "https://meme-api.com/gimme/wholesomememes"
@@ -75,8 +69,7 @@ async def mimi(client, message):
     await message.reply_photo(q_json["url"], caption=q_json["title"])
 
 
-@register(pattern="pewds", disable=True)
-@disable
+@register(pattern="pewds")
 @exception
 async def mimi(client, message):
     meme_link = "https://meme-api.com/gimme/PewdiepieSubmissions"
@@ -85,8 +78,7 @@ async def mimi(client, message):
     await message.reply_photo(q_json["url"], caption=q_json["title"])
 
 
-@register(pattern="hmeme", disable=True)
-@disable
+@register(pattern="hmeme")
 @exception
 async def mimi(client, message):
     meme_link = "https://meme-api.com/gimme/hornyresistance"
@@ -95,8 +87,7 @@ async def mimi(client, message):
     await message.reply_photo(q_json["url"], caption=q_json["title"])
 
 
-@register(pattern="teen", disable=True)
-@disable
+@register(pattern="teen")
 @exception
 async def mimi(client, message):
     meme_link = "https://meme-api.com/gimme/teenagers"
@@ -105,8 +96,7 @@ async def mimi(client, message):
     await message.reply_photo(q_json["url"], caption=q_json["title"])
 
 
-@register(pattern="fbi", disable=True)
-@disable
+@register(pattern="fbi")
 @exception
 async def mimi(client, message):
     meme_link = "https://meme-api.com/gimme/FBI_Memes"
@@ -115,8 +105,7 @@ async def mimi(client, message):
     await message.reply_photo(q_json["url"], caption=q_json["title"])
 
 
-@register(pattern="shitposting", disable=True)
-@disable
+@register(pattern="shitposting")
 @exception
 async def mimi(client, message):
     meme_link = "https://meme-api.com/gimme/shitposting"
@@ -125,8 +114,7 @@ async def mimi(client, message):
     await message.reply_photo(q_json["url"], caption=q_json["title"])
 
 
-@register(pattern="cursed", disable=True)
-@disable
+@register(pattern="cursed")
 @exception
 async def mimi(client, message):
     meme_link = "https://meme-api.com/gimme/cursedcomments"

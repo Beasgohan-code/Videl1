@@ -1,5 +1,5 @@
 """
-Comprehensive tests for the WzGram v3.1.6 (Layer 232) + Richgram v0.2.0 +
+Comprehensive tests for the WzGram v3.1.7 (Layer 232) + Richgram v0.2.0 +
 Bot API 10.3 + WZML-X Modular Plugin Architecture upgrade.
 """
 import io
@@ -274,7 +274,7 @@ def test_plugin_manager_discovery_toggle_and_persistence():
     from core.plugins_cmd import plugins_cmd, plugins_mgr_cb
 
     discovered = plugin_manager.discover()
-    assert set(discovered) == {"anilist", "anime_download", "widget"}
+    assert set(discovered) == {"anilist", "widget"}
 
     # Toggle off → persisted in MongoDB → survives fresh sync_db()
     run(plugin_manager.disable("anilist"))

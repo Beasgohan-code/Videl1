@@ -31,8 +31,7 @@ USER_COMMANDS = [
     # clone bots
     ("clone", "🤖 Create your own FileStore bot"),
     ("mybots", "📋 Manage your clone bots"),
-    ("panel", "🎛 Owner dashboard for your Group & Music clones"),
-    ("clonegroupcheck", "🛡 Inspect an owned group clone’s rights"),
+    ("panel", "🎛 Owner dashboard for your clone bots"),
     # content saver
     ("login", "🔐 Login to save from private channels"),
     ("logout", "🚪 Logout your account"),

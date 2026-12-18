@@ -270,7 +270,7 @@ def test_rotate_token_for_managed_clone(monkeypatch):
     import config
     cipher = Fernet(Fernet.generate_key())
     monkeypatch.setattr(security, "_get_fernet", lambda: cipher)
-    monkeypatch.setattr(config, "CLONE_PROFILES_SINGLE_INSTANCE", True)
+    monkeypatch.setattr(config, "MANAGED_ROTATION_SINGLE_INSTANCE", True)
     monkeypatch.setattr(config, "MANAGED_ROTATION_ENABLED", True)
     real_update = managed_bots.main_db.bots.update_one
     async def mock_update(*args, **kwargs):
@@ -564,10 +564,10 @@ def test_every_callback_button_has_a_handler():
                     hs[id(h)] = (f"{mod.__name__}.{name}", g, h)
     datas = set()
     for p in pathlib.Path(".").rglob("*.py"):
-        if ("tests" in p.parts or "worker_bot" in p.parts or "group_worker" in p.parts
+        if ("tests" in p.parts or "worker_bot" in p.parts or "Nobara" in p.parts
                 or "music_worker" in p.parts or "Anime" in p.parts
                 or any(part in {".venv", ".venv-ci", "node_modules", "__pycache__"} for part in p.parts)):
-            # Clone handlers, archived Anime source, and installed dependencies are separate runtimes
+            # Clone handlers (File Store and Nobara), archived Anime source, and installed dependencies are separate runtimes
             continue
         for m in re.finditer(r'callback_data\s*=\s*(f?)(["\'])(.+?)\2', p.read_text()):
             d = m.group(3)
@@ -579,11 +579,7 @@ def test_every_callback_button_has_a_handler():
     unhandled, clashes = [], []
     for d in sorted(datas):
         # Callback payload placeholders need valid enum values, not generic IDs.
-        if d.startswith("clmusicstate_") and d.endswith("_123"):
-            d = d[:-3] + "on"
-        elif d.startswith("clprofile_recover_") and d.endswith("_123"):
-            d = d[:-3] + "filestore"
-        elif d.startswith("ad:"):
+        if d.startswith("ad:"):
             parts = d.split(":")
             if len(parts) >= 3:
                 parts[2] = "0123456789abcdef"

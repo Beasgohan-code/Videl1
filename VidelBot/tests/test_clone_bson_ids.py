@@ -26,7 +26,7 @@ def test_mongo_bson_id_validation():
         assert not valid_registry_id(value)
 
 
-def test_group_dashboard_accepts_decoded_bson_ids(monkeypatch):
+def test_retired_profile_dashboard_accepts_decoded_bson_ids(monkeypatch):
     async def go():
         async def load(bot_id): return decoded()
         edits=[]
@@ -37,13 +37,14 @@ def test_group_dashboard_accepts_decoded_bson_ids(monkeypatch):
             def get_worker(self,bid): return None
         monkeypatch.setattr(engine,'worker_engine',Worker())
         q=FakeQuery(f'dashboard_{BOT}',uid=OWNER);await my_bots.dashboard_callback(FakeClient(),q)
-        assert edits and f'<code>{BOT}</code>' in edits[-1] and '/gcheck' in edits[-1]
+        assert edits and f'<code>{BOT}</code>' in edits[-1] and 'Unsupported legacy clone' in edits[-1]
+        assert 'will not be started' in edits[-1]
     run(go())
 
 
 def test_reactivation_accepts_decoded_bson_ids(monkeypatch):
     async def go():
-        run_id=[];record=decoded()
+        run_id=[];record=decoded();record["clone_profile"]="filestore"
         async def load(bid): return record
         async def mark(bot): run_id.append((bot['_id'],bot['owner_id']));return True
         class Worker:
@@ -66,14 +67,14 @@ def test_owner_directory_and_health_accept_decoded_bson_ids(monkeypatch):
     async def count(): return 1
     async def count_invalid(): return 0
     async def profile_counts():
-        return {'filestore': 0, 'group': 1, 'music': 0, 'unknown': 0, 'total': 1}
+        return {'filestore': 0, 'nobara': 0, 'unsupported': 1, 'total': 1}
     async def iter_ids():
         yield record['_id']
     monkeypatch.setattr(owner_cmds.main_db,'get_clone_directory_records',load)
     monkeypatch.setattr(owner_cmds.main_db,'get_clone_directory_page',get_page)
     monkeypatch.setattr(owner_cmds.main_db,'count_clone_directory_records',count)
     monkeypatch.setattr(owner_cmds.main_db,'count_invalid_clone_directory_records',count_invalid)
-    monkeypatch.setattr(owner_cmds.main_db,'clone_directory_profile_counts',profile_counts)
+    monkeypatch.setattr(owner_cmds.main_db,'clone_directory_support_counts',profile_counts)
     monkeypatch.setattr(owner_cmds.main_db,'iter_clone_directory_ids',iter_ids)
     monkeypatch.setattr(owner_cmds.main_db,'get_all_bots',load)
     monkeypatch.setattr(owner_cmds.main_db,'total_users',users)
@@ -88,7 +89,7 @@ def test_owner_directory_and_health_accept_decoded_bson_ids(monkeypatch):
     run(owner_cmds.list_all_bots(FakeClient(),FakeMsg('/bots',uid=111)))
     assert str(BOT) in output[-1].classic() and str(OWNER) in output[-1].classic() and 'invalid excluded' in output[-1].classic()
     run(owner_cmds.platform_stats(FakeClient(),FakeMsg('/clonestats',uid=111)))
-    assert dict(next(block[1] for block in output[-1].blocks if block[0]=='table'))['🛡 Group Management records']=='1'
+    assert dict(next(block[1] for block in output[-1].blocks if block[0]=='table'))['⚠️ Unsupported legacy modes']=='1'
     class Status:
         async def finish(self,text,**kwargs):
             self.text=text
@@ -103,7 +104,7 @@ def test_reactivation_compare_and_set_with_decoded_int64_values():
     from filestore.database.main_db import MainDB
     async def go():
         db=MainDB.__new__(MainDB);db.bots=AsyncMongoMockClient().diagnostics.bots
-        row=decoded();await db.bots.insert_one(row)
+        row=decoded();row["clone_profile"]="filestore";await db.bots.insert_one(row)
         assert await db.reactivate_inactive_if_unchanged(row) is True
         saved=await db.bots.find_one({'_id':BOT});assert saved['is_active'] is True
         assert await db.reactivate_inactive_if_unchanged(row) is False

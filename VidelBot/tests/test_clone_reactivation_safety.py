@@ -34,11 +34,10 @@ async def record(**overrides):
     return await MainDB().get_bot(42)
 
 
-@pytest.mark.parametrize('profile', ['filestore','group'])
-def test_success_marks_registry_and_describes_local_observation(monkeypatch, profile):
+def test_success_marks_filestore_registry_and_describes_local_observation(monkeypatch):
     async def go():
         eng=Engine();monkeypatch.setattr(engine_module,'worker_engine',eng)
-        await record(clone_profile=profile); q=FakeQuery('cl_on_42',uid=5)
+        await record(clone_profile='filestore'); q=FakeQuery('cl_on_42',uid=5)
         await lifecycle.reactivate_cb(FakeClient(),q)
         saved=await MainDB().get_bot(42)
         assert saved['is_active'] is True and 'deactivated_reason' not in saved
@@ -75,7 +74,8 @@ def test_only_private_human_owner_and_non_deleted_record_can_attempt(monkeypatch
 
 
 @pytest.mark.parametrize('changes', [{'is_active': True}, {'is_active': None}, {'is_deleted':None},
-                                    {'clone_profile':'music'}, {'clone_profile':None}, {'music_setup_pending':True},
+                                    {'clone_profile':'retired-mode'}, {'clone_profile':'group'},
+                                    {'clone_profile':None},
                                     {'bot_token_encrypted':''}, {'bot_token_encrypted':{'bad':'secret'}}])
 def test_stale_and_malformed_records_do_not_start(monkeypatch, changes):
     async def go():
@@ -95,7 +95,7 @@ def test_existing_local_client_is_not_adopted_or_stopped(monkeypatch):
 
 
 @pytest.mark.parametrize('field,value', [('owner_id',6),('is_deleted',True),('is_active',True),
-                                        ('clone_profile','group'),('bot_token_encrypted','changed-secret'),
+                                        ('clone_profile','nobara'),('bot_token_encrypted','changed-secret'),
                                         ('last_active',datetime(2025,1,1,tzinfo=timezone.utc))])
 def test_concurrent_registry_change_is_not_overwritten_or_retried(monkeypatch,field,value):
     async def go():
@@ -180,43 +180,4 @@ def test_malformed_identity_record_fails_closed(monkeypatch):
             q=FakeQuery('cl_on_1' if row['_id'] is True else 'cl_on_42', uid=5 if row['owner_id']==5 else 1)
             await lifecycle.reactivate_cb(FakeClient(),q)
             assert q.answers[-1][1] and not eng.started
-    run(go())
-
-
-def test_music_reactivation_blocks_fresh_report_but_accepts_stale_desired_state(monkeypatch):
-    async def go():
-        eng = Engine()
-        monkeypatch.setattr(engine_module, "worker_engine", eng)
-        await record(clone_profile="music", music_session_encrypted="enc:assistant",
-                     music_runtime_state="running",
-                     music_runtime_updated_at=datetime.now(timezone.utc))
-        fresh = FakeQuery("cl_on_42", uid=5)
-        await lifecycle.reactivate_cb(FakeClient(), fresh)
-        assert fresh.answers[-1][1] is True
-        assert (await MainDB().get_bot(42))["is_active"] is False
-
-        stale_at = datetime.now(timezone.utc) - timedelta(minutes=5)
-        await MainDB().bots.update_one({"_id": 42},
-                                       {"$set": {"music_runtime_updated_at": stale_at}})
-        stale = FakeQuery("cl_on_42", uid=5)
-        await lifecycle.reactivate_cb(FakeClient(), stale)
-        assert (await MainDB().get_bot(42))["is_active"] is True
-        assert eng.started == []
-        assert "start requested" in stale.message.edits[-1].lower()
-        assert "last worker report was stale" in stale.message.edits[-1].lower()
-    run(go())
-
-
-def test_music_reactivation_requests_clone_worker_not_filestore(monkeypatch):
-    async def go():
-        eng = Engine()
-        monkeypatch.setattr(engine_module, "worker_engine", eng)
-        await record(clone_profile="music", music_session_encrypted="enc:assistant")
-        q = FakeQuery("cl_on_42", uid=5)
-        await lifecycle.reactivate_cb(FakeClient(), q)
-        saved = await MainDB().get_bot(42)
-        assert saved["is_active"] is True
-        assert eng.started == []
-        assert "start requested" in q.message.edits[-1].lower()
-        assert "not a live-client confirmation" in q.message.edits[-1].lower()
     run(go())

@@ -1,4 +1,4 @@
-"""Only the requested AniList and Widget plugins remain bundled."""
+"""Only AniList metadata and Widget plugins remain bundled; the downloader is removed."""
 import json
 from pathlib import Path
 
@@ -11,7 +11,7 @@ def test_only_anilist_and_widget_plugins_are_bundled_or_advertised():
     from core.commands import GROUP_COMMANDS, USER_COMMANDS
     from core.plugin_manager import plugin_manager
 
-    kept = {"anilist", "anime_download", "widget"}
+    kept = {"anilist", "widget"}
     plugin_manager.set_plugins_dir(Path("plugins"))
     discovered = plugin_manager.discover()
     assert set(discovered) == kept
@@ -19,7 +19,7 @@ def test_only_anilist_and_widget_plugins_are_bundled_or_advertised():
     index = json.loads(Path("plugins/index.json").read_text(encoding="utf-8"))
     assert {plugin["name"] for plugin in index["plugins"]} == kept
     assert (Path("plugins/anilist/plugin.py")).is_file()
-    assert (Path("plugins/anime_download/plugin.py")).is_file()
+    assert not Path("plugins/anime_download").exists()
     assert (Path("plugins/widget/plugin.py")).is_file()
 
     removed_commands = {

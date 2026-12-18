@@ -27,11 +27,11 @@ class CloneImportInventoryTests(unittest.TestCase):
             self.assertEqual(result['errors'], [{'path': 'VidelBot/broken.py', 'error': 'SyntaxError'}])
             self.assertNotIn('synthetic_secret', str(result))
 
-    def test_repository_finds_engine_entry_and_group_dependencies(self):
+    def test_repository_finds_engine_entry_and_no_retired_group_imports(self):
         result = inventory()
         self.assertFalse(result['errors'])
         self.assertTrue(any(r['path'] == 'VidelBot/run.py' and r['category'] == 'engine' for r in result['references']))
-        self.assertTrue(any(r['path'] == 'VidelBot/filestore/worker_bot/engine.py' and r['module'].endswith('.group_profile') for r in result['references']))
+        self.assertFalse(any(r['category'] == 'group' for r in result['references']))
 
     def test_missing_root_fails_instead_of_empty_report(self):
         with tempfile.TemporaryDirectory() as directory:

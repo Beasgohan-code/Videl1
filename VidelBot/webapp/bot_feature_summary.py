@@ -6,7 +6,7 @@ from webapp import services_bots
 FEATURE_KEYS = (
     "filestore_enabled", "batch_links", "permanent_link", "force_subscribe",
     "force_sub_request_mode", "auto_delete", "protect_content", "media_encoder",
-    "auto_watermark", "group_moderation",
+    "auto_watermark",
 )
 
 

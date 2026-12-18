@@ -3,8 +3,8 @@ Clone lifecycle: a clone nobody uses for CLONE_INACTIVE_DAYS (default 7) is deac
 
 • activity = any message / button press inside the clone (worker middleware → main_db.update_last_active)
 • a day before (¼ of the period for very short periods) the owner gets a warning with ✅ Keep it running
-• on File Store/Group deactivation the local worker is stopped before the registry update;
-  Music writes inactive desired state for its separate worker to reconcile on the next sync.
+• supported File Store/Nobara deactivation confirms the local worker stop before updating the registry.
+• Retired/unknown profile records are preserved and left untouched.
 • the owner gets 🟢 Reactivate and the log channel a #CloneDeactivated entry
 • reactivating (here or with 🟢 Start in the dashboard) restarts the inactivity clock
 """
@@ -16,7 +16,7 @@ from pyrogram import Client, filters
 from pyrogram.types import CallbackQuery, InlineKeyboardButton as Btn, InlineKeyboardMarkup as Kb
 
 import config
-from filestore.database.main_db import MainDB, music_runtime_report_is_fresh
+from filestore.database.main_db import MainDB
 from filestore.fs_config import LOGGER
 from filestore.utils.registry_ids import valid_registry_id
 
@@ -52,33 +52,16 @@ def _same_snapshot(old, current):
 
 
 async def _deactivate_if_idle_unchanged(bot, worker_engine):
-    """Deactivate a local clone after its confirmed stop, or request Music stop by desired state.
-
-    The controller cannot observe/stop a separate Music worker's client. For
-    Music, this only CAS-updates the registry's desired state; it never treats
-    the worker's report as proof of a fleet-wide stop.
-    """
+    """Deactivate a supported clone only after its local worker stop is confirmed."""
     bot_id = bot["_id"]
+    if bot.get("clone_profile", "filestore") not in {"filestore", "nobara"}:
+        return False
     if (_sweep_paused or bot_id in _sweep_holds or bot_id in _sweep_claims
             or len(_sweep_claims) >= _SWEEP_HOLD_LIMIT):
         return False
     _sweep_claims.add(bot_id)
     attempted, committed = False, False
     try:
-        if bot.get("clone_profile") == "music":
-            # Music clients belong to the dedicated process. CAS the desired
-            # inactive state after a fresh snapshot; the worker observes and
-            # stops on its next poll. This is not a physical-stop confirmation.
-            fresh = await main_db.get_bot(bot_id)
-            if _sweep_paused or not _same_snapshot(bot, fresh):
-                return False
-            attempted = True
-            if not await main_db.deactivate_inactive_if_unchanged(bot):
-                attempted = False  # acknowledged CAS conflict: nothing was stopped or changed
-                return False
-            committed = True
-            return True
-
         observed = worker_engine.get_worker(bot_id)
         if observed is None:
             return False  # a missing local client is not a confirmed fleet-wide stop
@@ -126,6 +109,8 @@ def ago(delta: timedelta) -> str:
 
 def status_of(bot: dict, is_live: bool) -> tuple[str, str]:
     """(emoji, label) for lists and the dashboard."""
+    if bot.get("clone_profile", "filestore") not in {"filestore", "nobara"}:
+        return "❔", "unsupported legacy mode"
     if is_live:
         return "🟢", "ʀᴜɴɴɪɴɢ"
     if bot.get("deactivated_reason") == "inactive":
@@ -146,6 +131,8 @@ async def sweep(app, worker_engine, now: datetime = None) -> dict:
                 or bot.get("is_active") is not True or not valid_registry_id(bot.get("_id"))
                 or not valid_registry_id(bot.get("owner_id"))):
             continue
+        if bot.get("clone_profile", "filestore") not in {"filestore", "nobara"}:
+            continue  # Retired/unknown modes are retained and left untouched.
         bot_id, owner = bot["_id"], bot["owner_id"]
         if owner not in owner_days:
             try:
@@ -169,10 +156,7 @@ async def sweep(app, worker_engine, now: datetime = None) -> dict:
                 if not await _deactivate_if_idle_unchanged(bot, worker_engine):
                     continue
                 done["deactivated"].append(bot_id)
-                if bot.get("clone_profile") == "music":
-                    log.info("Music clone %s marked inactive in desired state; worker stop is pending sync.", bot_id)
-                else:
-                    log.info("Clone %s marked inactive after confirmed local stop.", bot_id)
+                log.info("Clone %s marked inactive after confirmed local stop.", bot_id)
                 try:
                     from core import botlog
                     await botlog.event("CloneDeactivated", (
@@ -182,12 +166,7 @@ async def sweep(app, worker_engine, now: datetime = None) -> dict:
                 except Exception:
                     log.warning("Could not send clone inactivity log.")
                 try:
-                    detail = (
-                        "The registry now requests Music stop; the dedicated worker will apply it on its next sync. "
-                        "This request is not proof that a separate process has already stopped."
-                        if bot.get("clone_profile") == "music" else
-                        "The local client stop was confirmed and the registry was updated."
-                    )
+                    detail = "The local client stop was confirmed and the registry was updated."
                     await app.send_message(
                         owner,
                         f"<b>💤 @{name} was marked inactive</b>\n\n<blockquote>After {days} days of recorded inactivity, "
@@ -243,6 +222,8 @@ async def keep_running_cb(client: Client, query: CallbackQuery):
     bot = await _owned(query, int(query.data.rsplit("_", 1)[1]))
     if not bot:
         return
+    if bot.get("clone_profile", "filestore") not in {"filestore", "nobara"}:
+        return await query.answer("This unsupported legacy mode was not changed.", show_alert=True)
     if not bot.get("is_active"):
         return await query.answer("It was already deactivated – use 🟢 Reactivate.", show_alert=True)
     await main_db.keep_alive(bot["_id"])
@@ -274,40 +255,14 @@ async def reactivate_cb(client: Client, query: CallbackQuery):
     from filestore.worker_bot.engine import worker_engine
     from core.ui import smart_edit
     bot_id = bot.get("_id")
-    if bot.get("clone_profile") == "music":
-        if (bot.get("is_active") is not False
-                or not isinstance(bot.get("music_session_encrypted"), str)
-                or not bot["music_session_encrypted"].startswith("enc:")):
-            return await query.answer("Music clone isn't in a startable state; open its dashboard.", show_alert=True)
-        if music_runtime_report_is_fresh(bot):
-            return await query.answer("Music worker recently reported active. Use its dashboard controls.",
-                                      show_alert=True)
-        try:
-            changed = await main_db.set_profile_active(bot_id, uid, "music", True)
-        except Exception:
-            return await smart_edit(query.message,
-                                    "<b>⚠️ Music start request wasn't confirmed.</b>\n"
-                                    "Reopen the Music dashboard before retrying.", _dash_kb(bot_id))
-        if not changed:
-            return await query.answer("Clone state changed. Reopen its dashboard.", show_alert=True)
-        await query.answer("Music start requested; the Music clone worker will reconcile it.")
-        stale_note = ("The last worker report was stale; this does not prove a separate process has stopped. "
-                      if bot.get("music_runtime_state") in ("starting", "running", "stopping", "uncertain")
-                      else "")
-        return await smart_edit(
-            query.message,
-            "<b>🎵 Music start requested.</b>\n"
-            f"{stale_note}The dedicated Music clone worker must be running to apply it; this is a desired-state update, not a live-client confirmation.",
-            _dash_kb(bot_id))
     # Old buttons must not start or reset an already-active or malformed record.
     if (not valid_registry_id(bot_id) or bot_id != requested_id
             or not valid_registry_id(bot.get("owner_id")) or bot["owner_id"] != uid
             or bot.get("is_active") is not False
-            or bot.get("music_setup_pending") is True
             or bot.get("is_deleted", False) is not False
             or not isinstance(bot.get("bot_token_encrypted"), str)
             or not bot["bot_token_encrypted"]
-            or ("clone_profile" in bot and bot["clone_profile"] not in ("filestore", "group"))):
+            or ("clone_profile" in bot and bot["clone_profile"] not in {"filestore", "nobara"})):
         return await query.answer("This clone is not in a supported inactive state. Open its dashboard.", show_alert=True)
 
     await query.answer("Starting clone…")

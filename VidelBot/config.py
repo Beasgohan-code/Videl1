@@ -219,7 +219,8 @@ COLORED_BUTTONS = _bool("COLORED_BUTTONS", True)         # 🟩 success / 🟥 d
 PREMIUM_BUTTON_ICONS = _bool("PREMIUM_BUTTON_ICONS", True)
 PREMIUM_BUTTON_ICON_BOT_IDS = _ids("PREMIUM_BUTTON_ICON_BOT_IDS")
 EPHEMERAL_REPLIES = _bool("EPHEMERAL_REPLIES", True)     # /help /id /ping … in groups → visible only to the caller
-MANAGED_ROTATION_ENABLED = _bool("MANAGED_ROTATION_ENABLED", False)  # irreversible, operator-reviewed opt-in
+MANAGED_ROTATION_ENABLED = _bool("MANAGED_ROTATION_ENABLED", False)
+MANAGED_ROTATION_SINGLE_INSTANCE = _bool("MANAGED_ROTATION_SINGLE_INSTANCE", True)  # irreversible, operator-reviewed opt-in
 MANAGED_BOTS = _bool("MANAGED_BOTS", True)               # one-tap clone creation (needs Bot Management Mode)
 GUEST_REPLIES_ENABLED = _bool("GUEST_REPLIES_ENABLED", True)  # fixed public guest introduction only
 GUARD_QUEUE_ENABLED = _bool("GUARD_QUEUE_ENABLED", True)       # guardian queries go to manual review
@@ -266,10 +267,6 @@ BACKEND_API_URL = os.environ.get("BACKEND_API_URL", "")
 BACKEND_API_SECRET = os.environ.get("BACKEND_API_SECRET", "")
 FREEIMAGE_API_KEY = os.environ.get("FREEIMAGE_API_KEY", "")  # empty → catbox.moe fallback
 CLONE_ENABLED = _bool("CLONE_ENABLED", True)
-# Clone profile selection (File Store / Group Management) assumes exactly one
-# up-to-date clone-worker process; Group Management mode is ON by default and
-# can be turned off by setting CLONE_PROFILES_SINGLE_INSTANCE=False.
-CLONE_PROFILES_SINGLE_INSTANCE = _bool("CLONE_PROFILES_SINGLE_INSTANCE", True)
 TG_BOT_WORKERS = env_int("TG_BOT_WORKERS", 16)
 
 # ==============================

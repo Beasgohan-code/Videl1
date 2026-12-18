@@ -248,3 +248,28 @@ def test_wzml_manifest_aliases_config_schema_and_staged_owner_approval():
         assert st2.stage_root.exists()
         assert reject_staged(st2.stage_id) is True
         assert not st2.stage_root.exists()
+
+
+def test_rich_admin_and_owner_telemetry_commands():
+    from core.admin import stats_cmd, users_cmd
+    from filestore.database.main_db import MainDB
+    from filestore.main_bot.plugins.owner_cmds import list_all_bots, platform_stats, system_stats
+
+    client = FakeClient()
+    run(MainDB().bots.insert_one({"_id": 501, "bot_username": "alpha_clone_bot",
+                                  "is_active": True, "owner_id": 5}))
+    message = FakeMsg("/stats", uid=111, client=client)
+    run(stats_cmd(client, message))
+    assert message.replies or message.edits
+    message = FakeMsg("/users", uid=111, client=client)
+    run(users_cmd(client, message))
+    assert "𝗨𝗦𝗘𝗥 𝗗𝗜𝗥𝗘𝗖𝗧𝗢𝗥𝗬 𝗦𝗨𝗠𝗠𝗔𝗥𝗬" in message.replies[-1]
+    message = FakeMsg("/clonestats", uid=111, client=client)
+    run(platform_stats(client, message))
+    assert "𝗖𝗟𝗢𝗡𝗘 𝗣𝗟𝗔𝗧𝗙𝗢𝗥𝗠 𝗦𝗧𝗔𝗧𝗦" in message.replies[-1]
+    message = FakeMsg("/bots", uid=111, client=client)
+    run(list_all_bots(client, message))
+    assert "@alpha_clone_bot" in message.replies[-1]
+    message = FakeMsg("/sys", uid=111, client=client)
+    run(system_stats(client, message))
+    assert "𝗦𝗬𝗦𝗧𝗘𝗠 𝗥𝗘𝗦𝗢𝗨𝗥𝗖𝗘𝗦" in message.replies[-1] and "CPU" in message.replies[-1]

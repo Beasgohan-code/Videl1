@@ -29,8 +29,13 @@ window is open, the MTProto creator-bearing update can propose a bot to that
 user, including a renamed bot. Videl sends its username (when valid) and numeric
 ID in private and requires an explicit one-use five-minute confirmation before
 retrieving a token. It then checks both the token prefix and Telegram's token
-validation result against the proposed bot ID before continuing through channel
-verification and the exclusive mode picker. If the update or confirmation is
+validation result against the proposed bot ID before continuing through log
+channel verification and direct Nobara clone registration. There is no clone mode
+picker: new clones use Nobara; existing File Store clones retain their saved
+mode. Nobara runs in an isolated worker process, with eval and self-update
+commands disabled. The standalone primary Group Management and Music workers
+remain retired; Nobara's group modules run inside Nobara clones. Explicit unknown
+legacy mode records remain preserved and are not relabeled or started. If the update or confirmation is
 missing or uncertain, manual token setup remains available.
 
 The managed link, candidate, timeout and retrieval-failure screens use controls
@@ -40,7 +45,7 @@ setup still repeats the normal eligibility checks. A current Cancel can stop a
 pending retrieval or validation from advancing the wizard, and retrieval checks
 again after the callback acknowledgement and when its task starts. It cannot
 retract a Telegram request already sent, and an edit already in flight may still
-arrive. Newly rendered manual-token, channel and mode-selection Cancel controls
+arrive. Newly rendered manual-token and channel Cancel controls
 are also scoped to their current stage. Older unscoped Cancel and Telegram-create
 buttons now direct users to `/cancel` or the current setup screen rather than
 operating on a potentially different attempt. Generic Home, Back to Menu,
@@ -59,7 +64,7 @@ remain unverified. Capability or a saved clone does not prove a running worker.
 
 Managed clone token rotation requires a private owned-clone confirmation
 with a one-use five-minute nonce, a readable original Fernet key,
-`CLONE_PROFILES_SINGLE_INSTANCE=True` and the separate default-off
+`MANAGED_ROTATION_SINGLE_INSTANCE=True` and the separate default-off
 `MANAGED_ROTATION_ENABLED=True` operator opt-in. The outgoing aiogram Bot API
 bridge must be available; there is no MTProto fallback for rotation because its
 transport retry behavior has not been established safe for this operation.
@@ -104,8 +109,7 @@ and the same intact Mongo document; it is **not** a distributed lifecycle lease.
 Old/mixed workers and other ownership, deletion, profile, restore and token
 writers may ignore or overwrite it; ABA, key changes across processes and
 Telegram's irreversible call remain outside MongoDB transactions. Continue to
-require a coordinated single current worker and review
-`docs/CLONE_PROFILES.md` before enabling the operator assertion. No manual
+require a coordinated single current worker before enabling the operator assertion. No manual
 restart or recovery is validated automatically. Legacy plaintext tokens matching
 the bot ID can be rotated and are sealed on success; other creation paths may
 still store tokens in plaintext without a valid key.
@@ -147,9 +151,9 @@ and rate guards and the five-second deadline can skip requests.
 updates from legacy handlers. This is a safe default routing attempt, not a
 verified guarantee that applicants are queued or that a group is protected.
 
-File Store and Group Management clone workers were not changed. Do **not**
-assign a clone as a guardian assuming it has this primary-bot implementation;
-the untouched File Store join-request handler has its own existing behavior.
+The Group Management clone worker has been retired. Do **not**
+assign a File Store clone as a guardian assuming it has this primary-bot implementation;
+the File Store join-request handler has its own existing behavior.
 Admins can use `/guardcheck <group/channel ID or @username>` in a private chat
 with the primary bot. This read-only check obtains a full chat, verifies the
 requester is currently an owner or administrator of that exact chat, and reports

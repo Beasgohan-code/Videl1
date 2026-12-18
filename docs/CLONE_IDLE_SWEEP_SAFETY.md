@@ -1,6 +1,6 @@
 # Clone idle sweep: partial safety improvements
 
-The automatic idle sweep handles both File Store and Group Management records.
+The automatic idle sweep handles supported File Store and Music records. Retired Group-profile records are excluded, retained, and not started by either worker.
 Before attempting an idle stop it now requires a local client, reloads the clone
 record, checks that key registry fields still match and verifies that the local
 client object has not changed. Missing clients and stale records are skipped;
@@ -11,7 +11,7 @@ The sweep then makes **one** local stop attempt. Only a `True` stop result,
 absence of a replacement client at the following check, and an acknowledged
 conditional update of the same owner, active/deleted state, credential, profile,
 last activity and creation timestamp produce a deactivated result and an owner
-notice. No File Store or group data is deleted. Audit-log delivery failure does
+notice. No clone data is deleted. Audit-log delivery failure does
 not suppress the owner notice; neither delivery is guaranteed. User-facing
 messages distinguish the local result from other processes.
 
@@ -37,9 +37,7 @@ successful stop/conditional write does not establish fleet-wide inactivity or
 future availability. The warning path and Keep Running action retain their own
 existing concurrency limitations. The registry scan is unbounded.
 
-These changes do not copy the primary group plugin, modify the File Store worker
-folder, add a second receiver, or perform a migration or production rollout.
 Tests use fake clients and mock MongoDB, with BSON decoding checked separately;
-real MongoDB concurrency, Telegram stop behavior and mixed-worker recovery are
+real MongoDB concurrency, Telegram stop behavior and multi-worker recovery are
 not verified. A single authoritative, fenced shared controller and a reviewed
 operator recovery process remain necessary.

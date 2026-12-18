@@ -21,7 +21,7 @@ def setup(monkeypatch):
     managed_bots._rotation_pending.clear(); managed_bots._rotation_in_flight.clear(); managed_bots._rotation_uncertain.clear()
     cipher = Fernet(Fernet.generate_key())
     monkeypatch.setattr(security, '_get_fernet', lambda: cipher)
-    monkeypatch.setattr(config, 'CLONE_PROFILES_SINGLE_INSTANCE', True)
+    monkeypatch.setattr(config, 'MANAGED_ROTATION_SINGLE_INSTANCE', True)
     monkeypatch.setattr(config, "MANAGED_ROTATION_ENABLED", True)
     run(MainDB().add_bot(424242, 5, 'enc:' + cipher.encrypt(b'424242:old').decode(), 'safe_bot', -100, managed=True))
     real_update = managed_bots.main_db.bots.update_one
@@ -70,9 +70,9 @@ def test_legacy_confirmation_and_unauthorized_or_group_requests_cannot_rotate():
 
 def test_disabled_gate_or_unavailable_key_fail_before_telegram(monkeypatch):
     session = use_botapi(responses={'ReplaceManagedBotToken': '424242:newtoken'})
-    monkeypatch.setattr(config, 'CLONE_PROFILES_SINGLE_INSTANCE', False)
+    monkeypatch.setattr(config, 'MANAGED_ROTATION_SINGLE_INSTANCE', False)
     assert 'single current worker' in preview().answers[-1][0]
-    monkeypatch.setattr(config, 'CLONE_PROFILES_SINGLE_INSTANCE', True)
+    monkeypatch.setattr(config, 'MANAGED_ROTATION_SINGLE_INSTANCE', True)
     monkeypatch.setattr(security, '_get_fernet', lambda: None)
     assert 'encryption key' in preview().answers[-1][0]
     assert 'ReplaceManagedBotToken' not in session.names()

@@ -11,14 +11,11 @@ from filestore.main_bot.plugins import create_bot, my_bots
 def clean():
     run(reset_db()); no_botapi(); create_bot._creation_state.clear()
     yield
-    for state in create_bot._creation_state.values():
-        timer = state.get('profile_timer')
-        if timer: timer.cancel()
     create_bot._creation_state.clear(); no_botapi()
 
 
 @pytest.mark.parametrize('data', ['start_btn', 'back_menu', 'my_bots', 'dashboard_42', 'create_bot', 'clone_managed_start'])
-@pytest.mark.parametrize('step', ['awaiting_token', 'awaiting_channel', 'awaiting_profile', 'awaiting_shortener_domain'])
+@pytest.mark.parametrize('step', ['awaiting_token', 'awaiting_channel', 'awaiting_shortener_domain'])
 def test_old_navigation_does_not_discard_active_flow(data, step):
     state = {'step': step, 'data': {'token': 'do-not-show', 'registration_token': 'retained'}}
     create_bot._creation_state[5] = state
@@ -98,28 +95,31 @@ def test_manual_managed_fallback_requires_current_attempt():
 
 def test_old_my_bots_button_does_not_interrupt_inflight_registration(monkeypatch):
     from tests.test_clone_registration_safety import FakeChannelClient, wizard_state
-    from tests.test_clone_creation_profiles import FakeEngine
     import filestore.worker_bot.engine as engine_module
 
     async def go():
         entered, release = asyncio.Event(), asyncio.Event()
         monkeypatch.setattr(create_bot, 'Client', FakeChannelClient)
-        worker = FakeEngine(); monkeypatch.setattr(engine_module, 'worker_engine', worker)
+        class FakeEngine(engine_module.WorkerEngine):
+            def __init__(self): super().__init__(); self.started=[]
+            async def start_worker(self, doc): self.started.append(doc['_id'])
+            def get_worker(self, _): return None
+        worker=FakeEngine(); monkeypatch.setattr(engine_module, 'worker_engine', worker)
         wizard_state(uid=10, bot_id=42090)
         message = FakeMsg('-100001', uid=10)
-        await create_bot.handle_creation_input(FakeClient(), message)
-        state = create_bot._creation_state[10]
         original = create_bot.main_db.add_bot
         async def delayed(*args, **kwargs):
             entered.set(); await release.wait(); return await original(*args, **kwargs)
         monkeypatch.setattr(create_bot.main_db, 'add_bot', delayed)
-        select = FakeQuery(f"clone_mode_{state['profile_nonce']}_filestore", uid=10, message=message.sent[-1])
-        task = asyncio.create_task(create_bot.creation_profile_callback(FakeClient(), select))
-        await entered.wait(); assert state['step'] == 'registering'
+        task = asyncio.create_task(create_bot.handle_creation_input(FakeClient(), message))
+        await entered.wait()
+        state = create_bot._creation_state[10]
+        assert state['step'] == 'registering'
         old = FakeQuery('my_bots', uid=10)
         await my_bots.my_bots_callback(FakeClient(), old)
         assert old.message.edits and create_bot._creation_state[10] is state
         release.set(); await task
         row = await create_bot.main_db.get_bot(42090)
-        assert row['owner_id'] == 10 and len(worker.started) == 1 and 10 not in create_bot._creation_state
+        assert row['owner_id'] == 10 and worker.started == [42090]
+        assert 10 not in create_bot._creation_state
     run(go())

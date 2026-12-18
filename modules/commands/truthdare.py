@@ -1,5 +1,4 @@
 from Videl.custom_filter import register
-from Videl.helper.disable import disable
 from Videl.utils.async_http import get
 
 
@@ -20,16 +19,14 @@ async def get_truth_question():
     return await fetch_question("https://api.truthordarebot.xyz/v1/truth")
 
 
-@register(pattern="dare", disable=True)
-@disable
+@register(pattern="dare")
 async def dare(client, event):
     dare = await get_dare_question()
     if dare:
         await event.reply(f"{dare}")
 
 
-@register(pattern="truth", disable=True)
-@disable
+@register(pattern="truth")
 async def truth(client, event):
     truth = await get_truth_question()
     if truth:

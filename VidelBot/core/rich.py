@@ -59,15 +59,13 @@ SAFE_CALLBACKS = re.compile(
     r"rn:[\w:]+|rnlb:\w+|status( (ref|page \d+ \w+|filter \w+|cancel \w+))?|refer_btn|noop(:.*)?|stars_buy:\d+|stars_sub|sub_toggle:(cancel|resume)|"
     r"plg_mgr:(list|(info|tog|rel):[\w_-]+)|plg_stg:(ok|no):[\w_-]+|plg_imdb:(pick|back):[\w:_-]+|"
     r"plg_ani:v:\w+:\d+:\w+:\d+|plg_mdl:(pick|back):[\w:/._-]+|"
-    r"plg_sess:(export|cancel)|plg_gmod:[\w:_-]+|chk_(tog|all|del):[\w:_-]+|spd_rerun|"
+    r"plg_sess:(export|cancel)|chk_(tog|all|del):[\w:_-]+|spd_rerun|"
     r"adm_st:(main|runtime|health)|bkr:(dedupe_ok|encrypt_ok)|"
-    r"clone_mode_[A-Za-z0-9_-]{11}_(filestore|group|music|keep)|"
     r"clone_setup_[A-Za-z0-9_-]{11}_(cancel|telegram|manual)|"
-    r"(clmusic|startcfg|set_startmsg|set_startpic|set_botphoto|dashboard|"
+    r"(startcfg|set_startmsg|set_startpic|set_botphoto|dashboard|"
     r"set_channel|auto_delete|toggle_permanent_link|fsub|shortener|admins|captioncfg|stats|"
     r"toggle_protect|transfer|restart_bot|banned_list|clone_settings|backup_bot|restore_bot|"
-    r"toggle_maint|clprofile|xtr|xan|confirm_delete|toggle_bot|rotate_tok)_[0-9]+|"
-    r"gw:\d+:(?:nav:commands|grouphelp:(?:home|moderation|setup|safety|utilities)))$"
+    r"toggle_maint|xtr|xan|confirm_delete|toggle_bot|rotate_tok)_[0-9]+)$"
 )
 
 

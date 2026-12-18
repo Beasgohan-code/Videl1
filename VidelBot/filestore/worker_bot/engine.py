@@ -1,10 +1,15 @@
 
 import asyncio
+import logging
+import os
+import signal
+import sys
 import time
 import weakref
 import html as _html
-
-import config
+from logging.handlers import RotatingFileHandler
+from pathlib import Path
+from types import SimpleNamespace
 
 from config import env_int
 from pyrogram import Client, filters, ContinuePropagation
@@ -33,6 +38,51 @@ log = LOGGER(__name__)
 main_db = MainDB()
 
 
+class _NobaraWorkerProcess:
+    """Supervise one full Nobara bot in a dedicated subprocess and data directory."""
+
+    def __init__(self, bot_id: int, process, identity, output_task):
+        self.bot_id = bot_id
+        self.process = process
+        self.me = identity
+        self._output_task = output_task
+
+    @property
+    def is_connected(self):
+        return self.process.returncode is None
+
+    @property
+    def is_initialized(self):
+        return self.is_connected
+
+    async def get_me(self):
+        if not self.is_connected:
+            raise RuntimeError("Nobara clone process is no longer running")
+        return self.me
+
+    async def stop(self, block=True):
+        if self.process.returncode is None:
+            try:
+                os.killpg(self.process.pid, signal.SIGTERM)
+            except (ProcessLookupError, PermissionError, AttributeError):
+                self.process.terminate()
+            try:
+                await asyncio.wait_for(self.process.wait(), timeout=15)
+            except asyncio.TimeoutError:
+                try:
+                    os.killpg(self.process.pid, signal.SIGKILL)
+                except (ProcessLookupError, PermissionError, AttributeError):
+                    self.process.kill()
+                await self.process.wait()
+        if self._output_task and not self._output_task.done():
+            try:
+                await asyncio.wait_for(asyncio.shield(self._output_task), timeout=1)
+            except asyncio.TimeoutError:
+                self._output_task.cancel()
+                await asyncio.gather(self._output_task, return_exceptions=True)
+
+
+
 def _client_still_running(app):
     return (getattr(app, "is_connected", False) is True
             or getattr(app, "is_initialized", False) is True)
@@ -40,14 +90,14 @@ def _client_still_running(app):
 
 class WorkerEngine:
     """
-    Manages multiple Pyrogram bot clients concurrently.
+    Manages legacy File Store clients and isolated Nobara clone processes.
 
-    Each user-created bot runs as its own Pyrogram Client instance
-    with dynamically registered handlers.
+    Historical File Store records run as Pyrogram Client instances; new
+    registrations run the full Nobara stack in one supervised subprocess each.
     """
 
     def __init__(self):
-        self.workers: dict[int, Client] = {}  # bot_id -> Client
+        self.workers: dict[int, Client | _NobaraWorkerProcess] = {}  # bot_id -> live worker
         self._lock = asyncio.Lock()
         # The per-bot locks coordinate starts, stops and profile selection in
         # this process only. They do not provide a distributed lease.
@@ -61,41 +111,14 @@ class WorkerEngine:
             self._operation_locks[bot_id] = lock
         return lock
 
-    async def select_profile(self, bot_id: int, owner_id: int, profile: str) -> str:
-        """Switch only a stopped owned clone; no runtime or stored data is deleted."""
-        if profile not in ("filestore", "group"):
-            return "unavailable"
-        if not config.CLONE_PROFILES_SINGLE_INSTANCE:
-            return "disabled"
-        async with self._operation_lock(bot_id):
-            bot = await main_db.get_bot(bot_id)
-            if not bot or bot.get("owner_id") != owner_id or bot.get("is_deleted"):
-                return "denied"
-            if bot.get("is_active") is not False or bot_id in self.workers or bot_id in self._uncertain_stops:
-                return "stop_first"
-            if "clone_profile" in bot:
-                old = bot["clone_profile"]
-                if old not in ("filestore", "group"):
-                    return "unsupported"
-                match = old
-            else:
-                old, match = "filestore", {"$exists": False}
-            if old == profile:
-                return "unchanged"
-            result = await main_db.bots.update_one(
-                {"_id": bot_id, "owner_id": owner_id, "is_deleted": {"$ne": True},
-                 "is_active": False, "clone_profile": match},
-                {"$set": {"clone_profile": profile}},
-            )
-            return "saved" if result.matched_count else "changed"
-
     async def start_all_workers(self):
         """Start all active bots from the database."""
         bots = await main_db.get_all_active_bots()
         log.info(f"Starting {len(bots)} worker bots...")
 
         # Start workers in parallel batches for speed
-        BATCH_SIZE = 50
+        # Nobara starts three Telegram runtimes per clone; keep rollout concurrency low.
+        BATCH_SIZE = 2
         for i in range(0, len(bots), BATCH_SIZE):
             batch = bots[i:i + BATCH_SIZE]
             tasks = []
@@ -129,10 +152,10 @@ class WorkerEngine:
     async def _start_worker_locked(self, bot_doc: dict):
         bot_id = bot_doc["_id"]
         profile = bot_doc.get("clone_profile", "filestore")
-        if profile not in ("filestore", "group"):
+        if profile == "nobara":
+            return await self._start_nobara_worker_locked(bot_doc)
+        if profile != "filestore":
             raise RuntimeError("Unsupported clone profile")
-        if profile == "group" and not config.CLONE_PROFILES_SINGLE_INSTANCE:
-            raise RuntimeError("Clone profiles require a verified single worker instance")
 
         async with self._lock:
             if bot_id in self.workers:
@@ -170,27 +193,6 @@ class WorkerEngine:
 
         app.add_handler(MessageHandler(update_activity_middleware), group=-1)
         app.add_handler(CallbackQueryHandler(update_activity_middleware), group=-1)
-
-        if profile == "group":
-            from filestore.worker_bot.group_profile import setup_group_profile, set_group_commands
-            setup_group_profile(app)
-            try:
-                await app.start()
-                app.set_parse_mode(ParseMode.HTML)
-                await set_group_commands(app, owner_id, worker_db)
-                async with self._lock:
-                    self.workers[bot_id] = app
-            except Exception:
-                if _client_still_running(app):
-                    try:
-                        await asyncio.wait_for(app.stop(block=True), timeout=3.0)
-                    except Exception:
-                        self._uncertain_stops[bot_id] = app
-                    if _client_still_running(app):
-                        self._uncertain_stops[bot_id] = app
-                log.error("Group-profile worker startup failed for %s.", bot_id)
-                raise
-            return
 
         from filestore.worker_bot.flink_logic import setup_flink
         from filestore.worker_bot.link_gen import setup_link_gen
@@ -758,6 +760,168 @@ class WorkerEngine:
             log.error(f"Failed to start worker {bot_id}.")
             raise
 
+    async def _start_nobara_worker_locked(self, bot_doc: dict):
+        bot_id = bot_doc["_id"]
+        async with self._lock:
+            if bot_id in self.workers:
+                log.warning("Worker %s already running, skipping", bot_id)
+                return
+
+        try:
+            token = decrypt_token(bot_doc["bot_token_encrypted"])
+        except Exception:
+            raise RuntimeError("Clone credential unavailable") from None
+
+        import config as host_config
+        source_root = Path(__file__).resolve().parents[2] / "nobara_worker"
+        runtime_root = Path(os.environ.get("NOBARA_RUNTIME_ROOT", "/tmp/videl-nobara"))
+        workdir = runtime_root / str(bot_id)
+        workdir.mkdir(parents=True, exist_ok=True, mode=0o700)
+        try:
+            workdir.chmod(0o700)
+        except OSError:
+            pass
+        # Upstream code reads these assets relative to cwd; keep mutable state
+        # and downloads clone-local while sharing immutable package assets.
+        clone_package_data = workdir / "Nobara"
+        clone_package_data.mkdir(exist_ok=True)
+        for asset in ("resources", "fonts"):
+            link = clone_package_data / asset
+            if not link.exists() and not link.is_symlink():
+                link.symlink_to(source_root / "Nobara" / asset, target_is_directory=True)
+        (clone_package_data / "downloads").mkdir(exist_ok=True)
+        (workdir / "tmp").mkdir(exist_ok=True)
+        import shutil
+        for filename in ("trivia.json", "sudoers.json"):
+            source = source_root / filename
+            target = workdir / filename
+            if not target.exists() and source.is_file():
+                shutil.copy2(source, target)
+        clone_db_name = f"VidelNobaraClone_{bot_id}"
+        environment = {
+            "PATH": os.environ.get("PATH", "/usr/local/bin:/usr/bin:/bin"),
+            "HOME": str(workdir),
+            "TMPDIR": str(workdir / "tmp"),
+            "TMP": str(workdir / "tmp"),
+            "TEMP": str(workdir / "tmp"),
+            "LANG": os.environ.get("LANG", "C.UTF-8"),
+            "LC_ALL": os.environ.get("LC_ALL", "C.UTF-8"),
+            "TZ": os.environ.get("TZ", "Asia/Kolkata"),
+            "PYTHONUNBUFFERED": "1",
+            "PYTHONPATH": str(source_root),
+            "NOBARA_API_ID": str(API_ID),
+            "NOBARA_API_HASH": str(API_HASH),
+            "NOBARA_BOT_TOKEN": token,
+            "NOBARA_BOT_ID": str(bot_id),
+            "NOBARA_BOT_NAME": f"videl_clone_{bot_id}",
+            "NOBARA_BOT_USERNAME": str(bot_doc.get("bot_username", "")),
+            "NOBARA_OWNER_ID": str(bot_doc["owner_id"]),
+            "NOBARA_LOG_CHANNEL": str(bot_doc.get("log_channel_id", 0) or 0),
+            "NOBARA_MONGODB_URI": str(host_config.MONGO_URI),
+            "NOBARA_DATABASE_NAME": clone_db_name,
+            "NOBARA_REGISTRY_DATABASE": str(getattr(host_config, "FS_DB_NAME", "")),
+            "NOBARA_RUNTIME_ID": str(bot_id),
+        }
+        # Optional operator-managed upstream API credentials are allow-listed;
+        # arbitrary host environment variables are never inherited by a clone.
+        for optional_key in ("NOBARA_ARQ_API_KEY", "NOBARA_OPENAI_KEY",
+                             "NOBARA_LYRICS_GENIUS_TOKEN"):
+            if os.environ.get(optional_key):
+                environment[optional_key] = os.environ[optional_key]
+
+        worker_logger = logging.getLogger(f"nobara.clone.{bot_id}")
+        worker_logger.setLevel(logging.INFO)
+        worker_logger.propagate = False
+        worker_log_handler = RotatingFileHandler(
+            workdir / "supervisor.log", maxBytes=5 * 1024 * 1024, backupCount=2,
+            encoding="utf-8",
+        )
+        worker_log_handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(message)s"))
+        worker_logger.addHandler(worker_log_handler)
+        try:
+            (workdir / "supervisor.log").chmod(0o600)
+        except OSError:
+            pass
+        redacted_values = [token, str(host_config.MONGO_URI), str(API_HASH)]
+        redacted_values.extend(environment[key] for key in (
+            "NOBARA_ARQ_API_KEY", "NOBARA_OPENAI_KEY", "NOBARA_LYRICS_GENIUS_TOKEN"
+        ) if key in environment)
+
+        def close_worker_log():
+            if worker_log_handler in worker_logger.handlers:
+                worker_logger.removeHandler(worker_log_handler)
+            worker_log_handler.close()
+
+        def redacted_log_line(line):
+            for secret in redacted_values:
+                if secret:
+                    line = line.replace(secret, "[redacted]")
+            return line[:4000]
+
+        process = None
+        pump_task = None
+        ready = asyncio.get_running_loop().create_future()
+        try:
+            process = await asyncio.create_subprocess_exec(
+                os.environ.get("NOBARA_PYTHON", sys.executable), str(source_root / "run_clone.py"),
+                cwd=str(workdir), env=environment,
+                stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT,
+                start_new_session=True,
+            )
+
+            async def drain_output():
+                try:
+                    while line := await process.stdout.readline():
+                        text = redacted_log_line(line.decode("utf-8", "replace").strip())
+                        if text:
+                            worker_logger.info("%s", text)
+                        if text.startswith("NOBARA_READY:") and not ready.done():
+                            try:
+                                _, raw_id, username = text.split(":", 2)
+                                ready.set_result(SimpleNamespace(id=int(raw_id), username=username))
+                            except (ValueError, TypeError):
+                                ready.set_exception(RuntimeError("Invalid Nobara readiness response"))
+                        elif text.startswith("NOBARA_START_ERROR") and not ready.done():
+                            ready.set_exception(RuntimeError("Nobara clone startup failed"))
+                finally:
+                    close_worker_log()
+                    if not ready.done():
+                        ready.set_exception(RuntimeError("Nobara clone exited before startup completed"))
+
+            pump_task = asyncio.create_task(drain_output(), name=f"nobara-output-{bot_id}")
+            try:
+                identity = await asyncio.wait_for(ready, timeout=180)
+            except asyncio.TimeoutError:
+                raise RuntimeError("Nobara clone startup timed out") from None
+            if identity.id != bot_id or process.returncode is not None:
+                raise RuntimeError("Nobara clone identity could not be confirmed")
+            worker = _NobaraWorkerProcess(bot_id, process, identity, pump_task)
+            async with self._lock:
+                if process.returncode is not None:
+                    raise RuntimeError("Nobara clone exited during startup")
+                self.workers[bot_id] = worker
+            log.info("Nobara clone started: %s", bot_id)
+        except Exception:
+            if process is not None and process.returncode is None:
+                try:
+                    os.killpg(process.pid, signal.SIGTERM)
+                except (ProcessLookupError, PermissionError, AttributeError):
+                    process.terminate()
+                try:
+                    await asyncio.wait_for(process.wait(), timeout=5)
+                except asyncio.TimeoutError:
+                    try:
+                        os.killpg(process.pid, signal.SIGKILL)
+                    except (ProcessLookupError, PermissionError, AttributeError):
+                        process.kill()
+                    await process.wait()
+            if pump_task and not pump_task.done():
+                pump_task.cancel()
+                await asyncio.gather(pump_task, return_exceptions=True)
+            close_worker_log()
+            log.error("Nobara clone start failed for %s.", bot_id)
+            raise
+
     async def stop_worker(self, bot_id: int):
         """Stop a worker; block profile changes when stopping is uncertain."""
         async with self._operation_lock(bot_id):
@@ -766,8 +930,9 @@ class WorkerEngine:
             if app:
                 for task in getattr(getattr(app, "_videl_ctx", None), "tasks", []):
                     task.cancel()
+                stop_timeout = 20.0 if isinstance(app, _NobaraWorkerProcess) else 3.0
                 try:
-                    await asyncio.wait_for(app.stop(block=True), timeout=3.0)
+                    await asyncio.wait_for(app.stop(block=True), timeout=stop_timeout)
                     if _client_still_running(app):
                         self._uncertain_stops[bot_id] = app
                         log.warning("Worker stop could not be confirmed: %s.", bot_id)
@@ -791,13 +956,20 @@ class WorkerEngine:
         else:
             log.info("All workers stopped")
 
-    def get_worker(self, bot_id: int) -> Client | None:
-        """Get a running worker client by bot_id."""
-        return self.workers.get(bot_id)
+    def get_worker(self, bot_id: int) -> Client | _NobaraWorkerProcess | None:
+        """Get a locally observed live worker; reap exited Nobara processes."""
+        worker = self.workers.get(bot_id)
+        if isinstance(worker, _NobaraWorkerProcess) and not worker.is_connected:
+            if self.workers.get(bot_id) is worker:
+                self.workers.pop(bot_id, None)
+            return None
+        return worker
 
     @property
     def active_count(self) -> int:
-        """Number of currently running workers."""
+        """Number of locally observed live workers."""
+        for bot_id in list(self.workers):
+            self.get_worker(bot_id)
         return len(self.workers)
 
 # =============================================================================

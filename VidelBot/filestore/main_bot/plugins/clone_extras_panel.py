@@ -16,7 +16,8 @@ main_db = MainDB()
 
 async def _owned(query: CallbackQuery, bot_id: int):
     bot = await main_db.get_bot(bot_id)
-    if not bot or bot.get("owner_id") != query.from_user.id:
+    if (not bot or bot.get("owner_id") != query.from_user.id
+            or bot.get("clone_profile", "filestore") != "filestore"):
         await query.answer("❌ Bot not found or access denied!", show_alert=True)
         return None
     return bot

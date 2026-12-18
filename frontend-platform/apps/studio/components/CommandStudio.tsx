@@ -4,7 +4,7 @@ import {Terminal,Search} from 'lucide-react';
 import {ApiError,commandList,request,type Bot,type CommandRecord,type Session} from '../lib/api';
 
 type Props={workspace:string;session:Session;bots:Bot[];permitted:boolean;onError:(error:unknown)=>boolean;onDirty:(dirty:boolean)=>void;onPending:(pending:boolean)=>void};
-const categories=['General','File Store','Administration','Media','Group Management','Utilities','Owner Tools','Custom'];
+const categories=['General','File Store','Administration','Media','Utilities','Owner Tools','Custom'];
 const permissions=['everyone','owner','administrators','authorized_users','custom_role'];
 function snapshot(c:CommandRecord){return {description:c.description,category:c.category,permission:c.permission,visibility:c.visibility,enabled:c.enabled,custom_reply_text:c.custom_reply_text,handler_bound:c.handler_bound}}
 function supported(c:CommandRecord){return /^[a-z0-9_]{1,32}$/.test(c.command)&&c.description.length<=256&&categories.includes(c.category)&&permissions.includes(c.permission)&&['public','scoped'].includes(c.visibility)&&c.custom_reply_text.length<=1000}

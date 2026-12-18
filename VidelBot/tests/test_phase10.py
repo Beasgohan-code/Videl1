@@ -147,6 +147,16 @@ def test_keep_running_resets_the_timer(monkeypatch):
     assert _naive(d["last_active"]) > _naive(datetime.now(timezone.utc) - timedelta(minutes=1))
 
 
+def test_keep_running_rejects_retired_profile_without_mutation():
+    from filestore.main_bot.plugins import clone_lifecycle as cl
+    _bot(1, 6.5, clone_profile="group", inactive_warned=_naive(NOW))
+    before = _doc(1)
+    query = FakeQuery("cl_keep_1", uid=5)
+    run(cl.keep_running_cb(FakeClient(), query))
+    assert query.answers[-1][1] is True
+    assert _doc(1) == before
+
+
 def test_dashboard_and_list_show_idle_state(monkeypatch):
     from filestore.main_bot.plugins.my_bots import dashboard_callback, my_bots_callback
     _bot(4242, 9, is_active=False, deactivated_reason="inactive")
@@ -163,6 +173,7 @@ def test_status_helpers():
     assert status_of({}, True)[0] == "🟢"
     assert status_of({"deactivated_reason": "inactive"}, False)[0] == "💤"
     assert status_of({}, False)[0] == "🔴"
+    assert status_of({"clone_profile": "group"}, True) == ("❔", "unsupported legacy mode")
     assert warn_after(timedelta(days=7)) == timedelta(days=6)
     assert warn_after(timedelta(days=1)) == timedelta(hours=18)
     assert ago(timedelta(days=2, hours=3)) == "2d 3h ago" and ago(timedelta(seconds=5)) == "just now"

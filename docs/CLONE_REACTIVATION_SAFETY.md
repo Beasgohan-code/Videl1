@@ -2,9 +2,9 @@
 
 The existing `Reactivate` button on an inactivity notice is available only to
 the directly identified human owner in their private chat. It accepts only an
-explicitly inactive, non-deleted File Store or Group Management record with a
+explicitly inactive, non-deleted supported File Store record with a
 stored credential. A missing profile is the legacy File Store profile; Music and
-unknown profiles are not started. An already-active or malformed record requires
+retired or unknown profiles are not started. An already-active or malformed record requires
 opening the dashboard instead. If a client is already present locally while the
 record is inactive, this handler neither adopts nor stops it.
 

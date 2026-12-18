@@ -12,8 +12,6 @@ import filestore.worker_bot.engine as engine_module
 def clean():
     run(reset_db()); no_botapi(); create_bot._creation_state.clear(); create_bot._verification_stops.clear()
     yield
-    for state in create_bot._creation_state.values():
-        if state.get('profile_timer'): state['profile_timer'].cancel()
     create_bot._creation_state.clear(); create_bot._verification_stops.clear()
 
 
@@ -84,10 +82,8 @@ def wizard_state(uid=10, bot_id=42003):
 
 
 def select_creation(msg, mode='filestore', uid=10):
-    state=create_bot._creation_state[uid]
-    query=FakeQuery(f"clone_mode_{state['profile_nonce']}_{mode}",uid=uid,message=msg.sent[-1])
-    run(create_bot.creation_profile_callback(FakeClient(),query))
-    return query
+    """Compatibility shim: successful channel verification now registers directly."""
+    return None
 
 
 def test_wizard_collision_and_worker_status_are_honest(monkeypatch):
@@ -234,3 +230,16 @@ def test_wizard_restores_saved_settings_and_reports_process_local_status(monkeyp
     assert '𝗖𝗟𝗢𝗡𝗘 𝗥𝗘𝗦𝗧𝗢𝗥𝗘𝗗' in m.sent[-1].text and 'Observed running in this process' in m.sent[-1].text
     assert 'which token a running worker uses' in m.sent[-1].text and 'synthetic:token-secret' not in m.sent[-1].text
     assert 10 not in create_bot._creation_state
+
+
+def test_retired_clone_mode_restore_is_refused_and_record_preserved(monkeypatch):
+    db=MainDB();run(db.add_bot(42015,10,'old-token','sample_bot',-100))
+    run(db.bots.update_one({'_id':42015},{'$set':{
+        'is_deleted':True,'is_active':False,'clone_profile':'retired-mode','legacy_data':{'keep':True}}}))
+    async def verified(_): return {'id':42015,'username':'sample_bot','first_name':'Sample'}
+    monkeypatch.setattr(create_bot,'validate_bot_token',verified)
+    status=FakeMsg('status')
+    assert not run(create_bot.accept_token(FakeClient(),10,'synthetic:token-secret',status))
+    saved=run(db.get_bot(42015))
+    assert saved['clone_profile']=='retired-mode' and saved['legacy_data']=={'keep':True}
+    assert saved['is_deleted'] is True and 'unsupported legacy mode' in status.text

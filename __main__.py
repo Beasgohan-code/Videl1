@@ -24,16 +24,14 @@ from Videl.modules.commands.clone import (
     shutdown_all_clones,
 )
 from Videl.modules.plugins.music.core.call import emilia_call, assistant
-from Videl.modules.plugins.nightmode import start_nightmode_scheduler
 from Videl.mongo.users_mongo import WRITE_BUFFER
 from Videl.utils.helper import j1 as helper_scheduler
 from Videl.utils.tasks import spawn
 
 HELP_MSG = "Tap the button below to open the help menu in PM."
-START_MSG = "**✦ Videl is online**
-Professional group management • Federation • AI • and more.
-
-Use /help to explore commands."
+START_MSG = ("**✦ Videl is online**\n"
+             "Music • Anime • AI • and more.\n\n"
+             "Use /help to explore commands.")
 
 HELP_IMG = "https://images-cdn.9gag.com/photo/aXvvrdz_700b.jpg"
 START_IMG = "https://telegra.ph/file/8d22aa7d5e7a8f0c0c0c0.jpg"
@@ -134,12 +132,6 @@ async def start_pgram():
                 raise
             await asyncio.sleep(5 * attempt)
     LOGGER.info("Pgram client started successfully.")
-    try:
-        from Videl.helper.reaction_updates import start_reaction_update_poller
-
-        spawn(start_reaction_update_poller(pgram), name="reaction_update_poller")
-    except Exception as e:
-        LOGGER.error(f"Failed to start reaction update poller: {e}")
     await idle()
     LOGGER.info("Pgram client stopped.")
 
@@ -193,7 +185,6 @@ async def main():
     import_modules()
     LOGGER.info("All modules loaded.")
 
-    start_nightmode_scheduler(pgram)
     helper_scheduler.start()
     LOGGER.info("Schedulers started successfully.")
 

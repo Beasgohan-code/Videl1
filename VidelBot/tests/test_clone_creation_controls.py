@@ -6,7 +6,6 @@ from aiogram import types as at
 from pyrogram import enums
 from tests.harness import FakeClient, FakeMsg, FakeQuery, no_botapi, reset_db, run, use_botapi
 from filestore.main_bot.plugins import create_bot, managed_bots
-from tests.test_clone_creation_profiles import setup_mode
 
 
 @pytest.fixture(autouse=True)
@@ -17,8 +16,6 @@ def reset(monkeypatch):
     monkeypatch.setattr(rich, "edit", edit_rich)
     run(reset_db()); no_botapi(); create_bot._creation_state.clear()
     yield
-    for state in create_bot._creation_state.values():
-        if state.get('profile_timer'): state['profile_timer'].cancel()
     no_botapi(); create_bot._creation_state.clear()
 
 
@@ -43,38 +40,41 @@ def test_manual_prompt_has_bound_telegram_and_cancel_controls():
     run(go())
 
 
-def test_stale_token_and_channel_controls_cannot_cancel_profile_or_new_wizard():
+def test_stale_stage_control_cannot_cancel_new_wizard():
     async def go():
         c = FakeClient(); state = {'step': 'awaiting_token', 'data': {}}
         create_bot._creation_state[5] = state
-        token = create_bot._creation_cancel_kb(state, 'token').inline_keyboard[0][0].callback_data
+        old_token = create_bot._creation_cancel_kb(state, 'token').inline_keyboard[0][0].callback_data
         state['step'] = 'awaiting_channel'
-        channel = create_bot._creation_cancel_kb(state, 'channel').inline_keyboard[0][0].callback_data
-        state['step'] = 'awaiting_profile'
-        profile = create_bot._creation_cancel_kb(state, 'profile').inline_keyboard[0][0].callback_data
-        for data in (token, channel):
-            q = FakeQuery(data); await create_bot.creation_control_callback(c, q)
-            assert q.answers[-1][1] and create_bot._creation_state[5] is state
-        replacement = {'step': 'awaiting_profile', 'data': {'registration_token': 'keep'}}
+        current_channel = create_bot._creation_cancel_kb(state, 'channel').inline_keyboard[0][0].callback_data
+        stale = FakeQuery(old_token)
+        await create_bot.creation_control_callback(c, stale)
+        assert stale.answers[-1][1] and create_bot._creation_state[5] is state
+
+        replacement = {'step': 'awaiting_channel', 'data': {'registration_token': 'keep'}}
         create_bot._creation_state[5] = replacement
-        create_bot._creation_cancel_kb(replacement, 'profile')
-        q = FakeQuery(profile); await create_bot.creation_control_callback(c, q)
-        assert q.answers[-1][1] and replacement['data']['registration_token'] == 'keep'
-        q = control(replacement); await create_bot.creation_control_callback(c, q)
-        assert 5 not in create_bot._creation_state and 'registration_token' not in replacement['data']
+        create_bot._creation_cancel_kb(replacement, 'channel')
+        old_screen = FakeQuery(current_channel)
+        await create_bot.creation_control_callback(c, old_screen)
+        assert old_screen.answers[-1][1] and replacement['data']['registration_token'] == 'keep'
+        current = control(replacement)
+        await create_bot.creation_control_callback(c, current)
+        assert 5 not in create_bot._creation_state
+        assert 'registration_token' not in replacement['data']
     run(go())
 
 
-def test_real_mode_screen_cancel_clears_timer_and_secret(monkeypatch):
-    # setup_mode uses the shared synthetic verification client.
-    from tests.test_clone_registration_safety import FakeChannelClient
-    monkeypatch.setattr(create_bot, 'Client', FakeChannelClient)
-    msg, state = setup_mode()
-    timer = state['profile_timer']
-    q = control(state, uid=10, message=msg.sent[-1])
+def test_channel_cancel_clears_registration_secret():
+    state = {'step': 'awaiting_channel', 'data': {'token': 'synthetic-token',
+             'registration_token': 'enc:synthetic-token'}}
+    create_bot._creation_state[10] = state
+    markup = create_bot._creation_cancel_kb(state, 'channel')
+    data = markup.inline_keyboard[0][0].callback_data
+    q = FakeQuery(data, uid=10)
+    q.message = FakeMsg('channel prompt', uid=10)
     run(create_bot.creation_control_callback(FakeClient(), q))
-    assert timer.cancelled() and 10 not in create_bot._creation_state
-    assert 'registration_token' not in state['data']
+    assert 10 not in create_bot._creation_state
+    assert 'registration_token' not in state['data'] and 'token' not in state['data']
 
 
 def test_old_cancel_and_telegram_buttons_fail_closed():
@@ -90,8 +90,8 @@ def test_old_cancel_and_telegram_buttons_fail_closed():
 
 def test_controls_require_correct_private_user_and_block_registration():
     async def go():
-        state = {'step': 'awaiting_profile', 'data': {}}
-        create_bot._creation_state[5] = state; create_bot._creation_cancel_kb(state, 'profile')
+        state = {'step': 'awaiting_channel', 'data': {}}
+        create_bot._creation_state[5] = state; create_bot._creation_cancel_kb(state, 'channel')
         for q in (control(state, uid=6), control(state, message=FakeMsg(uid=5, chat_id=6)),
                   control(state, message=FakeMsg(uid=5, chat_type=enums.ChatType.SUPERGROUP, chat_id=-100))):
             await create_bot.creation_control_callback(FakeClient(), q)

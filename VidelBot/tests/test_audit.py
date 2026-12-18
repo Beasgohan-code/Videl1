@@ -266,7 +266,7 @@ def test_dockerfiles_run_videl():
     assert not os.path.exists(inner_df)          # single canonical Dockerfile lives outside VidelBot/
     root = open(root_df).read()
     assert "python:3.11" in root and "ffmpeg" in root and 'CMD ["python3", "run.py"]' in root
-    assert "wzgram==3.1.6" in root and "kurigram" in root
+    assert "wzgram==3.1.7" in root and "kurigram" in root
     assert "COPY VidelBot/" not in root          # supports both root and VidelBot/ build contexts
 
 

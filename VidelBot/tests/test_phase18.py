@@ -23,9 +23,11 @@ from core import bg  # noqa: E402
 import VideoEncoder.utils.direct_link_generator as dlg  # noqa: E402
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
+# These AST conventions apply to VidelBot-managed code. Nobara is a separate
+# vendored runtime with its own dependency and handler lifecycle.
 SOURCES = [
     p for p in ROOT.rglob("*.py")
-    if "tests" not in p.parts
+    if "tests" not in p.parts and "Nobara" not in p.parts
     and not any(part in {"__pycache__", ".venv", ".venv-ci", "node_modules"} for part in p.parts)
 ]
 

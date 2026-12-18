@@ -1,6 +1,6 @@
 # Videl1
 
-Production-grade multi-function Telegram bot platform in **[`VidelBot/`](VidelBot/)**, unifying **Restricted Content Saver**, **FFmpeg / GPU Video Encoder**, **Auto-Rename Pipeline**, **Multi-Tenant FileStore Clone Engine**, **Live Group Moderation**, **Telegram Stars Commerce**, and an **Owner-Governed YAML Plugin System**.
+Production-grade multi-function Telegram bot platform in **[`VidelBot/`](VidelBot/)**, unifying **Restricted Content Saver**, **FFmpeg / GPU Video Encoder**, **Auto-Rename Pipeline**, **Multi-Tenant FileStore Clone Engine**, **Telegram Stars Commerce**, and an **Owner-Governed YAML Plugin System**.
 
 ---
 

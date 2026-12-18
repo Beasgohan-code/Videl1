@@ -319,45 +319,18 @@ async def create_indexes():
     chatlevels = db.chatlevels
     users = db.users
     chats = db.chats
-    flood_msgs = db.flood_msgs
 
-    locks = db.locks
-    blocklists = db.blocklists
-    notes = db.notes
-    filters = db.filters
-    welcome = db.welcome
-
-    warn_settings = db.warn_settings
-    user_warnings = db.user_warnings
 
     afk = db.afk
-    nsfw = db.nsfw
-    pin = db.pin
-    reports = db.reports
-    disable = db.disable
-    connection = db.connection
     user_info = db.user_info
     karma = db.karma
-    nightmode = db.nightmode
-    rules = db.rules
-
-    feds = db.feds
-    fbans = db.fbans
-    fsubs = db.fsubs
-    fadmins = db.fadmins
-    logchannels = db.logchannels
-    admincache = db.admincache
 
     # Extra collections referenced elsewhere
     auth_users = db["AUTH_USERS"]
     chatbotto = db.chatbotto
     convodb = db.gemini_convos
-    antichannel = db.antichannel
-    vanitas = db.vanitas
     ai = db.ai
     ad_footers = db.ad_footers
-    bot2bot_settings = db.bot2bot_settings
-    bot2bot_pending = db.bot2bot_pending
 
     # Anime-related singletons/collections
     db["DISABLED_CMDS"]
@@ -367,7 +340,6 @@ async def create_indexes():
     db["SUBSPLEASE_GROUPS"]
     db["MAL_HEADLINES_GROUPS"]
 
-    approve_d = db["approve_d"]
 
     # Core/app data
     await chatlevels.create_index([("points", -1), ("user_id", 1), ("chat_id", 1)])
@@ -387,82 +359,18 @@ async def create_indexes():
 
     await ensure_unique(chats, [("chat_id", 1)], name="chat_id_1")
     await chats.create_index([("first_found_date", 1)])
-    await flood_msgs.create_index([("chat_id", 1), ("user_id", 1), ("msg_id", 1)])
-    # TTL Index for flood_msgs (expire after 1 hour)
-    await flood_msgs.create_index([("date", 1)], expireAfterSeconds=3600)
-
-    # Features (single-doc-per-chat)
-    await ensure_unique(locks, [("chat_id", 1)], name="chat_id_1")
-    await ensure_unique(blocklists, [("chat_id", 1)], name="chat_id_1")
-    # Efficient match/pull on nested array field
-    await blocklists.create_index([("blocklist_text.blocklist_text", 1)])
-
-    await ensure_unique(notes, [("chat_id", 1)], name="chat_id_1")
-    await notes.create_index([("notes.note_name", 1)])
-    # Compound multikey for efficient elemMatch lookups
-    await notes.create_index([("chat_id", 1), ("notes.note_name", 1)])
-
-    await ensure_unique(filters, [("chat_id", 1)], name="chat_id_1")
-    await filters.create_index([("filters.filter_name", 1)])
-    # Compound multikey for efficient elemMatch lookups
-    await filters.create_index([("chat_id", 1), ("filters.filter_name", 1)])
-
-    await ensure_unique(welcome, [("chat_id", 1)], name="chat_id_1")
-    await ensure_unique(rules, [("chat_id", 1)], name="chat_id_1")
-
-    # Warnings
-    await ensure_unique(warn_settings, [("chat_id", 1)], name="chat_id_1")
-    await user_warnings.create_index([("chat_id", 1), ("user_id", 1)])
-
-    # admincache: hot lookup by (chat_id, user_id) in functions/admins.py
-    await ensure_unique(admincache, [("chat_id", 1), ("user_id", 1)])
-    # Self-delete stale admin-cache entries (lazy TTL model, B4)
-    await admincache.create_index([("last_updated", 1)], expireAfterSeconds=86400)
-    # Enforce uniqueness of warn id within a user in a chat
-    await ensure_unique(
-        user_warnings,
-        [("chat_id", 1), ("user_id", 1), ("warn_id", 1)],
-        name="uniq_warn_triplet",
-    )
-
     # Misc toggles/settings
     await afk.create_index([("user_id", 1)])
-    await ensure_unique(nsfw, [("chat_id", 1)], name="chat_id_1")
-    await ensure_unique(pin, [("chat_id", 1)], name="chat_id_1")
-    await ensure_unique(reports, [("chat_id", 1)], name="chat_id_1")
-    await ensure_unique(disable, [("chat_id", 1)], name="chat_id_1")
-    await ensure_unique(connection, [("user_id", 1)], name="user_id_1")
     await ensure_unique(user_info, [("user_id", 1)], name="user_id_1")
     await karma.create_index([("chat_id_toggle", 1)])
-    await ensure_unique(nightmode, [("chat_id", 1)], name="chat_id_1")
 
-    # Federations
-    # Ensure single fed per fed_id and per owner
-    await ensure_unique(feds, [("fed_id", 1)], name="fed_id_1")
-    await ensure_unique(feds, [("owner_id", 1)], name="owner_id_1")
-    await feds.create_index([("chats", 1)])  # multikey for membership queries
-    await feds.create_index([("fedadmins", 1)])
-    # One fbans doc per fed
-    await ensure_unique(fbans, [("fed_id", 1)], name="fed_id_1")
-    # One fsubs doc per fed
-    await ensure_unique(fsubs, [("fed_id", 1)], name="fed_id_1")
-    # One fadmin profile per user
-    await ensure_unique(fadmins, [("user_id", 1)], name="user_id_1")
-
-    # Logs
-    await ensure_unique(logchannels, [("chat_id", 1)], name="chat_id_1")
 
     # Third-party/auth & chatbot
     await ensure_unique(auth_users, [("id", 1)], name="id_1")
     await ensure_unique(chatbotto, [("chat_id", 1)], name="chat_id_1")
     await ensure_unique(convodb, [("user_id", 1)], name="user_id_1")
-    await ensure_unique(antichannel, [("chat_id", 1)], name="chat_id_1")
-    await ensure_unique(vanitas, [("chat_id", 1)], name="chat_id_1")
     await ensure_unique(ai, [("chat_id", 1)], name="chat_id_1")
     await ad_footers.create_index([("created_at", 1)], expireAfterSeconds=3888000)
-    await ensure_unique(bot2bot_settings, [("chat_id", 1)], name="chat_id_1")
-    await ensure_unique(bot2bot_pending, [("token", 1)], name="token_1")
-    await bot2bot_pending.create_index([("expires_at", 1)], expireAfterSeconds=0)
 
     # Anime singletons. These are keyed by _id, which MongoDB already indexes
     # uniquely by default — asking for a second unique index on _id fails with
@@ -470,11 +378,6 @@ async def create_indexes():
     # so there's nothing to create here. `sfw_groups` keys on a plain `id` field
     # instead, so it still needs an explicit unique index.
     await ensure_unique(sfw_groups, [("id", 1)], name="id_1")
-
-    # Approvals invariant: single record per (chat_id, user_id)
-    await ensure_unique(
-        approve_d, [("chat_id", 1), ("user_id", 1)], name="uniq_approve_chat_user"
-    )
 
     # Clone broadcast tracking via bot_ids array in users/chats
     await users.create_index([("bot_ids", 1)])
@@ -485,16 +388,11 @@ async def create_indexes():
     firstname = db.first_name  # leaderboards / rank cards
     # clone lookups; docs keyed by _id (=user_id, auto-indexed)
     clone = db.clone
-    dnd = db.dnd  # new-member events in tele/bans.py
     await ensure_unique(onofflevel, [("chat_id", 1)], name="chat_id_1")
     await ensure_unique(firstname, [("user_id", 1)], name="user_id_1")
     await ensure_unique(clone, [("token", 1)], name="token_1")
     await clone.create_index([("bot_id", 1)])
     await clone.create_index([("owner_id", 1)])
-    await ensure_unique(dnd, [("chat_id", 1)], name="chat_id_1")
-    # quietfed flag is stored on the feds collection keyed by chat_id
-    # (federations.py)
-    await feds.create_index([("chat_id", 1)])
 
     # Social playlists own their index set (see mongo/playlists_mongo.py).
     try:

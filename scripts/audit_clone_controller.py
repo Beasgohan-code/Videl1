@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Read-only inventory of static clone-engine/group imports for migration planning.
+"""Read-only inventory of clone-engine imports and retired Group references.
 
 This does not import application modules, connect to services or prove that a
 controller is unique. Run from any directory: python scripts/audit_clone_controller.py
