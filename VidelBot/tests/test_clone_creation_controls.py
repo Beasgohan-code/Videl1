@@ -34,8 +34,13 @@ def test_manual_prompt_has_bound_telegram_and_cancel_controls():
         async def edit(text, reply_markup=None, **kwargs): captured.append(reply_markup)
         q.message.edit_text = edit
         await create_bot.create_bot_callback(FakeClient(), q)
-        state = create_bot._creation_state[5]; values = callbacks(captured[-1])
+        state = create_bot._creation_state[5]
+        modes = callbacks(captured[-1])
+        assert control(state, 'nobara').data in modes and control(state, 'filestore').data in modes
+        await create_bot.creation_control_callback(FakeClient(), control(state, 'nobara', message=q.message))
+        values = callbacks(captured[-1])
         assert control(state).data in values and control(state, 'telegram').data in values
+        assert state['data']['clone_profile'] == 'nobara'
         assert 'cancel_creation' not in values and 'managed_new' not in values
     run(go())
 

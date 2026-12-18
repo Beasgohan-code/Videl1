@@ -141,13 +141,57 @@ class WorkerEngine:
     async def start_worker(self, bot_doc: dict):
         """Start using the current registry record, serialized per bot locally."""
         bot_id = bot_doc["_id"]
-        async with self._operation_lock(bot_id):
-            current = await main_db.get_bot(bot_id)
-            if not current or current.get("is_deleted"):
-                raise RuntimeError("Clone record is unavailable")
-            if bot_id in self._uncertain_stops:
-                raise RuntimeError("Previous clone stop could not be confirmed")
-            await self._start_worker_locked(current)
+        try:
+            async with self._operation_lock(bot_id):
+                current = await main_db.get_bot(bot_id)
+                if not current or current.get("is_deleted"):
+                    raise RuntimeError("Clone record is unavailable")
+                if bot_id in self._uncertain_stops:
+                    raise RuntimeError("Previous clone stop could not be confirmed")
+                await self._start_worker_locked(current)
+        except Exception as exc:
+            await self._report_start_failure(bot_doc, exc)
+            raise
+
+    async def _report_start_failure(self, bot_doc: dict, exc: Exception):
+        """Send a sanitized #CloneFailed alert to the configured owner DMs."""
+        safe_errors = {
+            "Clone record is unavailable",
+            "Previous clone stop could not be confirmed",
+            "Unsupported clone profile",
+            "Clone credential unavailable",
+            "Nobara clone startup failed",
+            "Nobara clone startup timed out",
+            "Nobara clone exited before startup completed",
+            "Nobara clone identity could not be confirmed",
+            "Nobara clone exited during startup",
+        }
+        reason = str(exc) if str(exc) in safe_errors else type(exc).__name__
+        await self._report_clone_failed(bot_doc, "Clone startup could not be confirmed", reason)
+
+    async def _report_runtime_failure(self, bot_doc: dict, error_type: str):
+        """Notify owners of an uncaught clone-handler or reported Nobara error."""
+        import re
+        safe_type = error_type if isinstance(error_type, str) and re.fullmatch(r"[A-Za-z][A-Za-z0-9_.-]{0,63}", error_type) else "UnknownError"
+        await self._report_clone_failed(bot_doc, "Clone runtime error was reported", safe_type)
+
+    async def _report_clone_failed(self, bot_doc: dict, title: str, reason: str):
+        """Common sanitized #CloneFailed event; secrets and raw exception text are omitted."""
+        try:
+            from core import botlog
+            bot_id = botlog.esc(bot_doc.get("_id", "unknown"))
+            owner_id = botlog.esc(bot_doc.get("owner_id", "unknown"))
+            username = botlog.esc(bot_doc.get("bot_username", "unknown"))
+            profile = bot_doc.get("clone_profile", "filestore")
+            body = (f"<b>❌ {botlog.esc(title)}.</b>\n\n"
+                    f"<b>Clone:</b> @{username} (<code>{bot_id}</code>)\n"
+                    f"<b>Mode:</b> {botlog.esc(profile)}\n"
+                    f"<b>Clone owner ID:</b> <code>{owner_id}</code>\n"
+                    f"<b>Safe diagnostic:</b> {botlog.esc(reason)}\n\n"
+                    "Raw exception details are not included because they may contain credentials.")
+            await botlog.event("CloneFailed", body, dm=True)
+        except Exception:
+            log.warning("Clone failure notification could not be queued.")
 
     async def _start_worker_locked(self, bot_doc: dict):
         bot_id = bot_doc["_id"]
@@ -182,6 +226,11 @@ class WorkerEngine:
             in_memory=True,
             workers=4,
         )
+
+        if hasattr(app, "on_error"):
+            async def report_clone_handler_error(_client, exception, _handler, _update, _users, _chats):
+                await self._report_runtime_failure(bot_doc, type(exception).__name__)
+            app.on_error()(report_clone_handler_error)
 
         # Global middleware to update last_active
         # (throttle checked here first, so busy clones don't spawn a task per update)
@@ -875,6 +924,8 @@ class WorkerEngine:
                         text = redacted_log_line(line.decode("utf-8", "replace").strip())
                         if text:
                             worker_logger.info("%s", text)
+                        if text.startswith("VIDEL_CLONE_ERROR:"):
+                            await self._report_runtime_failure(bot_doc, text.split(":", 1)[1])
                         if text.startswith("NOBARA_READY:") and not ready.done():
                             try:
                                 _, raw_id, username = text.split(":", 2)

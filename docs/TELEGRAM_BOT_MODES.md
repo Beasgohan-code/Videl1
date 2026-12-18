@@ -11,16 +11,19 @@ online worker. An unsuccessful refresh can leave a cached older snapshot.
 
 The `/clone` card keeps the original small-caps FileStore layout and **Create
 Bot** button. After the user taps it and passes the existing clone eligibility,
-quota and cooldown checks, the method screen always offers **Paste a token**.
-It also offers **Create a bot with Telegram** only if `MANAGED_BOTS` and the
-outgoing bridge are enabled and a fresh bounded `getMe` identifies the configured
-bot and reports `can_manage_bots=True`. A timeout, unknown/false capability,
-wrong identity or bridge outage hides that option; a cached positive is not
-enough. Selecting Telegram creation checks capability again; if it is no longer
-confirmed, the manual button remains available. Older direct-entry shortcuts
-now open the same choice screen. Users may also paste a valid token directly in
-the private chat. The controls are process-local and a delayed message edit may
-still arrive after a different choice is made.
+quota and cooldown checks, the first screen offers two saved runtime modes:
+**Nobara** for group management/moderation, or **File Store** for file sharing.
+The next screen always offers **Paste a token**. It also offers **Create a bot
+with Telegram** only if `MANAGED_BOTS` and the outgoing bridge are enabled and a
+fresh bounded `getMe` identifies the configured bot and reports
+`can_manage_bots=True`. A timeout, unknown/false capability, wrong identity or
+bridge outage hides that option; a cached positive is not enough. Selecting
+Telegram creation checks capability again; if it is no longer confirmed, the
+manual button remains available. Older direct-entry shortcuts now open the same
+mode selection. Users may also paste a valid token directly in the private
+chat. The selected mode is persisted on the clone record; restoring an existing
+clone keeps its recorded mode. The controls are process-local and a delayed
+message edit may still arrive after a different choice is made.
 
 Telegram opens its own creation form and the user must confirm; this is not
 autonomous BotFather account creation. A suggested or typed username alone no
@@ -30,13 +33,21 @@ user, including a renamed bot. Videl sends its username (when valid) and numeric
 ID in private and requires an explicit one-use five-minute confirmation before
 retrieving a token. It then checks both the token prefix and Telegram's token
 validation result against the proposed bot ID before continuing through log
-channel verification and direct Nobara clone registration. There is no clone mode
-picker: new clones use Nobara; existing File Store clones retain their saved
-mode. Nobara runs in an isolated worker process, with eval and self-update
+channel verification and registration in the selected runtime mode. Nobara runs
+in an isolated worker process, with eval and self-update
 commands disabled. The standalone primary Group Management and Music workers
 remain retired; Nobara's group modules run inside Nobara clones. Explicit unknown
 legacy mode records remain preserved and are not relabeled or started. If the update or confirmation is
 missing or uncertain, manual token setup remains available.
+
+Clone startup failures, unhandled File Store worker-handler exceptions, and
+Nobara errors routed through its Pyrogram/PTB error handlers emit a sanitized
+`#CloneFailed` event to the configured log channel and directly to all
+configured owner DMs, even when `OWNER_DM_EVENTS` is customized. Alerts include
+clone identity, selected mode, clone-owner ID and a safe diagnostic; raw
+exception text is withheld to avoid exposing credentials. This does not include
+errors caught and suppressed inside individual features, transport/library logs,
+or process output that bypasses those standard handlers.
 
 The managed link, candidate, timeout and retrieval-failure screens use controls
 bound to the active in-process managed attempt. Their Cancel and manual-token

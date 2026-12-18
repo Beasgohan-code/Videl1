@@ -130,7 +130,7 @@ LOG_CHANNEL = env_int("LOG_CHANNEL", 0)
 ERROR_MESSAGE = _bool("ERROR_MESSAGE", True)
 # Events that are ALSO sent to every owner in DM (the log channel always gets everything).
 OWNER_DM_EVENTS = set(os.environ.get(
-    "OWNER_DM_EVENTS", "BotStarted BotStopped CloneCreated CloneDeleted StarsPayment LowDisk AutoRestart"
+    "OWNER_DM_EVENTS", "BotStarted BotStopped CloneCreated CloneDeleted CloneFailed StarsPayment LowDisk AutoRestart"
 ).replace(",", " ").split())
 LOG_START_EVENTS = _bool("LOG_START_EVENTS", True)        # log returning users pressing /start
 START_LOG_COOLDOWN_MIN = env_int("START_LOG_COOLDOWN_MIN", 60)  # per user

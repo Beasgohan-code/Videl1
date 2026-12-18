@@ -60,6 +60,8 @@ def error(func):
 
 # Function to send error logs to the log channel
 async def log_error(client, error_message, update):
+    # The parent supervisor forwards this credential-free marker to Videl's owner logs/DMs.
+    print("VIDEL_CLONE_ERROR:HandledError", flush=True)
     log_text = f"**Error Occurred**\n**Error:** `{error_message}`\n"
 
     if isinstance(update, Message):  # If it's a message object

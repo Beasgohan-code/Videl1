@@ -12,6 +12,9 @@ from config import config
 async def error_handler(update: Update, context: CallbackContext) -> None:
     """Asynchronous error handler for PTB."""
     error = context.error  # Capture the raised error
+    if error is not None:
+        # The parent supervisor forwards this credential-free marker to owner logs/DMs.
+        print(f"VIDEL_CLONE_ERROR:{type(error).__name__}", flush=True)
     try:
         # Attempt to log details of the error
         raise error

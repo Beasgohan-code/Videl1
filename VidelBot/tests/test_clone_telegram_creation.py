@@ -30,6 +30,20 @@ def user_result(value=True, uid=123456):
     return at.User(id=uid, is_bot=True, first_name='Videl', username='VidelBot', can_manage_bots=value)
 
 
+def mode_callback(query, mode='nobara'):
+    state = create_bot._creation_state[query.from_user.id]
+    return FakeQuery(f"clone_setup_{state['creation_control_nonce']}_{mode}",
+                     uid=query.from_user.id, message=query.message)
+
+
+def choose_mode(query, mode='nobara', client=None):
+    return run(create_bot.creation_control_callback(client or FakeClient(), mode_callback(query, mode)))
+
+
+async def choose_mode_async(query, mode='nobara', client=None):
+    return await create_bot.creation_control_callback(client or FakeClient(), mode_callback(query, mode))
+
+
 def test_panel_command_opens_user_scoped_clone_hub(monkeypatch):
     captured = []
     async def send(client, chat_id, text, markup, **kw): captured.append((text, markup))
@@ -78,6 +92,10 @@ def test_create_button_offers_telegram_or_manual_and_opens_telegram(monkeypatch)
     async def edit(text=None, reply_markup=None, **kwargs): seen.update(text=text, kb=reply_markup)
     q.message.edit_text = edit
     run(create_bot.create_bot_callback(FakeClient(), q))
+    modes = buttons(seen['kb'])
+    assert modes[next(key for key in modes if key.endswith('_nobara'))].startswith('🛡️ Nobara')
+    assert modes[next(key for key in modes if key.endswith('_filestore'))].startswith('📁 File Store')
+    choose_mode(q, 'nobara')
     options = buttons(seen['kb'])
     telegram = next(key for key in options if key.endswith('_telegram'))
     manual = next(key for key in options if key.endswith('_manual'))
@@ -100,6 +118,7 @@ def test_unavailable_capability_still_offers_manual_token():
     async def edit(text=None, reply_markup=None, **kwargs): seen.update(text=text, kb=reply_markup)
     q.message.edit_text = edit
     run(create_bot.create_bot_callback(FakeClient(), q))
+    choose_mode(q, 'filestore')
     options = buttons(seen['kb'])
     assert not any(key.endswith('_telegram') for key in options)
     manual = next(key for key in options if key.endswith('_manual'))
@@ -202,8 +221,8 @@ def test_expired_callback_does_not_discard_displayed_choice():
     async def expired(*args, **kwargs): raise RuntimeError('expired callback')
     q.answer = expired
     run(create_bot.create_bot_callback(FakeClient(), q))
-    assert 'Choose how to connect' in q.message.text
-    assert create_bot._creation_state[5]['step'] == 'awaiting_token'
+    assert '𝗖𝗛𝗢𝗢𝗦𝗘' in q.message.text
+    assert create_bot._creation_state[5]['step'] == 'awaiting_mode'
 
 
 def test_late_prompt_failure_does_not_destroy_advanced_setup(monkeypatch):
@@ -245,6 +264,7 @@ def test_disabled_or_stale_telegram_option_retains_manual_path(monkeypatch):
         async def edit(text=None, reply_markup=None, **kwargs): seen.update(text=text, kb=reply_markup)
         q.message.edit_text = edit
         await create_bot.create_bot_callback(FakeClient(), q)
+        await choose_mode_async(q, 'nobara')
         options = buttons(seen['kb']); telegram = next(k for k in options if k.endswith('_telegram'))
         manual = next(k for k in options if k.endswith('_manual'))
         session.responses['GetMe'] = user_result(False)
@@ -263,6 +283,7 @@ def test_manual_choice_invalidates_old_buttons_and_keeps_private_input(monkeypat
         async def edit(text=None, reply_markup=None, **kwargs): seen.update(text=text, kb=reply_markup)
         first.message.edit_text = edit
         await create_bot.create_bot_callback(FakeClient(), first)
+        await choose_mode_async(first, 'nobara')
         options = buttons(seen['kb']); manual = next(k for k in options if k.endswith('_manual'))
         old_telegram = next(k for k in options if k.endswith('_telegram'))
         old_cancel = next(k for k in options if k.endswith('_cancel'))
@@ -287,9 +308,9 @@ def test_late_choice_edit_failure_does_not_discard_manual_choice(monkeypatch):
         first = FakeQuery('create_bot', uid=5); first.message.edit_text = blocked_edit
         task = asyncio.create_task(create_bot.create_bot_callback(FakeClient(), first)); await entered.wait()
         state = create_bot._creation_state[5]; nonce = state['creation_control_nonce']
-        manual = FakeQuery(f'clone_setup_{nonce}_manual', uid=5)
-        await create_bot.creation_control_callback(FakeClient(), manual)
+        mode_query = FakeQuery(f'clone_setup_{nonce}_nobara', uid=5)
+        await create_bot.creation_control_callback(FakeClient(), mode_query)
         release.set(); await task
-        assert create_bot._creation_state[5] is state and state['creation_control_stage'] == 'token'
-        assert 'Send your bot token' in manual.message.text
+        assert create_bot._creation_state[5] is state and state['creation_control_stage'] == 'choice'
+        assert state['data']['clone_profile'] == 'nobara'
     run(go())

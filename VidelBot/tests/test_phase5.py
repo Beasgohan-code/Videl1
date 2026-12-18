@@ -233,11 +233,17 @@ def test_create_bot_offers_one_tap_only_with_bot_management(monkeypatch):
     q.message.edit_text = edit_text
     use_botapi()  # GetMe → can_manage_bots=True
     run(create_bot.create_bot_callback(FakeClient(), q))
+    state = create_bot._creation_state[5]
+    choose_mode = FakeQuery(f"clone_setup_{state['creation_control_nonce']}_nobara", uid=5, message=q.message)
+    run(create_bot.creation_control_callback(FakeClient(), choose_mode))
     assert any(d.startswith("clone_setup_") and d.endswith("_telegram") for d in _kb_datas(seen["kb"]))
     from core.menus import cancel_cmd
     run(cancel_cmd(FakeClient(), FakeMsg("/cancel", uid=5)))
     use_botapi(responses={"GetMe": at.User(id=1, is_bot=True, first_name="V", can_manage_bots=False)})
     run(create_bot.create_bot_callback(FakeClient(), q))
+    state = create_bot._creation_state[5]
+    choose_mode = FakeQuery(f"clone_setup_{state['creation_control_nonce']}_nobara", uid=5, message=q.message)
+    run(create_bot.creation_control_callback(FakeClient(), choose_mode))
     assert not any(d.startswith("clone_setup_") and d.endswith("_telegram") for d in _kb_datas(seen["kb"]))
 
 

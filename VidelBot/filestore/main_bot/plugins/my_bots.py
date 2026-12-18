@@ -24,7 +24,10 @@ async def _clone_log(client, tag: str, user, bot: dict, extra: str = ""):
                 f"<b>🤖 Clone bot:</b> @{bot.get('bot_username', 'unknown')} (<code>{bot.get('_id')}</code>)")
         if extra:
             body += f"\n{extra}"
-        await botlog.event(tag, body, client=client)
+        # Clone start failures are actionable and must reach configured owners even when
+        # LOG_CHANNEL is configured or OWNER_DM_EVENTS was customized.
+        await botlog.event(tag, body, client=client,
+                           dm=True if tag == "CloneFailed" else None)
     except Exception:
         log.warning("Clone event logging failed.")
 main_db = MainDB()
@@ -369,7 +372,6 @@ async def toggle_bot_callback(client: Client, query: CallbackQuery):
         except Exception:
             # Client/Telegram errors may contain credentials; do not echo them.
             log.error("Failed to start clone %s.", bot_id)
-            await _clone_log(client, "CloneFailed", query.from_user, bot, "<b>❌ Start could not be confirmed.</b>")
             from core.ui import smart_edit
             return await smart_edit(query.message,
                                     "<b>⚠️ Start could not be confirmed.</b>\n\n"

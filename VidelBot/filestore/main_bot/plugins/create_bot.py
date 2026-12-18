@@ -39,6 +39,7 @@ CHANNEL_STEPS = ("awaiting_channel", "awaiting_new_log_channel", "awaiting_fsub_
 # A nonce is scoped to both this in-process wizard and its displayed stage.
 # Delayed or older screens must not cancel a newer stage or an unrelated flow.
 _CREATION_STAGE_STEPS = {
+    "mode": ("awaiting_mode",),
     "choice": ("awaiting_token", "verifying_token"),
     "token": ("awaiting_token", "verifying_token"),
     "channel": ("awaiting_channel", "verifying_channel"),
@@ -157,7 +158,9 @@ async def accept_token(client: Client, user_id: int, token: str, status_msg, man
         for key in ("restore_deleted", "restore_expected_token"):
             data.pop(key, None)
         data["managed"] = bool(managed)
-        data["clone_profile"] = existing.get("clone_profile", "filestore") if existing else "nobara"
+        # Restores keep their saved runtime; new registrations use the mode selected in the wizard.
+        data["clone_profile"] = (existing.get("clone_profile", "filestore") if existing
+                                 else data.get("clone_profile", "nobara"))
         if existing:
             data["restore_deleted"] = True
             data["restore_expected_token"] = existing["bot_token_encrypted"]
@@ -387,44 +390,40 @@ async def _begin_creation(client: Client, query: CallbackQuery, *, manual: bool 
                 return await query.answer(f"⏳ Please wait {int(BOT_CREATION_COOLDOWN - elapsed)}s before creating another bot.", show_alert=True)
 
         if manual:
+            state["data"]["clone_profile"] = "nobara"
             state["step"] = "awaiting_token"
             render_nonce = _stage_nonce(state, "token")
             return await _show_manual_token_prompt(query, state)
 
-        from filestore.main_bot.plugins import managed_bots
-        enabled = await managed_bots.available()
-        if not await current(): return
-        state["step"] = "awaiting_token"
-        nonce = _stage_nonce(state, "choice")
+        state["step"] = "awaiting_mode"
+        nonce = _stage_nonce(state, "mode")
         render_nonce = nonce
         from core import rich
         from core.ui import styled_button
-        kb = []
-        if enabled:
-            kb.append([styled_button("🤖 Create a bot with Telegram", style="success",
-                                     callback_data=f"clone_setup_{nonce}_telegram")])
-        kb.append([styled_button("🔑 Paste a token", style="primary",
-                                 callback_data=f"clone_setup_{nonce}_manual")])
-        kb.extend(_creation_cancel_kb(state, "choice").inline_keyboard)
-        doc = (rich.Doc("🤖", "Create your bot", "Step 1 · choose a secure connection method")
-               .status("info", "Choose how to connect")
-               .status("success" if enabled else "warning", "Telegram creation",
-                       "Available · you will confirm the bot details" if enabled else "Temporarily unavailable · token setup still works")
-               .h("🔑", "Use a token").text("Paste a BotFather token in this private chat. It will be stored encrypted.")
-               .footer("Never share your bot token in a group or with another person."))
-        await rich.edit(query.message, doc, reply_markup=InlineKeyboardMarkup(kb))
+        kb = InlineKeyboardMarkup([
+            [styled_button("🛡️ Nobara · group management", style="primary",
+                           callback_data=f"clone_setup_{nonce}_nobara")],
+            [styled_button("📁 File Store · file sharing", style="success",
+                           callback_data=f"clone_setup_{nonce}_filestore")],
+            *_creation_cancel_kb(state, "mode").inline_keyboard,
+        ])
+        doc = (rich.Doc("🤖", "Choose your clone mode", "Step 1 · select what your bot will do")
+               .status("info", "Nobara", "Group management and moderation features")
+               .status("success", "File Store", "File storage, sharing links, and delivery")
+               .footer("This choice is saved with the clone. Restoring a saved clone keeps its original mode."))
+        await rich.edit(query.message, doc, reply_markup=kb)
         try:
             await query.answer()
         except Exception:
             pass  # an expired callback must not invalidate the displayed choice
         return
     except asyncio.CancelledError:
-        if (_creation_state.get(user_id) is state and state.get("step") in ("starting", "awaiting_token")
+        if (_creation_state.get(user_id) is state and state.get("step") in ("starting", "awaiting_mode", "awaiting_token")
                 and (render_nonce is None or state.get("creation_control_nonce") == render_nonce)):
             _creation_state.pop(user_id, None)
         raise
     except Exception:
-        if (_creation_state.get(user_id) is state and state.get("step") in ("starting", "awaiting_token")
+        if (_creation_state.get(user_id) is state and state.get("step") in ("starting", "awaiting_mode", "awaiting_token")
                 and (render_nonce is None or state.get("creation_control_nonce") == render_nonce)):
             _creation_state.pop(user_id, None)
         log.warning("Clone creation setup could not be confirmed.")
@@ -455,11 +454,44 @@ async def _show_manual_token_prompt(query, state):
         pass
 
 
+async def _show_connection_choice(client, query, state):
+    """After choosing a runtime, let the user choose Telegram creation or token entry."""
+    user_id = query.from_user.id
+    if _creation_state.get(user_id) is not state or state.get("step") != "awaiting_token":
+        return await query.answer("Setup changed. Open /clone again.", show_alert=True)
+    from filestore.main_bot.plugins import managed_bots
+    enabled = await managed_bots.available()
+    if _creation_state.get(user_id) is not state or state.get("step") != "awaiting_token":
+        return await query.answer("Setup changed. Open /clone again.", show_alert=True)
+    nonce = _stage_nonce(state, "choice")
+    from core import rich
+    from core.ui import styled_button
+    kb = []
+    if enabled:
+        kb.append([styled_button("🤖 Create a bot with Telegram", style="success",
+                                 callback_data=f"clone_setup_{nonce}_telegram")])
+    kb.append([styled_button("🔑 Paste a token", style="primary",
+                             callback_data=f"clone_setup_{nonce}_manual")])
+    kb.extend(_creation_cancel_kb(state, "choice").inline_keyboard)
+    mode = "Nobara" if state.get("data", {}).get("clone_profile") == "nobara" else "File Store"
+    doc = (rich.Doc("🤖", f"Create your {mode} bot", "Step 2 · choose a secure connection method")
+           .status("info", f"Selected mode: {mode}")
+           .status("success" if enabled else "warning", "Telegram creation",
+                   "Available · you will confirm the bot details" if enabled else "Temporarily unavailable · token setup still works")
+           .h("🔑", "Use a token").text("Paste a BotFather token in this private chat. It will be stored encrypted.")
+           .footer("Never share your bot token in a group or with another person."))
+    await rich.edit(query.message, doc, reply_markup=InlineKeyboardMarkup(kb))
+    try:
+        await query.answer()
+    except Exception:
+        pass
+
+
 # =============================================================================
 # CALLBACK: Cancel creation
 # =============================================================================
 
-@Client.on_callback_query(filters.regex(r"^clone_setup_[A-Za-z0-9_-]+_(?:cancel|telegram|manual)$"))
+@Client.on_callback_query(filters.regex(r"^clone_setup_[A-Za-z0-9_-]+_(?:cancel|telegram|manual|nobara|filestore)$"))
 async def creation_control_callback(client: Client, query: CallbackQuery):
     user = getattr(query, "from_user", None)
     chat = getattr(getattr(query, "message", None), "chat", None)
@@ -470,10 +502,16 @@ async def creation_control_callback(client: Client, query: CallbackQuery):
     nonce, sep, action = payload.rpartition("_")
     state = _creation_state.get(user.id)
     stage = (state or {}).get("creation_control_stage")
-    if (not sep or not nonce or action not in ("cancel", "telegram", "manual") or not state
+    if (not sep or not nonce or action not in ("cancel", "telegram", "manual", "nobara", "filestore") or not state
             or state.get("creation_control_nonce") != nonce
             or state.get("step") not in _CREATION_STAGE_STEPS.get(stage, ())):
         return await query.answer("This setup screen has expired. Use the current screen or /clone.", show_alert=True)
+    if action in ("nobara", "filestore"):
+        if stage != "mode" or state.get("step") != "awaiting_mode":
+            return await query.answer("Choose a mode from the current setup screen.", show_alert=True)
+        state.setdefault("data", {})["clone_profile"] = action
+        state["step"] = "awaiting_token"
+        return await _show_connection_choice(client, query, state)
     if action == "manual":
         if stage != "choice" or state.get("step") != "awaiting_token":
             return await query.answer("This setup step is already being processed.", show_alert=True)
