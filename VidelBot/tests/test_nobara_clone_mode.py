@@ -101,9 +101,11 @@ def test_manager_sticker_emoji_matcher_does_not_depend_on_pyrogram_emoji_module(
     assert matches == ["👀", "👨🏽‍💻", "🇮🇳", "1️⃣"]
 
 
-def test_manager_lyricsgenius_constructor_does_not_use_removed_verbose_option():
+def test_manager_lyricsgenius_constructor_is_compatible_and_optional(caplog):
     import ast
+    import logging
     from pathlib import Path
+    from types import SimpleNamespace
 
     source = Path(__file__).resolve().parents[1] / "nobara_worker" / "Nobara" / "modules" / "mics.py"
     tree = ast.parse(source.read_text(encoding="utf-8"), filename=str(source))
@@ -113,6 +115,24 @@ def test_manager_lyricsgenius_constructor_does_not_use_removed_verbose_option():
     assert len(calls) == 1
     assert {keyword.arg for keyword in calls[0].keywords} == {"remove_section_headers"}
     assert calls[0].keywords[0].value.value is True
+
+    initializer = next(node for node in tree.body
+                       if isinstance(node, ast.FunctionDef) and node.name == "_create_genius_client")
+    namespace = {
+        "lyricsgenius": SimpleNamespace(Genius=lambda *_args, **_kwargs: object()),
+        "logger": logging.getLogger("test.manager.lyricsgenius"),
+    }
+    exec(compile(ast.Module(body=[initializer], type_ignores=[]), str(source), "exec"), namespace)
+    create_client = namespace["_create_genius_client"]
+    assert create_client("") is None
+
+    def invalid_token(*_args, **_kwargs):
+        raise TypeError("Invalid token")
+
+    namespace["lyricsgenius"].Genius = invalid_token
+    with caplog.at_level(logging.WARNING, logger="test.manager.lyricsgenius"):
+        assert create_client("bad-token") is None
+    assert "Invalid token" not in caplog.text and "bad-token" not in caplog.text
 
 
 def test_manager_chat_permission_constants_use_supported_pyrogram_fields():

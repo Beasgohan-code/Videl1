@@ -4,15 +4,31 @@ from pyrogram.types import Message
 from Nobara import app
 from config import config
 import requests
+import logging
+
+logger = logging.getLogger(__name__)
+LYRICS_UNAVAILABLE = "Lyrics lookup is unavailable; ask the bot owner to configure the Genius token."
 
 
-genius = lyricsgenius.Genius(
-    config.LYRICS_GENIUS_TOKEN,
-    remove_section_headers=True,
-)
+def _create_genius_client(token):
+    """Treat the optional Genius integration as unavailable, not startup-fatal."""
+    if not isinstance(token, str) or not token.strip():
+        return None
+    try:
+        return lyricsgenius.Genius(token.strip(), remove_section_headers=True)
+    except Exception as exc:
+        # Never log the token or the exception text: library errors can include
+        # request/config details. The exception class is enough for diagnosis.
+        logger.warning("Lyrics Genius integration disabled (%s).", type(exc).__name__)
+        return None
+
+
+genius = _create_genius_client(config.LYRICS_GENIUS_TOKEN)
 
 def fetch_lyrics(song_name):
     """Fetch lyrics for a song using the Genius API."""
+    if genius is None:
+        return LYRICS_UNAVAILABLE
     try:
         song = genius.search_song(song_name)
         if song:
@@ -24,6 +40,8 @@ def fetch_lyrics(song_name):
 
 def fetch_song_info(song_name):
     """Fetch song information and image from Genius API."""
+    if genius is None:
+        return {"error": LYRICS_UNAVAILABLE}
     try:
         song = genius.search_song(song_name)
         if song:
@@ -69,6 +87,13 @@ async def send_lyrics(client : Client , message : Message):
     x = await message.reply_text("𝖥𝖾𝗍𝖼𝗁𝗂𝗇𝗀 𝗅𝗒𝗋𝗂𝖼𝗌... 𝖯𝗅𝖾𝖺𝗌𝖾 𝗐𝖺𝗂𝗍.")
 
     song_info = fetch_song_info(song_name)
+    if not song_info:
+        await x.edit_text("Sorry, I couldn't find that song.")
+        return
+    if "error" in song_info:
+        await x.edit_text(song_info["error"])
+        return
+
     lyrics = fetch_lyrics(song_name)
     if len(lyrics) > 4096:
         for chunk in [lyrics[i:i + 4096] for i in range(0, len(lyrics), 4096)]:
