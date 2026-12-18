@@ -67,6 +67,35 @@ def test_manager_runtime_regex_patterns_compile_under_current_python():
     assert not failures, "Invalid Manager regex patterns:\n" + "\n".join(failures)
 
 
+def test_manager_chat_permission_constants_use_supported_pyrogram_fields():
+    import ast
+    import inspect
+    from pathlib import Path
+    from pyrogram.types import ChatPermissions
+
+    source = Path(__file__).resolve().parents[1] / "nobara_worker" / "Nobara" / "helper" / "user.py"
+    tree = ast.parse(source.read_text(encoding="utf-8"), filename=str(source))
+    accepted = set(inspect.signature(ChatPermissions).parameters)
+    instances = {}
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call) or not isinstance(node.func, ast.Name):
+            continue
+        if node.func.id != "ChatPermissions":
+            continue
+        invalid = {kw.arg for kw in node.keywords if kw.arg not in accepted}
+        assert not invalid, f"Unsupported ChatPermissions arguments at {node.lineno}: {sorted(invalid)}"
+        values = {kw.arg: ast.literal_eval(kw.value) for kw in node.keywords}
+        # Construct each declaration using the runtime's actual Pyrogram type.
+        ChatPermissions(**values)
+        for parent in ast.walk(tree):
+            if (isinstance(parent, ast.Assign) and parent.value is node
+                    and len(parent.targets) == 1 and isinstance(parent.targets[0], ast.Name)):
+                instances[parent.targets[0].id] = values
+    assert "all_perms" not in instances.get("MUTE", {})
+    assert instances["MUTE"]["can_send_messages"] is False
+    assert instances["UNMUTE"]["can_send_messages"] is True
+
+
 def test_nobara_process_runtime_is_clone_scoped_and_disables_unsafe_admin_modules():
     from pathlib import Path
 

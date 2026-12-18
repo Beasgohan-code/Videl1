@@ -139,36 +139,46 @@ async def resolve_user_for_afk(client: app, message: Message):  # type: ignore
     except PeerIdInvalid:
         return None
 
-MUTE = ChatPermissions(all_perms=False)
-UNMUTE = ChatPermissions(
-    can_send_messages = True ,
-    can_send_media_messages = True ,
-    can_add_web_page_previews = True ,
-    can_send_audios = True ,
-    can_send_docs = True ,
-    can_send_games = True ,
-    can_send_gifs = True ,
-    can_send_inline = True ,
-    can_send_photos = True ,
-    can_send_stickers = True ,
-    can_send_videos = True ,
-    can_send_voices = True
-)
-RESTRICT = ChatPermissions(
-    can_send_messages = True ,
-    can_send_media_messages = False ,
-    can_add_web_page_previews = False ,
-    can_send_audios = False ,
-    can_send_docs = False ,
-    can_send_games = False ,
-    can_send_gifs = False ,
-    can_send_inline = True ,
-    can_send_photos = True ,
-    can_send_stickers = True ,
-    can_send_videos = False ,
-    can_send_voices = False
+# Explicit modern Pyrogram permission flags. Older code used PTB-style
+# `all_perms` and legacy aliases that Pyrogram rejects during module import.
+MUTE = ChatPermissions(
+    can_send_messages=False,
+    can_send_audios=False,
+    can_send_documents=False,
+    can_send_photos=False,
+    can_send_videos=False,
+    can_send_video_notes=False,
+    can_send_voice_notes=False,
+    can_send_polls=False,
+    can_send_other_messages=False,
+    can_add_web_page_previews=False,
+    can_react_to_messages=False,
 )
 
+UNMUTE = ChatPermissions(
+    can_send_messages=True,
+    can_send_audios=True,
+    can_send_documents=True,
+    can_send_photos=True,
+    can_send_videos=True,
+    can_send_video_notes=True,
+    can_send_voice_notes=True,
+    can_send_polls=True,
+    can_send_other_messages=True,
+    can_add_web_page_previews=True,
+)
+
+RESTRICT = ChatPermissions(
+    can_send_messages=True,
+    can_send_audios=False,
+    can_send_documents=False,
+    can_send_photos=True,
+    can_send_videos=False,
+    can_send_video_notes=False,
+    can_send_voice_notes=False,
+    can_send_other_messages=True,
+    can_add_web_page_previews=False,
+)
 
 async def update_admin_cache(chat_id: int, context: ContextTypes.DEFAULT_TYPE):
 
@@ -250,45 +260,38 @@ async def has_admin_right(update: Update, context: ContextTypes.DEFAULT_TYPE, us
 
 # Define permissions for night mode
 NIGHT_MODE_PERMISSIONS = ChatPermissions(
-    can_send_messages = True ,
-    can_send_media_messages = False,
-    can_send_polls = False,
-    can_add_web_page_previews = False ,
-    can_change_info = False,
-    can_invite_users = False,
-    can_pin_messages = False,
-    can_manage_topics = False,
-    can_send_audios = False,
-    can_send_docs = False,
-    can_send_games = False,
-    can_send_gifs = False,
-    can_send_inline = False,
-    can_send_photos = False,
-    can_send_plain = False,
-    can_send_roundvideos =False ,
-    can_send_stickers = False,
-    can_send_videos = False,
-    can_send_voices = False
+    can_send_messages=True,
+    can_send_audios=False,
+    can_send_documents=False,
+    can_send_photos=False,
+    can_send_videos=False,
+    can_send_video_notes=False,
+    can_send_voice_notes=False,
+    can_send_polls=False,
+    can_send_other_messages=False,
+    can_add_web_page_previews=False,
+    can_react_to_messages=False,
+    can_change_info=False,
+    can_invite_users=False,
+    can_pin_messages=False,
+    can_manage_topics=False,
+    can_manage_linked_peers=False,
 )
 
 DEFAULT_PERMISSIONS = ChatPermissions(
-    can_send_messages = True ,
-    can_send_media_messages = True,
-    can_send_polls = True,
-    can_add_web_page_previews = True ,
-    can_change_info = False,
-    can_invite_users = True,
-    can_pin_messages = False,
-    can_manage_topics = False,
-    can_send_audios = True,
-    can_send_docs = True,
-    can_send_games = True,
-    can_send_gifs = True,
-    can_send_inline = True,
-    can_send_photos = True,
-    can_send_plain = True,
-    can_send_roundvideos =True ,
-    can_send_stickers = True,
-    can_send_videos = True,
-    can_send_voices = True
+    can_send_messages=True,
+    can_send_audios=True,
+    can_send_documents=True,
+    can_send_photos=True,
+    can_send_videos=True,
+    can_send_video_notes=True,
+    can_send_voice_notes=True,
+    can_send_polls=True,
+    can_send_other_messages=True,
+    can_add_web_page_previews=True,
+    can_invite_users=True,
+    can_change_info=False,
+    can_pin_messages=False,
+    can_manage_topics=False,
+    can_manage_linked_peers=False,
 )
