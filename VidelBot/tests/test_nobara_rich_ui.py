@@ -23,43 +23,12 @@ def _load_pagination_function(module_names):
     )
     namespace = {
         "LOADED_MODULES": {name: "" for name in module_names},
-        "HELP_CATEGORIES": _RICH_UI.HELP_CATEGORIES,
-        "filter_modules_by_category": _RICH_UI.filter_modules_by_category,
         "InlineKeyboardMarkup": InlineKeyboardMarkup,
         "colored_button": _RICH_UI.colored_button,
     }
     isolated = ast.Module(body=[function], type_ignores=[])
     exec(compile(isolated, "Manager pagination test", "exec"), namespace)
     return namespace["get_paginated_buttons"]
-
-
-def test_help_categories_resolve_stylized_module_names_and_cover_other_modules():
-    labels = [
-        "𝖠𝖽𝗆𝗂𝗇",
-        "𝖠𝗇𝗂𝗆𝖾 𝖲𝖼𝗁𝖾𝖽𝗎𝗅𝖾",
-        "𝖣𝗈𝗐𝗇𝗅𝗈𝖺𝖽𝖾𝗋",
-        "𝖠𝗅𝗂𝗏𝖾",
-        "𝖥𝗂𝗅𝗍𝖾𝗋𝗌",
-        "𝖦𝗋𝖾𝖾𝗍𝗂𝗇𝗀𝗌",
-        "𝖩𝗈𝗂𝗇 𝖱𝖾𝗊𝗎𝖾𝗌𝗍",
-        "𝖱𝖾𝗏𝖾𝗋𝗌𝖾 𝖲𝖾𝖺𝗋𝖼𝗁",
-        "𝖲𝗍𝗂𝖼𝗄𝖾𝗋𝗌",
-        "𝖳𝖺𝗀 𝖠𝗅𝗅",
-        "𝖶𝗋𝗂𝗍𝖾",
-        "𝖲𝗎𝗋𝗉𝗋𝗂𝗌𝖾 𝖬𝗈𝖽𝗎𝗅𝖾",
-    ]
-
-    assert _RICH_UI.filter_modules_by_category(labels, "moderation") == sorted(
-        [labels[0], labels[4], labels[5], labels[6]]
-    )
-    assert _RICH_UI.filter_modules_by_category(labels, "entertainment") == [labels[1]]
-    assert _RICH_UI.filter_modules_by_category(labels, "media") == sorted(
-        [labels[2], labels[7], labels[8], labels[10]]
-    )
-    assert _RICH_UI.filter_modules_by_category(labels, "utilities") == [labels[3]]
-    assert _RICH_UI.filter_modules_by_category(labels, "group") == [labels[9]]
-    assert _RICH_UI.filter_modules_by_category(labels, "other") == [labels[11]]
-    assert _RICH_UI.filter_modules_by_category(labels, "all") == sorted(labels)
 
 
 def test_bot_display_name_prefers_clone_identity_and_has_fallbacks():

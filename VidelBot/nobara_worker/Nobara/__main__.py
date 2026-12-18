@@ -6,9 +6,8 @@ import html
 from pyrogram import idle, filters , Client
 from pyrogram.types import InlineKeyboardMarkup, CallbackQuery, Message
 from Nobara.helper.rich_ui import (
-    HELP_CATEGORIES, bot_display_name, colored_button, edit_rich,
-    filter_module_names, filter_modules_by_category, help_html, parse_help_query,
-    reply_rich, rich_image, rich_screen, small_caps,
+    bot_display_name, colored_button, edit_rich, filter_module_names, help_html,
+    parse_help_query, reply_rich, rich_image, rich_screen, small_caps,
 )
 from Nobara import app, log, telebot, BACKUP_FILE_JSON, ptb, scheduler
 from config import config
@@ -51,7 +50,7 @@ def load_all_modules():
     log.info(f"Loaded {len(LOADED_MODULES)} modules: {', '.join(sorted(LOADED_MODULES.keys()))}")
 
 # Module library paging and search navigation.
-def get_paginated_buttons(page=1, items_per_page=15, modules=None, category="all"):
+def get_paginated_buttons(page=1, items_per_page=15, modules=None):
     all_modules = sorted(LOADED_MODULES.keys())
     module_indexes = {name: index for index, name in enumerate(all_modules)}
     visible_modules = all_modules if modules is None else list(modules)
@@ -70,19 +69,6 @@ def get_paginated_buttons(page=1, items_per_page=15, modules=None, category="all
         for name in current_modules
     ]
     button_rows = [buttons[i:i + 3] for i in range(0, len(buttons), 3)]
-    category_buttons = [
-        colored_button(
-            label,
-            callback_data=f"help_category_{key}",
-            style="success" if key == category else "primary",
-        )
-        for key, label in HELP_CATEGORIES.items()
-        if key == "all" or filter_modules_by_category(all_modules, key)
-    ]
-    button_rows.extend(
-        category_buttons[index:index + 3]
-        for index in range(0, len(category_buttons), 3)
-    )
 
     if total_pages > 1:
         if page == 1:
@@ -172,7 +158,6 @@ def module_library_screen(prefixes):
     body = (
         rich_image(config.HELP_IMG_URL)
         + "<p>Choose a module below to see its guide and available commands.</p>"
-        "<p>Filter modules by category or search by keyword.</p>"
         f"<p><b>Available prefixes:</b> <code>{help_html(prefixes)}</code></p>"
     )
     return rich_screen(
@@ -182,14 +167,10 @@ def module_library_screen(prefixes):
     )
 
 
-def remember_module_search(chat_id, query, results, limit=128, *, category=None):
-    """Keep per-chat search/category navigation bounded for long-lived workers."""
+def remember_module_search(chat_id, query, results, limit=128):
+    """Keep per-chat search navigation bounded for long-lived clone workers."""
     MODULE_SEARCH_RESULTS.pop(chat_id, None)
-    MODULE_SEARCH_RESULTS[chat_id] = {
-        "query": query,
-        "modules": results,
-        "category": category,
-    }
+    MODULE_SEARCH_RESULTS[chat_id] = {"query": query, "modules": results}
     while len(MODULE_SEARCH_RESULTS) > limit:
         MODULE_SEARCH_RESULTS.pop(next(iter(MODULE_SEARCH_RESULTS)))
 
@@ -204,19 +185,6 @@ def module_search_screen(query, results):
         f"{bot_display_name(app)} · Search results", body,
         note=f"{len(results)} matching modules found.",
         quote="Search looks through module names and help descriptions.",
-    )
-
-
-def module_category_screen(category, modules):
-    label = HELP_CATEGORIES.get(category, "Other")
-    body = (
-        f"<p>Browsing the <b>{html.escape(label)}</b> category.</p>"
-        "<p>Tap a module to open its guide, or choose another category below.</p>"
-    )
-    return rich_screen(
-        f"{bot_display_name(app)} · {label}", body,
-        note=f"{len(modules)} modules in this category.",
-        quote="Search by keyword or switch categories any time.",
     )
 
 
@@ -319,30 +287,6 @@ async def handle_help_callback(client, query: CallbackQuery):
 
 
 # Callback query handler for pagination
-@app.on_callback_query(filters.regex(r"^help_category_[a-z_]+$"))
-async def handle_help_category_callback(client, query: CallbackQuery):
-    category = query.data.removeprefix("help_category_")
-    if category not in HELP_CATEGORIES:
-        await query.answer(small_caps("Unknown help category."), show_alert=True)
-        return
-    modules = filter_modules_by_category(LOADED_MODULES.keys(), category)
-    remember_module_search(
-        query.message.chat.id,
-        "" if category == "all" else None,
-        modules,
-        category=category,
-    )
-    if category == "all":
-        rich_html, fallback_html = module_library_screen(" ".join(config.COMMAND_PREFIXES))
-    else:
-        rich_html, fallback_html = module_category_screen(category, modules)
-    await edit_rich(
-        query.message, rich_html, fallback_html,
-        reply_markup=get_paginated_buttons(modules=modules, category=category),
-    )
-    await query.answer()
-
-
 @app.on_callback_query(filters.regex(r"^area_\d+$"))
 async def handle_pagination_callback(client, query: CallbackQuery):
     try:
@@ -350,15 +294,11 @@ async def handle_pagination_callback(client, query: CallbackQuery):
         rich_html, fallback_html = module_library_screen(" ".join(config.COMMAND_PREFIXES))
         search = MODULE_SEARCH_RESULTS.get(query.message.chat.id)
         modules = search["modules"] if search is not None else None
-        category = (search.get("category") or "all") if search is not None else "all"
         if search is not None:
-            if category and category != "all":
-                rich_html, fallback_html = module_category_screen(category, modules)
-            elif search.get("query"):
-                rich_html, fallback_html = module_search_screen(search["query"], modules)
+            rich_html, fallback_html = module_search_screen(search["query"], modules)
         await edit_rich(
             query.message, rich_html, fallback_html,
-            reply_markup=get_paginated_buttons(page, modules=modules, category=category),
+            reply_markup=get_paginated_buttons(page, modules=modules),
         )
     except Exception:
         await query.answer(small_caps("Error occurred while navigating pages. Please try again."))
