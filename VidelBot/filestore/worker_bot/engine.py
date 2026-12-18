@@ -202,7 +202,18 @@ class WorkerEngine:
             lines.append("No local runtime log file was available for this worker type.")
 
         text = "\n".join(lines)
-        secrets = [str(bot_doc.get("owner_id", ""))]
+        # IDs are identifiers, not secrets, but owner/channel IDs should never
+        # escape in a public paste. Redact exact numeric tokens even when a
+        # synthetic/test deployment uses a short ID (secret-value checks below
+        # deliberately ignore short strings to avoid mangling ordinary logs).
+        for label, identifier in (("owner", bot_doc.get("owner_id")),
+                                  ("log channel", bot_doc.get("log_channel_id"))):
+            if isinstance(identifier, int) or (isinstance(identifier, str) and identifier.isdigit()):
+                value = str(identifier)
+                if value:
+                    text = re.sub(rf"(?<!\d){re.escape(value)}(?!\d)",
+                                  f"[redacted {label} id]", text)
+        secrets = []
         try:
             encrypted = bot_doc.get("bot_token_encrypted")
             if isinstance(encrypted, str):

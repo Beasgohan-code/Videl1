@@ -138,6 +138,19 @@ def test_failure_excerpt_hides_owner_ids_and_rebrands_runtime_name():
     assert "6265999542" not in text
 
 
+def test_failure_excerpt_redacts_short_owner_and_log_channel_ids():
+    from filestore.worker_bot.engine import WorkerEngine
+
+    text = WorkerEngine()._sanitized_failure_logs(
+        {"_id": 987654, "owner_id": 123, "log_channel_id": -100456,
+         "clone_profile": "nobara"},
+        "Runtime reported IDs 123 and -100456; adjacent values 9123 and -1004567 stay intact.",
+    )
+    assert "[redacted owner id]" in text
+    assert "[redacted log channel id]" in text
+    assert "9123" in text and "-1004567" in text
+
+
 def test_clone_failed_log_is_always_sent_to_owner_dms(monkeypatch):
 
     captured = []
