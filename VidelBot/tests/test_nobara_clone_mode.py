@@ -67,6 +67,40 @@ def test_manager_runtime_regex_patterns_compile_under_current_python():
     assert not failures, "Invalid Manager regex patterns:\n" + "\n".join(failures)
 
 
+def test_manager_pyrogram_root_imports_exist_in_installed_runtime():
+    import ast
+    from pathlib import Path
+    import pyrogram
+
+    root = Path(__file__).resolve().parents[1] / "nobara_worker" / "Nobara"
+    missing = []
+    for source in root.rglob("*.py"):
+        tree = ast.parse(source.read_text(encoding="utf-8"), filename=str(source))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.ImportFrom) and node.module == "pyrogram":
+                missing.extend(
+                    f"{source}:{node.lineno}: pyrogram.{alias.name}"
+                    for alias in node.names
+                    if alias.name != "*" and not hasattr(pyrogram, alias.name)
+                )
+    assert not missing, "Unavailable Pyrogram root imports:\n" + "\n".join(missing)
+
+
+def test_manager_sticker_emoji_matcher_does_not_depend_on_pyrogram_emoji_module():
+    import ast
+    import re
+    from pathlib import Path
+
+    source = Path(__file__).resolve().parents[1] / "nobara_worker" / "Nobara" / "modules" / "sticker.py"
+    tree = ast.parse(source.read_text(encoding="utf-8"), filename=str(source))
+    function = next(node for node in tree.body
+                    if isinstance(node, ast.FunctionDef) and node.name == "get_emoji_regex")
+    namespace = {"re": re}
+    exec(compile(ast.Module(body=[function], type_ignores=[]), str(source), "exec"), namespace)
+    matches = namespace["get_emoji_regex"]().findall("👀 👨🏽‍💻 🇮🇳 1️⃣")
+    assert matches == ["👀", "👨🏽‍💻", "🇮🇳", "1️⃣"]
+
+
 def test_manager_chat_permission_constants_use_supported_pyrogram_fields():
     import ast
     import inspect

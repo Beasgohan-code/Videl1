@@ -2,7 +2,7 @@ from html import escape
 from secrets import choice
 from typing import List
 from Nobara.helper.welcome_helper import *
-from pyrogram import emoji, enums, filters , Client
+from pyrogram import enums, filters, Client
 from pyrogram.errors import ChannelPrivate, ChatAdminRequired, RPCError
 from pyrogram.types import Message, User
 from Nobara import app
@@ -300,7 +300,7 @@ async def member_has_left(c: Client, m: Message):
         teks = tek
 
     if not teks:  # Just in case
-        teks = f"Thanks for being part of this group {user.mention}. But I don't like your arrogance and leaving the group {emoji.EYES}"
+        teks = f"Thanks for being part of this group {user.mention}. But I don't like your arrogance and leaving the group 👀"
 
     ifff = db.get_current_cleangoodbye_id()
     iii = db.get_current_cleangoodbye_settings()

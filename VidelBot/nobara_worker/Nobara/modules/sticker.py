@@ -5,7 +5,7 @@ import shutil
 import tempfile
 import uuid
 from PIL import Image
-from pyrogram import Client, emoji, enums, filters
+from pyrogram import Client, enums, filters
 from pyrogram.errors import BadRequest, PeerIdInvalid, StickersetInvalid
 from pyrogram.file_id import FileId
 from pyrogram.raw.functions.messages import GetStickerSet, SendMedia
@@ -37,14 +37,14 @@ from moviepy.video.VideoClip import TextClip
 from moviepy.video.compositing.CompositeVideoClip import CompositeVideoClip
 
 def get_emoji_regex():
-    e_list = [
-        getattr(emoji, e).encode("unicode-escape").decode("ASCII")
-        for e in dir(emoji)
-        if not e.startswith("_")
-    ]
-    e_sort = sorted([x for x in e_list if not x.startswith("*")], reverse=True)
-    pattern_ = f"({'|'.join(e_sort)})"
-    return re.compile(pattern_)
+    """Match common Unicode emoji sequences without relying on Pyrogram internals."""
+    base = r"[\U0001F000-\U0001F1E5\U0001F200-\U0001FAFF\u2600-\u27BF]"
+    modifier = r"[\U0001F3FB-\U0001F3FF]?"
+    variation = r"[\uFE0E\uFE0F]?"
+    sequence = rf"{base}{variation}{modifier}(?:\u200D{base}{variation}{modifier})*"
+    flag = r"[\U0001F1E6-\U0001F1FF]{2}"
+    keycap = r"[#*0-9]\uFE0F?\u20E3"
+    return re.compile(rf"(?:{flag}|{keycap}|{sequence})")
 
 
 EMOJI_PATTERN = get_emoji_regex()
