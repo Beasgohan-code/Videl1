@@ -42,11 +42,13 @@ main_db = MainDB()
 class _ManagerWorkerProcess:
     """Supervise one Manager bot in a dedicated subprocess and data directory."""
 
-    def __init__(self, bot_id: int, process, identity, output_task):
+    def __init__(self, bot_id: int, process, identity, output_task, bot_doc):
         self.bot_id = bot_id
         self.process = process
         self.me = identity
         self._output_task = output_task
+        self._bot_doc = dict(bot_doc)
+        self._monitor_task = None
 
     @property
     def is_connected(self):
@@ -217,7 +219,8 @@ class WorkerEngine:
             if os.environ.get(env_key):
                 secrets.append(os.environ[env_key])
         for secret in secrets:
-            if secret and secret not in {"0", "None"}:
+            # Short placeholders such as API_HASH="x" would corrupt every log line.
+            if len(secret) >= 6 and secret not in {"0", "None"}:
                 text = text.replace(secret, "[redacted]")
         text = re.sub(r"\b\d{5,}:[A-Za-z0-9_-]{20,}\b", "[redacted bot token]", text)
         text = re.sub(r"(?i)mongodb(?:\+srv)?://\S+", "[redacted database URI]", text)
@@ -236,8 +239,7 @@ class WorkerEngine:
             paste_url = None
             try:
                 import config as host_config
-                if (getattr(host_config, "BATBIN_LOGS_ENABLED", True)
-                        and getattr(botlog, "_client", None) is not None):
+                if getattr(host_config, "BATBIN_LOGS_ENABLED", True):
                     from core.batbin import publish
                     paste_url = await asyncio.wait_for(publish(excerpt), timeout=5)
             except Exception:
@@ -257,9 +259,32 @@ class WorkerEngine:
         except Exception:
             log.warning("Clone failure notification could not be queued.")
 
+    async def _monitor_manager_exit(self, worker: _ManagerWorkerProcess):
+        """Report unexpected exits after readiness, including the captured log tail."""
+        try:
+            return_code = await worker.process.wait()
+            if worker._output_task:
+                await asyncio.gather(worker._output_task, return_exceptions=True)
+            async with self._lock:
+                if self.workers.get(worker.bot_id) is not worker:
+                    return  # an intentional stop removed it before signaling
+                self.workers.pop(worker.bot_id, None)
+            await self._report_runtime_failure(
+                worker._bot_doc, "WorkerExited",
+                RuntimeError(f"Manager worker exited unexpectedly (code {return_code})"),
+            )
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            log.warning("Manager worker exit could not be fully reported.")
+
     async def _start_worker_locked(self, bot_doc: dict):
         bot_id = bot_doc["_id"]
         profile = bot_doc.get("clone_profile", "filestore")
+        prior = self.workers.get(bot_id)
+        if (isinstance(prior, _ManagerWorkerProcess) and not prior.is_connected
+                and prior._monitor_task and prior._monitor_task is not asyncio.current_task()):
+            await asyncio.gather(prior._monitor_task, return_exceptions=True)
         if profile == "nobara":
             return await self._start_manager_worker_locked(bot_doc)
         if profile != "filestore":
@@ -1010,11 +1035,13 @@ class WorkerEngine:
                 raise RuntimeError("Manager clone startup timed out") from None
             if identity.id != bot_id or process.returncode is not None:
                 raise RuntimeError("Manager clone identity could not be confirmed")
-            worker = _ManagerWorkerProcess(bot_id, process, identity, pump_task)
+            worker = _ManagerWorkerProcess(bot_id, process, identity, pump_task, bot_doc)
             async with self._lock:
                 if process.returncode is not None:
                     raise RuntimeError("Manager clone exited during startup")
                 self.workers[bot_id] = worker
+            worker._monitor_task = asyncio.create_task(
+                self._monitor_manager_exit(worker), name=f"manager-exit-{bot_id}")
             log.info("Manager clone started: %s", bot_id)
         except Exception:
             if process is not None and process.returncode is None:
@@ -1075,8 +1102,10 @@ class WorkerEngine:
         """Get a locally observed live worker; reap exited Manager processes."""
         worker = self.workers.get(bot_id)
         if isinstance(worker, _ManagerWorkerProcess) and not worker.is_connected:
-            if self.workers.get(bot_id) is worker:
-                self.workers.pop(bot_id, None)
+            # Let the exit monitor drain the final output and emit diagnostics first.
+            if not worker._monitor_task or worker._monitor_task.done():
+                if self.workers.get(bot_id) is worker:
+                    self.workers.pop(bot_id, None)
             return None
         return worker
 

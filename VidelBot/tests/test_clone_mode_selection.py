@@ -94,6 +94,38 @@ def test_clone_failed_owner_alert_includes_manager_mode_and_batbin_link(monkeypa
     assert "Nobara" not in body and "never-post-this" not in body
 
 
+def test_unexpected_manager_process_exit_is_reported_with_local_logs(monkeypatch):
+    import config
+    from core import botlog
+    from filestore.worker_bot.engine import WorkerEngine, _ManagerWorkerProcess
+
+    monkeypatch.setattr(config, "BATBIN_LOGS_ENABLED", False)
+    captured = []
+
+    async def event(tag, body, **kwargs):
+        captured.append((tag, body, kwargs))
+
+    monkeypatch.setattr(botlog, "event", event)
+
+    class Process:
+        returncode = 17
+
+        async def wait(self):
+            return self.returncode
+
+    engine = WorkerEngine()
+    bot = {"_id": 123456, "owner_id": 123, "bot_username": "manager_test_bot",
+           "clone_profile": "nobara", "bot_token_encrypted": "not-a-real-secret"}
+    worker = _ManagerWorkerProcess(123456, Process(), object(), None, bot)
+    engine.workers[123456] = worker
+    run(engine._monitor_manager_exit(worker))
+
+    assert 123456 not in engine.workers
+    assert captured[0][0] == "CloneFailed" and captured[0][2]["dm"] is True
+    assert "Manager worker exited unexpectedly (code 17)" in captured[0][1]
+    assert "<b>Mode:</b> Manager" in captured[0][1]
+
+
 def test_failure_excerpt_hides_owner_ids_and_rebrands_runtime_name():
     from filestore.worker_bot.engine import WorkerEngine
 

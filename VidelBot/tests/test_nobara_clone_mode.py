@@ -42,6 +42,31 @@ def test_nobara_profile_is_supported_by_clone_status_and_old_profiles_remain_uns
     assert status_of({"clone_profile": "retired-mode"}, True) == ("❔", "unsupported legacy mode")
 
 
+def test_manager_runtime_regex_patterns_compile_under_current_python():
+    import ast
+    import re
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[1] / "nobara_worker" / "Nobara"
+    failures = []
+    for source in root.rglob("*.py"):
+        tree = ast.parse(source.read_text(encoding="utf-8"), filename=str(source))
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.Call):
+                continue
+            function = node.func
+            name = function.attr if isinstance(function, ast.Attribute) else ""
+            if name not in {"regex", "compile"} or not node.args:
+                continue
+            pattern = node.args[0]
+            if isinstance(pattern, ast.Constant) and isinstance(pattern.value, str):
+                try:
+                    re.compile(pattern.value)
+                except re.error as exc:
+                    failures.append(f"{source}:{node.lineno}: {exc}: {pattern.value!r}")
+    assert not failures, "Invalid Manager regex patterns:\n" + "\n".join(failures)
+
+
 def test_nobara_process_runtime_is_clone_scoped_and_disables_unsafe_admin_modules():
     from pathlib import Path
 
