@@ -14,6 +14,75 @@ _SMALL_CAPS = str.maketrans({
 })
 _HTML_PARTS = re.compile(r"(<[^>]+>)")
 _HTML_ENTITY_OR_LETTER = re.compile(r"&(?:#[0-9]+|#x[0-9a-fA-F]+|[a-zA-Z][a-zA-Z0-9]+);|[A-Za-z]")
+HELP_CATEGORIES = {
+    "all": "All modules",
+    "moderation": "Management",
+    "group": "Group tools",
+    "entertainment": "Fun & anime",
+    "media": "Media",
+    "utilities": "Utilities",
+    "other": "Other",
+}
+_CATEGORY_MODULES = {
+    "moderation": {
+        "admin", "announcement", "antichannel", "antiflood", "approve", "bans",
+        "blacklist", "cleaner", "cust_filters", "guardian", "joinreq", "lock",
+        "log_channel", "massaction", "nightmode", "warn", "welcome",
+    },
+    "group": {"afk", "chatbot", "ids", "imposter", "karma", "mics", "tagall"},
+    "entertainment": {
+        "anime", "anime_schedule", "ask", "cosplay", "couple", "extras", "fun",
+        "games", "news", "pokedex", "quotes", "sports", "wish",
+    },
+    "media": {
+        "fonts", "img", "logo", "quotly", "reverse", "social_media_downloader",
+        "sticker", "tgm_tgt", "upscale", "writetool",
+    },
+    "utilities": {"alive", "paste", "sgen", "tiny", "translate", "tts", "ud"},
+}
+
+
+_MODULE_NAME_ALIASES = {
+    "approval": "approve",
+    "ban": "bans",
+    "font": "fonts",
+    "id": "ids",
+    "image": "img",
+    "locks": "lock",
+    "downloader": "social_media_downloader",
+    "uploader": "tgm_tgt",
+    "translation": "translate",
+    "urban_dictionary": "ud",
+    "session": "sgen",
+    "massactions": "massaction",
+    "filters": "cust_filters",
+    "greetings": "welcome",
+    "join_request": "joinreq",
+    "reverse_search": "reverse",
+    "stickers": "sticker",
+    "tag_all": "tagall",
+    "write": "writetool",
+}
+
+
+def _module_key(name):
+    normalized = unicodedata.normalize("NFKC", str(name)).casefold()
+    key = re.sub(r"[^\w]+", "_", normalized, flags=re.UNICODE).strip("_")
+    return _MODULE_NAME_ALIASES.get(key, key)
+
+
+def filter_modules_by_category(module_names, category):
+    """Return a stable module subset for one of the help-library categories."""
+    names = sorted(set(module_names))
+    if category == "all":
+        return names
+    if category == "other":
+        categorized = set().union(*_CATEGORY_MODULES.values())
+        return [name for name in names if _module_key(name) not in categorized]
+    selected = _CATEGORY_MODULES.get(category)
+    if selected is None:
+        return []
+    return [name for name in names if _module_key(name) in selected]
 
 
 def small_caps(text):
