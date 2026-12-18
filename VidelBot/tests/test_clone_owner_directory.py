@@ -52,7 +52,7 @@ def setup(monkeypatch, records, *, workers=None, users=3):
 def rows(doc): return dict(next(block[1] for block in doc.blocks if block[0] == 'table'))
 
 
-def test_owner_fleet_commands_explain_access_and_private_only_rules():
+def test_owner_fleet_commands_explain_access_and_allow_owner_groups():
     from pyrogram import StopPropagation, enums
 
     outsider = FakeMsg('/bots', uid=222)
@@ -65,10 +65,77 @@ def test_owner_fleet_commands_explain_access_and_private_only_rules():
     assert run(commands.owner_tools_access(FakeClient(), owner)) is None
     assert not owner.replies
 
-    group = FakeMsg('/check', uid=111, chat_type=enums.ChatType.SUPERGROUP)
+    group_check = FakeMsg('/checkbots', uid=111, chat_type=enums.ChatType.SUPERGROUP)
+    assert run(commands.owner_tools_group_access(FakeClient(), group_check)) is None
+    assert not group_check.replies  # The group handler sends the report to the owner's DM.
+
+    group_stats = FakeMsg('/bots', uid=111, chat_type=enums.ChatType.SUPERGROUP)
+    assert run(commands.owner_tools_group_access(FakeClient(), group_stats)) is None
+    assert not group_stats.replies
+
+    outsider_group = FakeMsg('/bots', uid=222, chat_type=enums.ChatType.SUPERGROUP)
     with pytest.raises(StopPropagation):
-        run(commands.owner_tools_private_only(FakeClient(), group))
-    assert group.replies and 'private-only' in group.replies[-1]
+        run(commands.owner_tools_group_access(FakeClient(), outsider_group))
+
+
+def test_owner_can_run_read_only_check_from_group_but_report_stays_private(monkeypatch):
+    from pyrogram import enums
+    from core import stream
+
+    async def go():
+        from tests.harness import FakeClient
+
+        class Client(FakeClient):
+            def __init__(self):
+                super().__init__()
+                self.dm_targets = []
+                self.dm_message = None
+
+            async def send_message(self, chat_id, text, **kwargs):
+                self.dm_targets.append(chat_id)
+                self.dm_message = FakeMsg(text, uid=0, chat_id=chat_id,
+                                          chat_type=enums.ChatType.PRIVATE, client=self)
+                return self.dm_message
+
+        class Status:
+            def __init__(self, message):
+                self.message = message
+
+            async def finish(self, text, **kwargs):
+                return await self.message.reply_text(text, **kwargs)
+
+        class Progress:
+            def __init__(self, message):
+                self.status = Status(message)
+
+            async def __aenter__(self):
+                return self.status
+
+            async def __aexit__(self, *exc):
+                return False
+
+        client = Client()
+        group = FakeMsg('/checkbots', uid=111, chat_type=enums.ChatType.SUPERGROUP,
+                        chat_id=-100123, client=client)
+        async def fake_check(_client, dm_message, status):
+            assert dm_message.chat.id == 111
+            await status.finish('PRIVATE-HEALTH-DETAILS')
+        monkeypatch.setattr(commands, '_check_bots', fake_check)
+        monkeypatch.setattr(stream, 'progress', lambda message, *_a, **_k: Progress(message))
+
+        await commands.check_bots_from_group(client, group)
+        assert client.dm_targets == [111]
+        assert client.dm_message.replies == ['PRIVATE-HEALTH-DETAILS']
+        assert group.replies == ['🔒 Clone health report sent to your private chat.']
+        assert 'PRIVATE-HEALTH-DETAILS' not in str(group.replies)
+
+        repair = FakeMsg('/check fix', uid=111, chat_type=enums.ChatType.SUPERGROUP,
+                         chat_id=-100123, client=client)
+        await commands.check_bots_from_group(client, repair)
+        assert len(client.dm_targets) == 1
+        assert 'private chat' in repair.replies[-1]
+
+    run(go())
 
 
 def test_owner_button_actions_get_semantic_colours():
@@ -232,10 +299,10 @@ def test_worst_case_page_remains_bounded_and_complete(monkeypatch,capture):
 @pytest.mark.parametrize('callback,text', [(commands.platform_stats, '/clonestats'),
                                          (commands.platform_stats, '/fsstats'),
                                          (commands.list_all_bots, '/bots')])
-def test_handler_filter_requires_owner_and_private_chat(callback, text):
+def test_handler_filter_requires_owner_and_allows_group(callback, text):
     from pyrogram.enums import ChatType
     handler = callback.handlers[0][0]
     client=FakeClient()
     assert run(handler.filters(client, FakeMsg(text, uid=111)))
     assert not run(handler.filters(client, FakeMsg(text, uid=222)))
-    assert not run(handler.filters(client, FakeMsg(text, uid=111, chat_type=ChatType.SUPERGROUP)))
+    assert run(handler.filters(client, FakeMsg(text, uid=111, chat_type=ChatType.SUPERGROUP)))

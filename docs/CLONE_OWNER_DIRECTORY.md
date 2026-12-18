@@ -1,6 +1,6 @@
 # Owner clone directory
 
-The existing owner-only, private `/clonestats` (alias `/fsstats`) summarizes
+Configured owners may run owner fleet tools in private chats or groups. Group output is visible to group members; access remains restricted to configured owner IDs. The owner-only `/clonestats` (alias `/fsstats`) summarizes
 non-deleted registry records by selected profile, including unsupported Music
 and unknown values. `/bots [page]` lists up to 15 records per page, including
 inactive ones. Missing profile means the legacy File Store mode; malformed

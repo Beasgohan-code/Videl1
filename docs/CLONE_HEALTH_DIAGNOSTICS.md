@@ -1,7 +1,6 @@
 # Clone health diagnostics and repair limits
 
-The owner-only private `/check` (alias `/checkbots`) reads only projected clone-directory fields (never tokens or other credentials) and
-checks worker clients known to **this process**. A matching `get_me` result is a
+The owner-only `/check` (alias `/checkbots`) can be run in a private chat or a group. A group invocation sends the detailed health report only to the owner's private chat; if Videl cannot DM the owner, open a private chat, send `/start`, and retry. `/check fix` remains private-chat-only because it can stop and restart workers. Other owner fleet reports can be invoked in groups and are visible there. The command reads only projected clone-directory fields (never tokens or other credentials) and checks worker clients known to **this process**. A matching `get_me` result is a
 point-in-time response, not proof of ongoing availability, correct operation in
 every group, or exclusive ownership. A missing local client may exist in another
 process; a failed check may be a timeout or transient transport problem. Unknown

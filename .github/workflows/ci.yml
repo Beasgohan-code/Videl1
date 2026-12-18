@@ -255,3 +255,19 @@ jobs:
       - name: Install and verify native tools
         timeout-minutes: 10
         run: bash scripts/ci/install-native-tools.sh
+
+  container-image:
+    name: Build and smoke-test deployment image
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+      - name: Build production image
+        run: docker build --tag videl:ci .
+      - name: Verify host and isolated Nobara Python runtimes
+        run: |
+          docker run --rm --entrypoint python3 videl:ci -c \
+            "import pyrogram, richgram, aiogram; assert pyrogram.__version__ == '3.1.7' and richgram.RICH_AVAILABLE"
+          docker run --rm --entrypoint /app/nobara_venv/bin/python videl:ci -c \
+            "import pyrogram; assert pyrogram.__version__ == '3.1.7'"

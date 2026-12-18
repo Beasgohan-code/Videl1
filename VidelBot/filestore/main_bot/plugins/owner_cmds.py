@@ -43,17 +43,18 @@ async def owner_tools_access(client: Client, message: Message):
         "🔒 <b>These are owner-only tools.</b>\n\n"
         "If you own this bot, check that your numeric Telegram user ID is included in "
         "<code>OWNER_ID</code> or <code>OWNERS</code>, then restart the bot. "
-        "Run these tools in a private chat with the main bot."
+        "Configured owners may use these tools in private chats or groups."
     )
     raise StopPropagation
 
 
 @Client.on_message(filters.command(_OWNER_TOOL_COMMANDS) & ~filters.private, group=-6)
-async def owner_tools_private_only(client: Client, message: Message):
-    """Tell the configured owner to run fleet tools in private, never leak fleet data to groups."""
+async def owner_tools_group_access(client: Client, message: Message):
+    """Allow configured owners in groups and stop unauthorized users before owner handlers."""
     user = getattr(message, "from_user", None)
     if user and user.id in OWNERS:
-        await message.reply_text("🔒 <b>Owner tools are private-only.</b> Send this command in a DM with the main bot.")
+        return  # Owner handlers accept groups; /check fix is explicitly blocked there.
+    await message.reply_text("🔒 <b>These are owner-only tools.</b> Only configured owners may run them.")
     raise StopPropagation
 
 
@@ -102,7 +103,7 @@ def _fleet_buttons():
                                                 callback_data="ownerbots:1")]])
 
 
-@Client.on_message(filters.command(["fsstats", "clonestats"]) & filters.private & filters.user(OWNERS))
+@Client.on_message(filters.command(["fsstats", "clonestats"]) & (filters.private | filters.group) & filters.user(OWNERS))
 async def platform_stats(client: Client, message: Message):
     """Owner registry totals and process-local observations, without mutation."""
     try:
@@ -198,7 +199,7 @@ async def _render_directory_page(client, message, page, *, edit=False):
     return await rich.edit(message, doc, reply_markup=markup) if edit else await rich.reply(message, doc, reply_markup=markup)
 
 
-@Client.on_message(filters.command("bots") & filters.private & filters.user(OWNERS))
+@Client.on_message(filters.command("bots") & (filters.private | filters.group) & filters.user(OWNERS))
 async def list_all_bots(client: Client, message: Message):
     """Paginated non-deleted registry records; state is process-local only."""
     command = getattr(message, 'command', None)
@@ -218,8 +219,8 @@ async def owner_bots_page(client: Client, query: CallbackQuery):
     user = getattr(query, 'from_user', None)
     message = getattr(query, 'message', None)
     chat = getattr(message, 'chat', None)
-    if not user or user.id not in OWNERS or not chat or getattr(getattr(chat, 'type', None), 'value', None) != 'private':
-        return await query.answer('Owner-only private view.', show_alert=True)
+    if not user or user.id not in OWNERS or not chat or getattr(getattr(chat, 'type', None), 'value', None) not in {'private', 'group', 'supergroup'}:
+        return await query.answer('Owner-only view.', show_alert=True)
     page = int((query.data or '').split(':', 1)[1])
     if page > _CLONE_MAX_PAGE:
         return await query.answer('Page is outside the supported range.', show_alert=True)
@@ -227,7 +228,7 @@ async def owner_bots_page(client: Client, query: CallbackQuery):
     return await _render_directory_page(client, message, page, edit=True)
 
 
-@Client.on_message(filters.command(["sys", "system", "sysstats", "systats"]) & filters.private & filters.user(OWNERS))
+@Client.on_message(filters.command(["sys", "system", "sysstats", "systats"]) & (filters.private | filters.group) & filters.user(OWNERS))
 async def system_stats(client: Client, message: Message):
     """Show server resource usage."""
     try:
@@ -268,6 +269,33 @@ async def check_bots(client: Client, message: Message):
     from core import stream
     async with stream.progress(message, "🩺 <i>Checking every clone bot…</i>") as status:
         await _check_bots(client, message, status)
+
+
+@Client.on_message(filters.command(["check", "checkbots"]) & filters.group & filters.user(OWNERS))
+async def check_bots_from_group(client: Client, message: Message):
+    """Allow the configured owner to check from a group without posting fleet data there."""
+    command = getattr(message, "command", None) or []
+    if len(command) > 1 and command[1].lower() == "fix":
+        return await message.reply_text(
+            "🔒 Repair can stop/start workers, so run <code>/check fix</code> in a private chat with Videl.")
+    try:
+        dm_message = await client.send_message(
+            message.from_user.id, "🩺 Starting a private clone health check…")
+    except Exception:
+        return await message.reply_text(
+            "I couldn’t DM you. Open a private chat with Videl, send <code>/start</code>, then retry here.")
+    from core import stream
+    try:
+        async with stream.progress(dm_message, "🩺 <i>Checking every clone bot…</i>") as status:
+            await _check_bots(client, dm_message, status)
+    except Exception:
+        log.warning("Owner group health check could not be completed.")
+        try:
+            await dm_message.reply_text("⚠️ The clone check could not be completed. No group details were posted.")
+        except Exception:
+            pass
+        return await message.reply_text("⚠️ The check could not be completed. Check your private chat with Videl.")
+    await message.reply_text("🔒 Clone health report sent to your private chat.")
 
 
 async def _check_bots(client, message, status):

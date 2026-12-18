@@ -187,7 +187,7 @@ def test_info_group_widget_text_sanitizes_user_controlled_content():
     assert 'Unavailable' in html
 
 
-def test_sys_command_filter_is_owner_only_and_private():
+def test_sys_command_filter_is_owner_only_and_supports_groups():
     from filestore.main_bot.plugins import owner_cmds
     filt = owner_cmds.system_stats.handlers[0][0].filters
     owners = filt.other; original = set(owners); owners.clear(); owners.add(111)
@@ -195,7 +195,7 @@ def test_sys_command_filter_is_owner_only_and_private():
         client = FakeClient()
         assert run(filt(client, FakeMsg('/sys', uid=111)))
         assert not run(filt(client, FakeMsg('/sys', uid=5)))
-        assert not run(filt(client, FakeMsg('/sys', uid=111, chat_type=enums.ChatType.SUPERGROUP, chat_id=-100)))
+        assert run(filt(client, FakeMsg('/sys', uid=111, chat_type=enums.ChatType.SUPERGROUP, chat_id=-100)))
     finally:
         owners.clear(); owners.update(original)
 
