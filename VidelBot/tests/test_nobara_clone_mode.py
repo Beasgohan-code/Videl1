@@ -101,6 +101,20 @@ def test_manager_sticker_emoji_matcher_does_not_depend_on_pyrogram_emoji_module(
     assert matches == ["👀", "👨🏽‍💻", "🇮🇳", "1️⃣"]
 
 
+def test_manager_lyricsgenius_constructor_does_not_use_removed_verbose_option():
+    import ast
+    from pathlib import Path
+
+    source = Path(__file__).resolve().parents[1] / "nobara_worker" / "Nobara" / "modules" / "mics.py"
+    tree = ast.parse(source.read_text(encoding="utf-8"), filename=str(source))
+    calls = [node for node in ast.walk(tree)
+             if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
+             and node.func.attr == "Genius"]
+    assert len(calls) == 1
+    assert {keyword.arg for keyword in calls[0].keywords} == {"remove_section_headers"}
+    assert calls[0].keywords[0].value.value is True
+
+
 def test_manager_chat_permission_constants_use_supported_pyrogram_fields():
     import ast
     import inspect
