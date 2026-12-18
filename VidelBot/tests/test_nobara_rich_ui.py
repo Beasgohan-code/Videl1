@@ -67,6 +67,18 @@ def test_start_handler_does_not_send_a_cross_bot_cached_media_id():
     assert media_calls == []
 
 
+def test_about_hides_external_source_and_related_bots_but_contacts_admin():
+    source = (_WORKER_ROOT / "__main__.py").read_text(encoding="utf-8")
+
+    assert 'callback_data="about"' in source
+    assert "Beast Gohan" in source
+    assert "Contact admin for source" in source
+    assert "source_code" not in source
+    assert "github.com/Beasgohan-code/Videl1" not in source
+    assert "Maki Zenin" not in source
+    assert "Mikasa Ackerman" not in source
+
+
 def test_search_query_parser_preserves_start_help_deep_link():
     assert _RICH_UI.parse_help_query(["/help", "welcome", "text"]) == "welcome text"
     assert _RICH_UI.parse_help_query(["start", "help"]) == ""

@@ -105,7 +105,7 @@ def get_main_menu_buttons():
         ],
         [
             colored_button("🆘 ʜᴇʟᴘ 🆘", callback_data="yumeko_help", style="success"),
-            colored_button("Sᴏᴜʀᴄᴇ Cᴏᴅᴇ", callback_data="source_code", style="primary")
+            colored_button("ℹ️ About", callback_data="about", style="primary")
         ]
     ]
     return InlineKeyboardMarkup(buttons)
@@ -210,26 +210,24 @@ async def help_command(client, message: Message):
         markup = get_paginated_buttons()
     await reply_rich(message, rich_html, fallback_html, reply_markup=markup)
 
-@app.on_callback_query(filters.regex("source_code"))
+@app.on_callback_query(filters.regex(r"^about$"))
 @error
-async def source_code(_, clb: CallbackQuery):
+async def about_callback(_, clb: CallbackQuery):
     await clb.answer()
     body = (
-        "<p><b>Developer:</b> <a href=\"tg://user?id=7392339658\">Sung Jinwoo</a></p>"
-        "<p><b>Related bots</b></p>"
-        "<ul><li><a href=\"https://t.me/MakiZeninXrobot\">Maki Zenin</a></li>"
-        "<li><a href=\"https://t.me/Mikasa_Xprobot\">Mikasa Ackerman</a></li></ul>"
-        "<p><a href=\"https://github.com/Beasgohan-code/Videl1\">Videl source</a></p>"
+        "<p><b>Developer:</b> Beast Gohan</p>"
+        "<p>For source access, contact the bot admin.</p>"
     )
     rich_html, fallback_html = rich_screen(
         f"{bot_display_name(app)} · About", body,
-        quote="A clone worker built for group management.",
+        quote="Thanks for using this bot.",
     )
     await edit_rich(
         clb.message, rich_html, fallback_html,
-        reply_markup=InlineKeyboardMarkup([[
-            colored_button("↩ Back", callback_data="st_back", style="primary")
-        ]]),
+        reply_markup=InlineKeyboardMarkup([
+            [colored_button("✉️ Contact admin for source", user_id=config.OWNER_ID, style="success")],
+            [colored_button("↩ Back", callback_data="st_back", style="primary")],
+        ]),
         disable_web_page_preview=True,
     )
 
