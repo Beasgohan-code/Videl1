@@ -5,7 +5,9 @@ from pyrogram import Client, filters
 from pyrogram.types import InlineKeyboardMarkup, Message
 from config import config
 from Nobara import app, start_time, start_time_str
-from Nobara.helper.rich_ui import colored_button, edit_rich, rich_image, rich_screen, small_caps
+from Nobara.helper.rich_ui import (
+    bot_display_name, colored_button, edit_rich, rich_image, rich_screen, small_caps,
+)
 import richgram as rg
 import pyrogram
 import telethon
@@ -24,12 +26,12 @@ async def alive_command(client: Client, message: Message):
     memory_usage = psutil.virtual_memory().percent
 
     start_ping = time.time()
-    status_message = await message.reply_text(small_caps("⏳ Checking Manager status…"))
+    bot_name = bot_display_name(client)
+    status_message = await message.reply_text(small_caps(f"⏳ Checking {bot_name} status…"))
     ping = round((time.time() - start_ping) * 1000, 2)
 
-    bot_name = app.me.first_name or "Manager"
     stats = [
-        ("Manager clone", bot_name),
+        ("Bot", bot_name),
         ("Uptime", uptime_str),
         ("Version", config.BOT_VERSION),
         ("CPU usage", f"{cpu_usage}%"),
@@ -42,7 +44,7 @@ async def alive_command(client: Client, message: Message):
     fallback_table = "<br>".join(
         f"• <b>{label}:</b> <code>{value}</code>" for label, value in safe_stats
     )
-    title = "Manager · System status"
+    title = f"{bot_name} · System status"
     rich_html, fallback_html = rich_screen(
         title,
         rich_image(config.ALIVE_IMG_URL) + rich_table,
@@ -75,7 +77,7 @@ async def callback_query_handler(client: Client, callback_query):
         python_version = platform.python_version()
 
         version_info = (
-            f"✨ Manager {config.BOT_VERSION}\n"
+            f"✨ {bot_display_name(client)} {config.BOT_VERSION}\n"
             f"📦 Pyrogram {pyrogram_version}\n"
             f"📦 Telethon {telethon_version}\n"
             f"📦 PTB {ptb_version}\n"

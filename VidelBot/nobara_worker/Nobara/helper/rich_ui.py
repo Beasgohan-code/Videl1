@@ -21,6 +21,16 @@ def small_caps(text):
     return str(text).translate(_SMALL_CAPS)
 
 
+def bot_display_name(client, fallback="Bot"):
+    """Return this clone's Telegram display name for branded UI screens."""
+    me = getattr(client, "me", None)
+    return (
+        getattr(me, "first_name", None)
+        or getattr(me, "username", None)
+        or fallback
+    )
+
+
 def small_caps_markup(markup):
     """Style HTML text nodes while preserving tags, attributes, entities, and code spans."""
     parts = _HTML_PARTS.split(str(markup or ""))

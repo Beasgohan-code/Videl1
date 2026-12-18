@@ -6,8 +6,8 @@ import html
 from pyrogram import idle, filters , Client
 from pyrogram.types import InlineKeyboardMarkup, CallbackQuery, Message
 from Nobara.helper.rich_ui import (
-    colored_button, edit_rich, filter_module_names, help_html, parse_help_query, reply_rich,
-    rich_image, rich_screen, small_caps,
+    bot_display_name, colored_button, edit_rich, filter_module_names, help_html,
+    parse_help_query, reply_rich, rich_image, rich_screen, small_caps,
 )
 from Nobara import app, log, telebot, BACKUP_FILE_JSON, ptb, scheduler
 from config import config
@@ -144,7 +144,7 @@ async def start_cmd(_, message : Message):
         "<li>Fun and engaging features</li></ul>"
     )
     rich_html, fallback_html = rich_screen(
-        "Welcome to Manager", body,
+        f"Welcome to {bot_display_name(app)}", body,
         note="Your groups, made easier.",
         quote="Tap Help to explore modules and commands.",
     )
@@ -161,7 +161,7 @@ def module_library_screen(prefixes):
         f"<p><b>Available prefixes:</b> <code>{help_html(prefixes)}</code></p>"
     )
     return rich_screen(
-        "Manager · Module Library", body,
+        f"{bot_display_name(app)} · Module Library", body,
         note="Browse the tools available to your clone.",
         quote="Try /help with a search term to filter the module list.",
     )
@@ -182,7 +182,7 @@ def module_search_screen(query, results):
         "<p>Tap a result to open its module guide.</p>"
     )
     return rich_screen(
-        "Manager · Search results", body,
+        f"{bot_display_name(app)} · Search results", body,
         note=f"{len(results)} matching modules found.",
         quote="Search looks through module names and help descriptions.",
     )
@@ -222,7 +222,7 @@ async def source_code(_, clb: CallbackQuery):
         "<p><a href=\"https://github.com/Beasgohan-code/Videl1\">Videl source</a></p>"
     )
     rich_html, fallback_html = rich_screen(
-        "Manager · About", body,
+        f"{bot_display_name(app)} · About", body,
         quote="A clone worker built for group management.",
     )
     await edit_rich(
@@ -250,7 +250,7 @@ async def show_module_search_help(client, query: CallbackQuery):
         "<p>Try <code>/help moderation</code> or <code>/help welcome text</code>.</p>"
     )
     rich_html, fallback_html = rich_screen(
-        "Manager · Find a module", body,
+        f"{bot_display_name(app)} · Find a module", body,
         note=f"Search across {len(LOADED_MODULES)} available modules.",
         quote="Use multiple words to narrow the results.",
     )
@@ -275,7 +275,7 @@ async def handle_help_callback(client, query: CallbackQuery):
         help_text = LOADED_MODULES.get(module_name, "No help available for this module.")
         body = f"<blockquote>{help_html(help_text)}</blockquote>"
         rich_html, fallback_html = rich_screen(
-            f"Manager · {module_name}", body,
+            f"{bot_display_name(app)} · {module_name}", body,
             quote="Use Back to return to the module library.",
         )
         await edit_rich(
@@ -317,7 +317,7 @@ async def handle_manager_home_callback(client, query: CallbackQuery):
         "<li>Moderation tools</li><li>Fun and engaging features</li></ul>"
     )
     rich_html, fallback_html = rich_screen(
-        "Welcome to Manager", body,
+        f"Welcome to {bot_display_name(app)}", body,
         note="Your groups, made easier.",
         quote="Tap Help to explore modules and commands.",
     )
@@ -340,15 +340,15 @@ async def handle_main_menu_callback(client, query: CallbackQuery):
 async def start_command(client, message: Message):
     body = (
         f"<p>Hello, {html.escape(message.from_user.first_name)} 👋</p>"
-        "<p>Explore Manager's group tools and commands in private chat.</p>"
+        f"<p>Explore {html.escape(bot_display_name(app))}'s group tools and commands in private chat.</p>"
     )
     rich_html, fallback_html = rich_screen(
-        "Manager · Group help", body,
+        f"{bot_display_name(app)} · Group help", body,
         quote="Open the private menu to browse the module library.",
     )
     button = InlineKeyboardMarkup([[
         colored_button(
-            "↗ Open Manager in PM",
+            f"↗ Open {bot_display_name(app)} in PM",
             url=f"https://t.me/{app.me.username}?start=help",
             style="primary",
         )

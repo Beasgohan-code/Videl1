@@ -36,7 +36,7 @@ from Nobara.helper.guardian import (
     is_verified_anonymous_admin_message,
     parse_delay,
 )
-from Nobara.helper.rich_ui import colored_button, edit_rich, reply_rich, rich_screen, small_caps
+from Nobara.helper.rich_ui import bot_display_name, colored_button, edit_rich, reply_rich, rich_screen, small_caps
 
 log = logging.getLogger("Manager.Guardian")
 TRUST_CACHE = TTLCache(maxsize=4096, ttl=30)
@@ -133,7 +133,7 @@ async def _trusted_sender(client, message):
 
 async def _reply(message, title, body, *, note=None, quote=None, reply_markup=None):
     rich_html, fallback_html = rich_screen(
-        f"🛡 Manager · {title}", body, note=note, quote=quote
+        f"🛡 {bot_display_name(app)} · {title}", body, note=note, quote=quote
     )
     return await reply_rich(
         message, rich_html, fallback_html, reply_markup=reply_markup,
@@ -143,7 +143,7 @@ async def _reply(message, title, body, *, note=None, quote=None, reply_markup=No
 
 async def _edit(message, title, body, *, note=None, quote=None, reply_markup=None):
     rich_html, fallback_html = rich_screen(
-        f"🛡 Manager · {title}", body, note=note, quote=quote
+        f"🛡 {bot_display_name(app)} · {title}", body, note=note, quote=quote
     )
     return await edit_rich(
         message, rich_html, fallback_html, reply_markup=reply_markup,

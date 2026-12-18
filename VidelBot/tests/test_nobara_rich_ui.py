@@ -1,6 +1,7 @@
 import ast
 import importlib.util
 from pathlib import Path
+from types import SimpleNamespace
 
 from pyrogram.enums import ButtonStyle
 from pyrogram.types import InlineKeyboardMarkup
@@ -28,6 +29,16 @@ def _load_pagination_function(module_names):
     isolated = ast.Module(body=[function], type_ignores=[])
     exec(compile(isolated, "Manager pagination test", "exec"), namespace)
     return namespace["get_paginated_buttons"]
+
+
+def test_bot_display_name_prefers_clone_identity_and_has_fallbacks():
+    assert _RICH_UI.bot_display_name(SimpleNamespace(
+        me=SimpleNamespace(first_name="Summon Character", username="summonbot")
+    )) == "Summon Character"
+    assert _RICH_UI.bot_display_name(SimpleNamespace(
+        me=SimpleNamespace(first_name="", username="summonbot")
+    )) == "summonbot"
+    assert _RICH_UI.bot_display_name(SimpleNamespace(me=None), fallback="My Bot") == "My Bot"
 
 
 def test_clone_worker_buttons_use_small_caps_and_explicit_colors():
