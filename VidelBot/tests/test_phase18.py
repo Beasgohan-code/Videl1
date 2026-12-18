@@ -67,7 +67,18 @@ def test_spawn_logs_crashes_with_the_task_name(caplog):
         await asyncio.sleep(0)
     with caplog.at_level(logging.ERROR, logger="videl.bg"):
         run(go())
-    assert any("crashy" in r.getMessage() and "kaboom" in r.getMessage() for r in caplog.records)
+    records = [r for r in caplog.records if "crashy" in r.getMessage() and "kaboom" in r.getMessage()]
+    assert records
+    assert records[0].exc_info is not None
+    assert records[0].exc_info[0] is RuntimeError
+    assert "boom" in "".join(logging.Formatter().formatException(records[0].exc_info))
+
+
+def test_spawn_requires_a_running_loop_and_closes_unsubmitted_coroutine():
+    coro = asyncio.sleep(30)
+    with pytest.raises(RuntimeError, match="requires a running event loop"):
+        bg.spawn(coro, name="outside-loop")
+    assert coro.cr_frame is None
 
 
 def test_spawn_ignores_cancellation():
