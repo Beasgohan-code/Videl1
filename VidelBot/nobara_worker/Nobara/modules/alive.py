@@ -1,59 +1,70 @@
 import time
+import html
 import psutil
 from pyrogram import Client, filters
-from pyrogram.types import InlineKeyboardMarkup, InlineKeyboardButton , Message
+from pyrogram.types import InlineKeyboardMarkup, Message
 from config import config
-from Nobara import app , start_time , start_time_str
+from Nobara import app, start_time, start_time_str
+from Nobara.helper.rich_ui import colored_button, edit_rich, rich_image, rich_screen, small_caps
+import richgram as rg
 import pyrogram
 import telethon
 import motor
 from telegram import __version__ as ptb_version
 import platform
 
-@app.on_message(filters.command("alive" , config.COMMAND_PREFIXES))
-async def alive_command(client : Client , message : Message):
-    # Calculate uptime
+
+@app.on_message(filters.command("alive", config.COMMAND_PREFIXES))
+async def alive_command(client: Client, message: Message):
     current_time = time.time()
     uptime_seconds = int(current_time - start_time)
     uptime_str = time.strftime("%Hh %Mm %Ss", time.gmtime(uptime_seconds))
 
-    # System stats
     cpu_usage = psutil.cpu_percent()
     memory_usage = psutil.virtual_memory().percent
 
-    # Ping
     start_ping = time.time()
-    x = await message.reply_text("Pinging...")  # Temporary response to measure ping
-    end_ping = time.time()
-    ping = round((end_ping - start_ping) * 1000, 2)
+    status_message = await message.reply_text(small_caps("⏳ Checking Manager status…"))
+    ping = round((time.time() - start_ping) * 1000, 2)
 
-    # Message text
-    alive_message = (
-        f"**『 {app.me.mention} Is Alive Baby 🐾🐾 **』\n\n"
-        f" • **Uptime:** `{uptime_str}`\n"
-        f" • **Version:** `{config.BOT_VERSION}`\n\n"
-        f"[⚙️]({config.ALIVE_IMG_URL}) **System Status:**\n"
-        f" • **CPU Usage:** `{cpu_usage}%`\n"
-        f" • **Memory Usage:** `{memory_usage}%`\n"
-        f" • **Ping:** `{ping} ms`\n"
-        f" • **Started At:** `{start_time_str}`\n\n"
-        f"📌 **Notes:**\n"
-        f"I’m here to help you manage your groups effectively! Use the /help command to explore my features."
+    bot_name = app.me.first_name or "Manager"
+    stats = [
+        ("Manager clone", bot_name),
+        ("Uptime", uptime_str),
+        ("Version", config.BOT_VERSION),
+        ("CPU usage", f"{cpu_usage}%"),
+        ("Memory", f"{memory_usage}%"),
+        ("Ping", f"{ping} ms"),
+        ("Started", start_time_str),
+    ]
+    safe_stats = [(html.escape(label), html.escape(value)) for label, value in stats]
+    rich_table = rg.rich_table(("Metric", "Live status"), safe_stats)
+    fallback_table = "<br>".join(
+        f"• <b>{label}:</b> <code>{value}</code>" for label, value in safe_stats
+    )
+    title = "Manager · System status"
+    rich_html, fallback_html = rich_screen(
+        title,
+        rich_image(config.ALIVE_IMG_URL) + rich_table,
+        note="All systems are online.",
+        quote="Ready to help keep your groups running smoothly.",
+    )
+    fallback_html = (
+        f"<b>{html.escape(title)}</b><br>"
+        f'<a href="{html.escape(config.ALIVE_IMG_URL, quote=True)}">View status image</a><br>'
+        "<blockquote>All systems are online.</blockquote>"
+        f"{fallback_table}<br><blockquote>Ready to help keep your groups running smoothly.</blockquote>"
     )
 
-    # Inline buttons
-    buttons = InlineKeyboardMarkup([
+    keyboard = InlineKeyboardMarkup([
         [
-            InlineKeyboardButton("🤝 Sᴜᴘᴘᴏʀᴛ", url=config.SUPPORT_CHAT_LINK),
-            InlineKeyboardButton("⚙️ Ɪɴғᴏ", callback_data="version_info")
+            colored_button("🤝 Support", url=config.SUPPORT_CHAT_LINK, style="primary"),
+            colored_button("⚙️ Versions", callback_data="version_info", style="primary"),
         ],
-        [
-            InlineKeyboardButton("👤 ᴏᴡɴᴇʀ", user_id=config.OWNER_ID)
-        ]
+        [colored_button("👤 Owner", user_id=config.OWNER_ID, style="success")],
     ])
+    await edit_rich(status_message, rich_html, fallback_html, reply_markup=keyboard)
 
-    # Edit the original response
-    await x.edit_text(alive_message, reply_markup=buttons , invert_media=True )
 
 @app.on_callback_query(filters.regex("version_info"))
 async def callback_query_handler(client: Client, callback_query):
@@ -64,15 +75,11 @@ async def callback_query_handler(client: Client, callback_query):
         python_version = platform.python_version()
 
         version_info = (
-            f"⚡ Bot Version: {config.BOT_VERSION}\n"
-            f"📦 Pyrogram Version: {pyrogram_version}\n"
-            f"📦 Telethon Version: {telethon_version}\n"
-            f"📦 PTB Version: {ptb_version}\n"
-            f"📦 Motor Version: {motor_version}\n"
-            f"🐍 Python Version: {python_version}"
+            f"✨ Manager {config.BOT_VERSION}\n"
+            f"📦 Pyrogram {pyrogram_version}\n"
+            f"📦 Telethon {telethon_version}\n"
+            f"📦 PTB {ptb_version}\n"
+            f"📦 Motor {motor_version}\n"
+            f"🐍 Python {python_version}"
         )
-
-        await callback_query.answer(
-            version_info,
-            show_alert=True
-        )
+        await callback_query.answer(small_caps(version_info), show_alert=True)

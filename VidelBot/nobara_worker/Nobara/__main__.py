@@ -2,8 +2,13 @@ import os
 import importlib
 import asyncio
 import json
+import html
 from pyrogram import idle, filters , Client
-from pyrogram.types import InlineKeyboardButton, InlineKeyboardMarkup, CallbackQuery , Message
+from pyrogram.types import InlineKeyboardMarkup, CallbackQuery, Message
+from Nobara.helper.rich_ui import (
+    colored_button, edit_rich, filter_module_names, help_html, parse_help_query, reply_rich,
+    rich_image, rich_screen, small_caps,
+)
 from Nobara import app, log, telebot, BACKUP_FILE_JSON, ptb, scheduler
 from config import config
 from Nobara.helper.on_start import edit_restart_message, clear_downloads_folder, notify_startup
@@ -17,6 +22,7 @@ from Nobara.decorator.errors import error
 
 MODULES = ["modules", "watchers", "admin", "decorator"]
 LOADED_MODULES = {}
+MODULE_SEARCH_RESULTS = {}  # chat_id -> module names, retained while paging/search detail screens
 
 # Load modules and extract __module__ and __help__
 def load_modules_from_folder(folder_name):
@@ -43,60 +49,63 @@ def load_all_modules():
         load_modules_from_folder(folder)
     log.info(f"Loaded {len(LOADED_MODULES)} modules: {', '.join(sorted(LOADED_MODULES.keys()))}")
 
-# Pagination Logic
-def get_paginated_buttons(page=1, items_per_page=15):
-    modules = sorted(LOADED_MODULES.keys())
-    total_pages = (len(modules) + items_per_page - 1) // items_per_page
+# Module library paging and search navigation.
+def get_paginated_buttons(page=1, items_per_page=15, modules=None):
+    all_modules = sorted(LOADED_MODULES.keys())
+    module_indexes = {name: index for index, name in enumerate(all_modules)}
+    visible_modules = all_modules if modules is None else list(modules)
+    items_per_page = max(1, int(items_per_page))
+    total_pages = max(1, (len(visible_modules) + items_per_page - 1) // items_per_page)
+    page = max(1, min(int(page), total_pages))
 
     start_idx = (page - 1) * items_per_page
-    end_idx = start_idx + items_per_page
-    current_modules = modules[start_idx:end_idx]
-
+    current_modules = visible_modules[start_idx:start_idx + items_per_page]
     buttons = [
-        InlineKeyboardButton(mod, callback_data=f"help_{i}_{page}")
-        for i, mod in enumerate(current_modules, start=start_idx)
+        colored_button(
+            name.replace("_", " ").title(),
+            callback_data=f"help_{module_indexes[name]}_{page}",
+            style="primary",
+        )
+        for name in current_modules
     ]
     button_rows = [buttons[i:i + 3] for i in range(0, len(buttons), 3)]
 
-    # Navigation buttons logic
-    if page == 1:  # First page: Next and Close vertically
-        button_rows.append([
-            InlineKeyboardButton("➡️", callback_data=f"area_{page + 1}")
-        ])
-        button_rows.append([
-            InlineKeyboardButton("🗑️", callback_data="delete")
-        ])
-    elif page == total_pages:  # Last page: Back and Close vertically
-        button_rows.append([
-            InlineKeyboardButton("⬅️", callback_data=f"area_{page - 1}")
-        ])
-        button_rows.append([
-            InlineKeyboardButton("🗑️", callback_data="delete")
-        ])
-    else:  # Other pages: Back, Close, Next horizontally
-        button_rows.append([
-            InlineKeyboardButton("⬅️", callback_data=f"area_{page - 1}"),
-            InlineKeyboardButton("🗑️", callback_data="delete"),
-            InlineKeyboardButton("➡️", callback_data=f"area_{page + 1}")
-        ])
+    if total_pages > 1:
+        if page == 1:
+            button_rows.append([
+                colored_button("➡️ Next", callback_data=f"area_{page + 1}", style="success")
+            ])
+        elif page == total_pages:
+            button_rows.append([
+                colored_button("⬅️ Back", callback_data=f"area_{page - 1}", style="primary")
+            ])
+        else:
+            button_rows.append([
+                colored_button("⬅️ Back", callback_data=f"area_{page - 1}", style="primary"),
+                colored_button("➡️ Next", callback_data=f"area_{page + 1}", style="success"),
+            ])
 
+    button_rows.append([
+        colored_button("🔎 Search modules", callback_data="search_help", style="primary"),
+        colored_button("✖ Close", callback_data="delete", style="danger"),
+    ])
     return InlineKeyboardMarkup(button_rows)
 
 # Helper to generate the main menu buttons
 def get_main_menu_buttons():
     buttons = [
         [
-            InlineKeyboardButton(
-                "➕ ᴀᴅᴅ ᴍᴇ ᴛᴏ ʏᴏᴜʀ ɢʀᴏᴜᴘ", url=f"https://t.me/{app.me.username}?startgroup=true"
+            colored_button(
+                "➕ ᴀᴅᴅ ᴍᴇ ᴛᴏ ʏᴏᴜʀ ɢʀᴏᴜᴘ", url=f"https://t.me/{app.me.username}?startgroup=true", style="success"
             )
         ],
         [
-            InlineKeyboardButton("🤝 Sᴜᴘᴘᴏʀᴛ", url=config.SUPPORT_CHAT_LINK),
-            InlineKeyboardButton("👤 ᴏᴡɴᴇʀ", user_id=config.OWNER_ID)
+            colored_button("🤝 Sᴜᴘᴘᴏʀᴛ", url=config.SUPPORT_CHAT_LINK, style="primary"),
+            colored_button("👤 ᴏᴡɴᴇʀ", user_id=config.OWNER_ID, style="primary")
         ],
         [
-            InlineKeyboardButton("🆘 ʜᴇʟᴘ 🆘", callback_data="yumeko_help"),
-            InlineKeyboardButton("Sᴏᴜʀᴄᴇ Cᴏᴅᴇ", callback_data="source_code")
+            colored_button("🆘 ʜᴇʟᴘ 🆘", callback_data="yumeko_help", style="success"),
+            colored_button("Sᴏᴜʀᴄᴇ Cᴏᴅᴇ", callback_data="source_code", style="primary")
         ]
     ]
     return InlineKeyboardMarkup(buttons)
@@ -111,7 +120,8 @@ async def start_cmd(_, message : Message):
         await help_command(Client, message)
         return
 
-    x = await message.reply_text(f"`Hie {message.from_user.first_name} <3`")
+    greeting = small_caps(f"Hie {message.from_user.first_name} <3")
+    x = await message.reply_text(f"`{greeting}`")
     await sleep(0.3)
     await x.edit_text("🐾")
     await sleep(0.8)
@@ -125,19 +135,58 @@ async def start_cmd(_, message : Message):
 
     await sleep(0.2)
 
-    user_mention = message.from_user.mention(style="md")
-    bot_mention = app.me.mention(style="md")
-    await message.reply(
-        f"**𝖧𝖾𝗒, {𝗎𝗌𝖾𝗋_𝗆𝖾𝗇𝗍𝗂𝗈𝗇} 🧸**\n"
-        f"**𝖨 𝖺𝗆 {𝖻𝗈𝗍_𝗆𝖾𝗇𝗍𝗂𝗈𝗇} ♡ , 𝗒𝗈𝗎𝗋 𝗏𝖾𝗋𝗌𝖺𝗍𝗂𝗅𝖾 𝗆𝖺𝗇𝖺𝗀𝖾𝗆𝖾𝗇𝗍 𝖻𝗈𝗍, 𝖽𝖾𝗌𝗂𝗀𝗇𝖾𝖽 𝗍𝗈 𝗁𝖾𝗅𝗉 𝗒𝗈𝗎 𝗍𝖺𝗄𝖾 𝖼𝗈𝗇𝗍𝗋𝗈𝗅 𝗈𝖿 𝗒𝗈𝗎𝗋 𝗀𝗋𝗈𝗎𝗉𝗌 𝗐𝗂𝗍𝗁 𝖾𝖺𝗌𝖾 𝗎𝗌𝗂𝗇𝗀 𝗆𝗒 𝗉𝗈𝗐𝖾𝗋𝖿𝗎𝗅 𝗆𝗈𝖽𝗎𝗅𝖾𝗌 𝖺𝗇𝖽 𝖼𝗈𝗆𝗆𝖺𝗇𝖽𝗌!**\n\n"
-        f"[✨]({𝖼𝗈𝗇𝖿𝗂𝗀.𝖲𝖳𝖠𝖱𝖳_𝖨𝖬𝖦_𝖴𝖱𝖫}) **𝖶𝗁𝖺𝗍 𝖨 𝖢𝖺𝗇 𝖣𝗈:**\n"
-        f" • 𝖲𝖾𝖺𝗆𝗅𝖾𝗌𝗌 𝗆𝖺𝗇𝖺𝗀𝖾𝗆𝖾𝗇𝗍 𝗈𝖿 𝗒𝗈𝗎𝗋 𝗀𝗋𝗈𝗎𝗉𝗌\n"
-        f" • 𝖯𝗈𝗐𝖾𝗋𝖿𝗎𝗅 𝗆𝗈𝖽𝖾𝗋𝖺𝗍𝗂𝗈𝗇 𝗍𝗈𝗈𝗅𝗌\n"
-        f" • 𝖥𝗎𝗇 𝖺𝗇𝖽 𝖾𝗇𝗀𝖺𝗀𝗂𝗇𝗀 𝖿𝖾𝖺𝗍𝗎𝗋𝖾𝗌\n\n"
-        f"📚 **𝖭𝖾𝖾𝖽 𝖧𝖾𝗅𝗉?**\n"
-        f"𝖢𝗅𝗂𝖼𝗄 𝗍𝗁𝖾 𝖧𝖾𝗅𝗉 𝖻𝗎𝗍𝗍𝗈𝗇 𝖻𝖾𝗅𝗈𝗐 𝗍𝗈 𝗀𝖾𝗍 𝖺𝗅𝗅 𝗍𝗁𝖾 𝖽𝖾𝗍𝖺𝗂𝗅𝗌 𝖺𝖻𝗈𝗎𝗍 𝗆𝗒 𝗆𝗈𝖽𝗎𝗅𝖾𝗌 𝖺𝗇𝖽 𝖼𝗈𝗆𝗆𝖺𝗇𝖽𝗌.",
+    user_mention = message.from_user.mention(style="html")
+    bot_mention = app.me.mention(style="html")
+    body = (
+        rich_image(config.START_IMG_URL)
+        + f"<p><b>Hey, {user_mention} 🧸</b></p>"
+        f"<p>I'm {bot_mention}, your versatile group management assistant.</p>"
+        "<b>What I can do</b>"
+        "<ul><li>Seamless group management</li><li>Powerful moderation tools</li>"
+        "<li>Fun and engaging features</li></ul>"
+    )
+    rich_html, fallback_html = rich_screen(
+        "Welcome to Manager", body,
+        note="Your groups, made easier.",
+        quote="Tap Help to explore modules and commands.",
+    )
+    await reply_rich(
+        message, rich_html, fallback_html,
         reply_markup=get_main_menu_buttons(),
-        invert_media = True
+    )
+
+
+def module_library_screen(prefixes):
+    body = (
+        rich_image(config.HELP_IMG_URL)
+        + "<p>Choose a module below to see its guide and available commands.</p>"
+        f"<p><b>Available prefixes:</b> <code>{help_html(prefixes)}</code></p>"
+    )
+    return rich_screen(
+        "Manager · Module Library", body,
+        note="Browse the tools available to your clone.",
+        quote="Try /help with a search term to filter the module list.",
+    )
+
+
+def remember_module_search(chat_id, query, results, limit=128):
+    """Keep per-chat search navigation bounded for long-lived clone workers."""
+    MODULE_SEARCH_RESULTS.pop(chat_id, None)
+    MODULE_SEARCH_RESULTS[chat_id] = {"query": query, "modules": results}
+    while len(MODULE_SEARCH_RESULTS) > limit:
+        MODULE_SEARCH_RESULTS.pop(next(iter(MODULE_SEARCH_RESULTS)))
+
+
+def module_search_screen(query, results):
+    query_html = html.escape(query, quote=False)
+    body = (
+        f"<p>Results for <code>{query_html}</code></p>"
+        "<p>Tap a result to open its module guide.</p>"
+    )
+    return rich_screen(
+        "Manager · Search results", body,
+        note=f"{len(results)} matching modules found.",
+        quote="Search looks through module names and help descriptions.",
     )
 
 
@@ -145,123 +194,168 @@ async def start_cmd(_, message : Message):
 @error
 @save
 async def help_command(client, message: Message):
-    prefixes = " ".join(config.COMMAND_PREFIXES)
-    await message.reply(
-        text=f"**𝖧𝖾𝗋𝖾 𝗂𝗌 𝗍𝗁𝖾 𝗅𝗂𝗌𝗍 𝗈𝖿 𝖺𝗅𝗅 𝗆𝗒 𝗆𝗈𝖽𝗎𝗅𝖾𝗌!**\n"
-             f"**𝖢𝗅𝗂𝖼𝗄 𝗈𝗇 𝖺 𝗆𝗈𝖽𝗎𝗅𝖾 𝖻𝖾𝗅𝗈𝗐 𝗍𝗈 𝗀𝖾𝗍 𝖽𝖾𝗍𝖺𝗂𝗅𝖾𝖽 𝗂𝗇𝖿𝗈𝗋𝗆𝖺𝗍𝗂𝗈𝗇 𝖺𝖻𝗈𝗎𝗍 𝗂𝗍.**\n\n"
-             f"🔹 **𝖠𝗏𝖺𝗂𝗅𝖺𝖻𝗅𝖾 𝖯𝗋𝖾𝖿𝗂𝗑𝖾𝗌:** {prefixes} \n\n"
-             f"[📩]({config.HELP_IMG_URL}) **𝖥𝗈𝗎𝗇𝖽 𝖺 𝖻𝗎𝗀?**\n"
-             f"𝖱𝖾𝗉𝗈𝗋𝗍 𝗂𝗍 𝗎𝗌𝗂𝗇𝗀 𝗍𝗁𝖾 /𝖻𝗎𝗀 𝖼𝗈𝗆𝗆𝖺𝗇𝖽, 𝖺𝗇𝖽 𝖨’𝗅𝗅 𝗀𝖾𝗍 𝗂𝗍 𝖿𝗂𝗑𝖾𝖽 𝖺𝗌 𝗌𝗈𝗈𝗇 𝖺𝗌 𝗉𝗈𝗌𝗌𝗂𝖻𝗅𝖾!",
-        reply_markup=get_paginated_buttons()
-    )
+    query = parse_help_query(message.command)[:80]
+    chat_id = message.chat.id
+    if query:
+        results = filter_module_names(LOADED_MODULES.keys(), LOADED_MODULES, query)
+        remember_module_search(chat_id, query, results)
+        rich_html, fallback_html = module_search_screen(query, results)
+        if results:
+            markup = get_paginated_buttons(modules=results)
+        else:
+            markup = InlineKeyboardMarkup([[
+                colored_button("↩ All modules", callback_data="yumeko_help", style="primary")
+            ]])
+    else:
+        MODULE_SEARCH_RESULTS.pop(chat_id, None)
+        rich_html, fallback_html = module_library_screen(" ".join(config.COMMAND_PREFIXES))
+        markup = get_paginated_buttons()
+    await reply_rich(message, rich_html, fallback_html, reply_markup=markup)
 
 @app.on_callback_query(filters.regex("source_code"))
 @error
 async def source_code(_, clb: CallbackQuery):
-    await clb.answer()  # Answer the callback immediately
-    await clb.message.edit(
-        text=(
-            "✨ **Name:** Nobara Kugisaki\n"
-            "👨‍💻 **Developer:** [𝐒ᴜɴɢ ⌯ 𝐉ɪɴᴡᴏᴏ](tg://user?id=7392339658)\n\n"
-            "🤖 **Bots Under This Repository:**\n"
-            "   • [Maki Zenin](https://t.me/MakiZeninXrobot)\n"
-            "   • [Mikasa Ackerman](https://t.me/Mikasa_Xprobot)\n\n"
-            "📂 **Source Code:** [Nobara GitHub Repository](https://github.com/Eldian-Network/Nobara)"
-        ),
-        reply_markup=InlineKeyboardMarkup([
-            [
-                InlineKeyboardButton("Bᴀᴄᴋ", callback_data="st_back")
-            ]
-        ]),
-        disable_web_page_preview=True
+    await clb.answer()
+    body = (
+        "<p><b>Developer:</b> <a href=\"tg://user?id=7392339658\">Sung Jinwoo</a></p>"
+        "<p><b>Related bots</b></p>"
+        "<ul><li><a href=\"https://t.me/MakiZeninXrobot\">Maki Zenin</a></li>"
+        "<li><a href=\"https://t.me/Mikasa_Xprobot\">Mikasa Ackerman</a></li></ul>"
+        "<p><a href=\"https://github.com/Beasgohan-code/Videl1\">Videl source</a></p>"
     )
-
+    rich_html, fallback_html = rich_screen(
+        "Manager · About", body,
+        quote="A clone worker built for group management.",
+    )
+    await edit_rich(
+        clb.message, rich_html, fallback_html,
+        reply_markup=InlineKeyboardMarkup([[
+            colored_button("↩ Back", callback_data="st_back", style="primary")
+        ]]),
+        disable_web_page_preview=True,
+    )
 
 @app.on_callback_query(filters.regex(r"^yumeko_help$"))
 async def show_help_menu(client, query: CallbackQuery):
-    prefixes = " ".join(config.COMMAND_PREFIXES)
-    await query.message.edit(
-        𝗍𝖾𝗑𝗍=f"**𝖧𝖾𝗋𝖾 𝗂𝗌 𝗍𝗁𝖾 𝗅𝗂𝗌𝗍 𝗈𝖿 𝖺𝗅𝗅 𝗆𝗒 𝗆𝗈𝖽𝗎𝗅𝖾𝗌!**\n"
-             f"**𝖢𝗅𝗂𝖼𝗄 𝗈𝗇 𝖺 𝗆𝗈𝖽𝗎𝗅𝖾 𝖻𝖾𝗅𝗈𝗐 𝗍𝗈 𝗀𝖾𝗍 𝖽𝖾𝗍𝖺𝗂𝗅𝖾𝖽 𝗂𝗇𝖿𝗈𝗋𝗆𝖺𝗍𝗂𝗈𝗇 𝖺𝖻𝗈𝗎𝗍 𝗂𝗍.**\n\n"
-             f"🔹 **𝖠𝗏𝖺𝗂𝗅𝖺𝖻𝗅𝖾 𝖯𝗋𝖾𝖿𝗂𝗑𝖾𝗌:** {𝗉𝗋𝖾𝖿𝗂𝗑𝖾𝗌} \n\n"
-             f"[📩]({𝖼𝗈𝗇𝖿𝗂𝗀.𝖧𝖤𝖫𝖯_𝖨𝖬𝖦_𝖴𝖱𝖫}) **𝖥𝗈𝗎𝗇𝖽 𝖺 𝖻𝗎𝗀?**\n"
-             f"𝖱𝖾𝗉𝗈𝗋𝗍 𝗂𝗍 𝗎𝗌𝗂𝗇𝗀 𝗍𝗁𝖾 /𝖻𝗎𝗀 𝖼𝗈𝗆𝗆𝖺𝗇𝖽, 𝖺𝗇𝖽 𝖨’𝗅𝗅 𝗀𝖾𝗍 𝗂𝗍 𝖿𝗂𝗑𝖾𝖽 𝖺𝗌 𝗌𝗈𝗈𝗇 𝖺𝗌 𝗉𝗈𝗌𝗌𝗂𝖻𝗅𝖾!",
+    MODULE_SEARCH_RESULTS.pop(query.message.chat.id, None)
+    rich_html, fallback_html = module_library_screen(" ".join(config.COMMAND_PREFIXES))
+    await edit_rich(
+        query.message, rich_html, fallback_html,
         reply_markup=get_paginated_buttons(),
-        invert_media=True
     )
+
+
+@app.on_callback_query(filters.regex(r"^search_help$"))
+async def show_module_search_help(client, query: CallbackQuery):
+    body = (
+        "<p>Search module names and descriptions from any private chat.</p>"
+        "<p>Try <code>/help moderation</code> or <code>/help welcome text</code>.</p>"
+    )
+    rich_html, fallback_html = rich_screen(
+        "Manager · Find a module", body,
+        note=f"Search across {len(LOADED_MODULES)} available modules.",
+        quote="Use multiple words to narrow the results.",
+    )
+    await edit_rich(
+        query.message, rich_html, fallback_html,
+        reply_markup=InlineKeyboardMarkup([[
+            colored_button("↩ Module library", callback_data="yumeko_help", style="primary")
+        ]]),
+    )
+
 
 # Callback query handler for module help
 @app.on_callback_query(filters.regex(r"^help_\d+_\d+$"))
 async def handle_help_callback(client, query: CallbackQuery):
     data = query.data
     try:
-        # Extract the numeric index and page from the callback data
         parts = data.split("_")
         module_index = int(parts[1])
         current_page = int(parts[2])
-
         modules = sorted(LOADED_MODULES.keys())
-
-        # Retrieve the module name using the index
         module_name = modules[module_index]
         help_text = LOADED_MODULES.get(module_name, "No help available for this module.")
-
-        # Edit the message to display the help text
-        await query.message.edit(
-            text=f"{help_text}",
-            reply_markup=InlineKeyboardMarkup([
-                [InlineKeyboardButton("Back", callback_data=f"area_{current_page}")]
-            ])
+        body = f"<blockquote>{help_html(help_text)}</blockquote>"
+        rich_html, fallback_html = rich_screen(
+            f"Manager · {module_name}", body,
+            quote="Use Back to return to the module library.",
         )
-    except (ValueError, IndexError) as e:
-        await query.answer("Invalid module selected. Please try again.")
+        await edit_rich(
+            query.message, rich_html, fallback_html,
+            reply_markup=InlineKeyboardMarkup([[
+                colored_button("↩ Back to modules", callback_data=f"area_{current_page}", style="primary")
+            ]]),
+        )
+    except (ValueError, IndexError):
+        await query.answer(small_caps("Invalid module selected. Please try again."))
+
 
 # Callback query handler for pagination
 @app.on_callback_query(filters.regex(r"^area_\d+$"))
 async def handle_pagination_callback(client, query: CallbackQuery):
-    data = query.data
     try:
-        page = int(data[5:])
-        prefixes = " ".join(config.COMMAND_PREFIXES)
-
-        # Edit both the message text and reply markup
-        await query.message.edit(
-        𝗍𝖾𝗑𝗍=f"**𝖧𝖾𝗋𝖾 𝗂𝗌 𝗍𝗁𝖾 𝗅𝗂𝗌𝗍 𝗈𝖿 𝖺𝗅𝗅 𝗆𝗒 𝗆𝗈𝖽𝗎𝗅𝖾𝗌!**\n"
-             f"**𝖢𝗅𝗂𝖼𝗄 𝗈𝗇 𝖺 𝗆𝗈𝖽𝗎𝗅𝖾 𝖻𝖾𝗅𝗈𝗐 𝗍𝗈 𝗀𝖾𝗍 𝖽𝖾𝗍𝖺𝗂𝗅𝖾𝖽 𝗂𝗇𝖿𝗈𝗋𝗆𝖺𝗍𝗂𝗈𝗇 𝖺𝖻𝗈𝗎𝗍 𝗂𝗍.**\n\n"
-             f"🔹 **𝖠𝗏𝖺𝗂𝗅𝖺𝖻𝗅𝖾 𝖯𝗋𝖾𝖿𝗂𝗑𝖾𝗌:** {𝗉𝗋𝖾𝖿𝗂𝗑𝖾𝗌} \n\n"
-             f"[📩]({𝖼𝗈𝗇𝖿𝗂𝗀.𝖧𝖤𝖫𝖯_𝖨𝖬𝖦_𝖴𝖱𝖫}) **𝖥𝗈𝗎𝗇𝖽 𝖺 𝖻𝗎𝗀?**\n"
-             f"𝖱𝖾𝗉𝗈𝗋𝗍 𝗂𝗍 𝗎𝗌𝗂𝗇𝗀 𝗍𝗁𝖾 /𝖻𝗎𝗀 𝖼𝗈𝗆𝗆𝖺𝗇𝖽, 𝖺𝗇𝖽 𝖨’𝗅𝗅 𝗀𝖾𝗍 𝗂𝗍 𝖿𝗂𝗑𝖾𝖽 𝖺𝗌 𝗌𝗈𝗈𝗇 𝖺𝗌 𝗉𝗈𝗌𝗌𝗂𝖻𝗅𝖾!",
-            reply_markup=get_paginated_buttons(page),
-            invert_media=True
+        page = int(query.data[5:])
+        rich_html, fallback_html = module_library_screen(" ".join(config.COMMAND_PREFIXES))
+        search = MODULE_SEARCH_RESULTS.get(query.message.chat.id)
+        modules = search["modules"] if search is not None else None
+        if search is not None:
+            rich_html, fallback_html = module_search_screen(search["query"], modules)
+        await edit_rich(
+            query.message, rich_html, fallback_html,
+            reply_markup=get_paginated_buttons(page, modules=modules),
         )
-    except Exception as e:
-        await query.answer("Error occurred while navigating pages. Please try again.")
+    except Exception:
+        await query.answer(small_caps("Error occurred while navigating pages. Please try again."))
+
 
 # Callback query handler for main menu
+@app.on_callback_query(filters.regex(r"^st_back$"))
+async def handle_manager_home_callback(client, query: CallbackQuery):
+    MODULE_SEARCH_RESULTS.pop(query.message.chat.id, None)
+    body = (
+        rich_image(config.START_IMG_URL)
+        + "<p>Your versatile group management assistant.</p>"
+        "<b>What I can do</b><ul><li>Group management</li>"
+        "<li>Moderation tools</li><li>Fun and engaging features</li></ul>"
+    )
+    rich_html, fallback_html = rich_screen(
+        "Welcome to Manager", body,
+        note="Your groups, made easier.",
+        quote="Tap Help to explore modules and commands.",
+    )
+    await edit_rich(
+        query.message, rich_html, fallback_html,
+        reply_markup=get_main_menu_buttons(),
+    )
+
+
 @app.on_callback_query(filters.regex(r"^main_menu$"))
 async def handle_main_menu_callback(client, query: CallbackQuery):
-    prefixes = " ".join(config.COMMAND_PREFIXES)
-
-    await query.message.edit(
-        𝗍𝖾𝗑𝗍=f"**𝖧𝖾𝗋𝖾 𝗂𝗌 𝗍𝗁𝖾 𝗅𝗂𝗌𝗍 𝗈𝖿 𝖺𝗅𝗅 𝗆𝗒 𝗆𝗈𝖽𝗎𝗅𝖾𝗌!**\n"
-             f"**𝖢𝗅𝗂𝖼𝗄 𝗈𝗇 𝖺 𝗆𝗈𝖽𝗎𝗅𝖾 𝖻𝖾𝗅𝗈𝗐 𝗍𝗈 𝗀𝖾𝗍 𝖽𝖾𝗍𝖺𝗂𝗅𝖾𝖽 𝗂𝗇𝖿𝗈𝗋𝗆𝖺𝗍𝗂𝗈𝗇 𝖺𝖻𝗈𝗎𝗍 𝗂𝗍.**\n\n"
-             f"🔹 **𝖠𝗏𝖺𝗂𝗅𝖺𝖻𝗅𝖾 𝖯𝗋𝖾𝖿𝗂𝗑𝖾𝗌:** {𝗉𝗋𝖾𝖿𝗂𝗑𝖾𝗌} \n\n"
-             f"[📩]({𝖼𝗈𝗇𝖿𝗂𝗀.𝖧𝖤𝖫𝖯_𝖨𝖬𝖦_𝖴𝖱𝖫}) **𝖥𝗈𝗎𝗇𝖽 𝖺 𝖻𝗎𝗀?**\n"
-             f"𝖱𝖾𝗉𝗈𝗋𝗍 𝗂𝗍 𝗎𝗌𝗂𝗇𝗀 𝗍𝗁𝖾 /𝖻𝗎𝗀 𝖼𝗈𝗆𝗆𝖺𝗇𝖽, 𝖺𝗇𝖽 𝖨’𝗅𝗅 𝗀𝖾𝗍 𝗂𝗍 𝖿𝗂𝗑𝖾𝖽 𝖺𝗌 𝗌𝗈𝗈𝗇 𝖺𝗌 𝗉𝗈𝗌𝗌𝗂𝖻𝗅𝖾!",
+    MODULE_SEARCH_RESULTS.pop(query.message.chat.id, None)
+    rich_html, fallback_html = module_library_screen(" ".join(config.COMMAND_PREFIXES))
+    await edit_rich(
+        query.message, rich_html, fallback_html,
         reply_markup=get_paginated_buttons(),
-        invert_media=True
     )
 
 @app.on_message(filters.command(["start" , "help"], prefixes=config.COMMAND_PREFIXES) & filters.group)
 async def start_command(client, message: Message):
-    button = InlineKeyboardMarkup([
-        [InlineKeyboardButton("Sᴛᴀʀᴛ ɪɴ ᴘᴍ", url="https://t.me/Frierenzbot?start=help")]
-    ])
-    await message.reply(
-        text=f"**𝖧𝖾𝗅𝗅𝗈, {message.from_user.first_name} <3**\n"
-             f"𝖢𝗅𝗂𝖼𝗄 𝗍𝗁𝖾 𝖻𝗎𝗍𝗍𝗈𝗇 𝖻𝖾𝗅𝗈𝗐 𝗍𝗈 𝖾𝗑𝗉𝗅𝗈𝗋𝖾 𝗆𝗒 𝖿𝖾𝖺𝗍𝗎𝗋𝖾𝗌 𝖺𝗇𝖽 𝖼𝗈𝗆𝗆𝖺𝗇𝖽𝗌!",
-        reply_markup=button
+    body = (
+        f"<p>Hello, {html.escape(message.from_user.first_name)} 👋</p>"
+        "<p>Explore Manager's group tools and commands in private chat.</p>"
     )
+    rich_html, fallback_html = rich_screen(
+        "Manager · Group help", body,
+        quote="Open the private menu to browse the module library.",
+    )
+    button = InlineKeyboardMarkup([[
+        colored_button(
+            "↗ Open Manager in PM",
+            url=f"https://t.me/{app.me.username}?start=help",
+            style="primary",
+        )
+    ]])
+    await reply_rich(message, rich_html, fallback_html, reply_markup=button)
 
 
 async def is_database_empty():
