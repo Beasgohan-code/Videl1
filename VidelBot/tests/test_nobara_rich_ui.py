@@ -41,6 +41,34 @@ def test_bot_display_name_prefers_clone_identity_and_has_fallbacks():
     assert _RICH_UI.bot_display_name(SimpleNamespace(me=None), fallback="My Bot") == "My Bot"
 
 
+def _load_main_menu_buttons():
+    source = (_WORKER_ROOT / "__main__.py").read_text(encoding="utf-8")
+    tree = ast.parse(source)
+    function = next(
+        node for node in tree.body
+        if isinstance(node, ast.FunctionDef) and node.name == "get_main_menu_buttons"
+    )
+    namespace = {
+        "InlineKeyboardMarkup": InlineKeyboardMarkup,
+        "colored_button": _RICH_UI.colored_button,
+        "config": SimpleNamespace(SUPPORT_CHAT_LINK="https://example.com", OWNER_ID=123),
+        "app": SimpleNamespace(me=SimpleNamespace(username="example_bot")),
+    }
+    exec(compile(ast.Module(body=[function], type_ignores=[]), "Manager main menu test", "exec"), namespace)
+    return namespace["get_main_menu_buttons"]
+
+
+def test_help_and_main_menu_button_labels_are_all_small_caps():
+    pages = _load_pagination_function([f"module_{index}" for index in range(18)])
+    main_menu = _load_main_menu_buttons()
+    keyboards = (pages(), pages(page=2), main_menu())
+
+    for keyboard in keyboards:
+        for row in keyboard.inline_keyboard:
+            for button in row:
+                assert button.text == _RICH_UI.small_caps(button.text)
+
+
 def test_clone_worker_buttons_use_small_caps_and_explicit_colors():
     button = _RICH_UI.colored_button("Continue", callback_data="continue", style="success")
 
