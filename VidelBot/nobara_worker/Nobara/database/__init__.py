@@ -35,6 +35,9 @@ karma_collection = db.Karma
 info_collection = db.UserInfo
 greetings_collection = db.WelcomeData
 banned_chats =db.BannedChats
+guardian_settings_collection = db.GuardianSettings
+guardian_permits_collection = db.GuardianPermits
+guardian_timers_collection = db.GuardianTimers
 
 async def setup_indexes():
 
@@ -82,6 +85,13 @@ async def setup_indexes():
     await nightmode_collection.create_index("nightmode_enabled")
     await info_collection.create_index("user_id", unique=True)
     await warnings_collection.create_index([("chat_id", 1), ("user_id", 1)], unique=True)
+    await guardian_settings_collection.create_index("chat_id", unique=True)
+    await guardian_permits_collection.create_index([("chat_id", 1), ("user_id", 1)], unique=True)
+    await guardian_permits_collection.create_index([("chat_id", 1), ("username_key", 1)])
+    await guardian_timers_collection.create_index(
+        [("chat_id", 1), ("message_id", 1), ("kind", 1)], unique=True
+    )
+    await guardian_timers_collection.create_index("due_at")
 
 
     print("Indexes Setuped")

@@ -408,6 +408,8 @@ if __name__ == "__main__":
                 #     pass
             else:
                 log.info("Database is not empty. Proceeding with startup.")
+            from Nobara.modules.guardian import initialize_guardian
+            await initialize_guardian()
             scheduler.start()
             log.info("Async components initialized.")
 
