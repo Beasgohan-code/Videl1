@@ -166,7 +166,7 @@ def test_stats_break_down_registry_modes_without_claiming_live_state(monkeypatch
     values=rows(capture[-1]);assert values['👥 Registered users']=='9'
     assert values['🤖 Non-deleted clone records']=='5'
     assert values['📁 File Store records']=='1'
-    assert values['🛡️ Nobara clones']=='1'
+    assert values['🛡️ Manager clones']=='1'
     assert values['⚠️ Unsupported legacy modes']=='3'
     assert values['⚠️ Invalid records excluded']=='2' and values['👷 Local clients found']=='2'
     output=capture[-1].classic();assert 'SECRET-TOKEN' not in output and 'not runtime health' in output

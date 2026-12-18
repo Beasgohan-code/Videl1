@@ -321,11 +321,10 @@ class Watchdog:
                 self.worker_failures[bot_id] = fails + 1
                 log.warning(f"clone {bot_id} start failed ({fails + 1}x): {e}")
                 if fails + 1 == 5:
-                    import html
                     await self._clone_event(
                         "CloneFailed",
                         doc,
-                        f"❌ failed to start 5× in a row: <code>{html.escape(str(e)[:150])}</code>",
+                        f"❌ failed to start 5× in a row. Last diagnostic type: <code>{type(e).__name__}</code>",
                     )
                     await self._notify(doc.get("owner_id"),
                                        f"⚠️ Your clone bot @{doc.get('bot_username', '?')} keeps failing to start. "
@@ -335,9 +334,11 @@ class Watchdog:
     async def _clone_event(self, tag, doc, what):
         try:
             from core import botlog
-            await botlog.event(tag, f"<b>🤖 Clone bot:</b> @{doc.get('bot_username', '?')} (<code>{doc.get('_id')}</code>)\n"
-                                    f"<b>👤 Owner:</b> <code>{doc.get('owner_id')}</code>\n<b>🐕 Watchdog:</b> {what}",
-                               client=self.app)
+            mode = "Manager" if doc.get("clone_profile") == "nobara" else "File Store"
+            await botlog.event(tag, f"<b>🤖 Clone bot:</b> @{botlog.esc(doc.get('bot_username', '?'))} (<code>{botlog.esc(doc.get('_id'))}</code>)\n"
+                                    f"<b>👤 Owner:</b> <code>{botlog.esc(doc.get('owner_id'))}</code>\n"
+                                    f"<b>Mode:</b> {mode}\n<b>🐕 Watchdog:</b> {what}",
+                               client=self.app, dm=True if tag == "CloneFailed" else None)
         except Exception:
             pass
 

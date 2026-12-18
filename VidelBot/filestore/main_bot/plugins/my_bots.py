@@ -146,7 +146,7 @@ async def _unsupported_legacy_dashboard(query, bot):
     text = ("<b>⚠️ Unsupported legacy clone</b>\n\n"
             f"<b>Bot ID:</b> <code>{bot_id}</code>\n"
             f"<b>Saved mode:</b> <code>{html.escape(label)}</code>\n\n"
-            "This version runs File Store and Nobara clones only. The historical record and its data were left unchanged; "
+            "This version runs File Store and Manager clones only. The historical record and its data were left unchanged; "
             "this clone will not be started or migrated automatically. Contact the operator for a deliberate recovery.")
     buttons = [[InlineKeyboardButton("🔙 Back to My Bots", callback_data="my_bots")]]
     await smart_edit(query.message, text, InlineKeyboardMarkup(buttons))
@@ -156,7 +156,7 @@ async def _unsupported_legacy_dashboard(query, bot):
         pass
 
 
-async def _nobara_dashboard(query, bot):
+async def _manager_dashboard(query, bot):
     from core import rich
     from core.ui import smart_edit
     from filestore.worker_bot.engine import worker_engine
@@ -164,15 +164,15 @@ async def _nobara_dashboard(query, bot):
     bot_id = bot["_id"]
     running = worker_engine.get_worker(bot_id) is not None
     status = "🟢 Running" if running else "🔴 Stopped"
-    doc = (rich.Doc("🤖", "Nobara clone", "Full Nobara modules · clone-scoped runtime")
+    doc = (rich.Doc("🤖", "Manager clone", "Group management · isolated runtime")
            .status("success" if running else "warning", "Runtime", status)
            .kv_table([
                ("Bot", rich.code("@" + str(bot.get("bot_username", "unknown")))),
                ("Owner", rich.code(bot.get("owner_id"))),
                ("Log channel", rich.code(bot.get("log_channel_id", "Not set"))),
-               ("Mongo database", rich.code(f"VidelNobaraClone_{bot_id}")),
+               ("Mongo database", rich.code("Isolated per clone")),
            ])
-           .footer("Nobara starts as an isolated worker process; this panel controls its lifecycle only."))
+           .footer("Manager runs as an isolated worker process; this panel controls its lifecycle only."))
     keyboard = InlineKeyboardMarkup([
         [InlineKeyboardButton("🔴 Stop" if running else "🟢 Start", callback_data=f"toggle_bot_{bot_id}")],
         [InlineKeyboardButton("🗑 Delete clone", callback_data=f"confirm_delete_{bot_id}")],
@@ -214,7 +214,7 @@ async def dashboard_callback(client: Client, query: CallbackQuery):
 
     mode = bot.get("clone_profile", "filestore")
     if mode == "nobara":
-        return await _nobara_dashboard(query, bot)
+        return await _manager_dashboard(query, bot)
     if mode != "filestore":
         return await _unsupported_legacy_dashboard(query, bot)
 

@@ -132,6 +132,7 @@ ERROR_MESSAGE = _bool("ERROR_MESSAGE", True)
 OWNER_DM_EVENTS = set(os.environ.get(
     "OWNER_DM_EVENTS", "BotStarted BotStopped CloneCreated CloneDeleted CloneFailed StarsPayment LowDisk AutoRestart"
 ).replace(",", " ").split())
+BATBIN_LOGS_ENABLED = _bool("BATBIN_LOGS_ENABLED", True)  # upload sanitized clone error-log excerpts to batbin.me
 LOG_START_EVENTS = _bool("LOG_START_EVENTS", True)        # log returning users pressing /start
 START_LOG_COOLDOWN_MIN = env_int("START_LOG_COOLDOWN_MIN", 60)  # per user
 LOG_LOGINS = _bool("LOG_LOGINS", True)                    # log /login and /logout of the saver

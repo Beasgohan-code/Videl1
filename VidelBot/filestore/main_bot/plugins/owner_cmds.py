@@ -1,5 +1,5 @@
 """
-Owner commands for the Videl clone platform (File Store and Nobara workers)
+Owner commands for the Videl clone platform (File Store and Manager workers)
 /fsstats - Clone platform overview
 /bots   - List all bots
 /sys    - System resource usage
@@ -82,7 +82,7 @@ def _registry_view(records):
 def _profile_label(bot):
     """Display only the supported mode; never reinterpret legacy metadata."""
     profile = bot.get("clone_profile", "filestore")
-    return {"filestore": "File Store", "nobara": "Nobara"}.get(profile, "Unsupported legacy mode")
+    return {"filestore": "File Store", "nobara": "Manager"}.get(profile, "Unsupported legacy mode")
 
 
 def _local_client(worker_engine, bot_id):
@@ -133,7 +133,7 @@ async def platform_stats(client: Client, message: Message):
         ('👥 Registered users', users),
         ('🤖 Non-deleted clone records', f"{counts['total']:,}"),
         ('📁 File Store records', f"{counts['filestore']:,}"),
-        ('🛡️ Nobara clones', f"{counts['nobara']:,}"),
+        ('🛡️ Manager clones', f"{counts['nobara']:,}"),
         ('⚠️ Unsupported legacy modes', f"{counts['unsupported']:,}"),
         ('⚠️ Invalid records excluded', f'{invalid:,}'),
         ('👷 Local clients found', local_count),

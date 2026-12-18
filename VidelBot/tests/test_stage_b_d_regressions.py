@@ -367,7 +367,7 @@ def test_html_escaping_in_admins_update_and_watchdog(monkeypatch):
     monkeypatch.setattr(dog, "_clone_event", capture_event)
     run(dog.heal_workers())
     assert events and events[0][0] == "CloneFailed"
-    assert "<BadHTML" not in events[0][1] and "&lt;BadHTML &amp; Co&gt;" in events[0][1]
+    assert "<BadHTML" not in events[0][1] and "RuntimeError" in events[0][1]
 
 
 # ───────────────────── 6. Orphan clone worker cleanup ─────────────────────

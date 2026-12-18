@@ -93,7 +93,7 @@ def test_create_button_offers_telegram_or_manual_and_opens_telegram(monkeypatch)
     q.message.edit_text = edit
     run(create_bot.create_bot_callback(FakeClient(), q))
     modes = buttons(seen['kb'])
-    assert modes[next(key for key in modes if key.endswith('_nobara'))].startswith('🛡️ Nobara')
+    assert modes[next(key for key in modes if key.endswith('_nobara'))].startswith('🛡️ Manager')
     assert modes[next(key for key in modes if key.endswith('_filestore'))].startswith('📁 File Store')
     choose_mode(q, 'nobara')
     options = buttons(seen['kb'])

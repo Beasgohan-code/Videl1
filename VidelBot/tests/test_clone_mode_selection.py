@@ -40,6 +40,8 @@ def test_filestore_mode_choice_is_saved_through_token_verification(monkeypatch):
 
 def test_supervisor_start_failure_emits_sanitized_clonefailed_for_all_owners(monkeypatch):
     from core import botlog
+    import config
+    monkeypatch.setattr(config, "BATBIN_LOGS_ENABLED", False)
     from filestore.worker_bot.engine import WorkerEngine
 
     captured = []
@@ -57,10 +59,55 @@ def test_supervisor_start_failure_emits_sanitized_clonefailed_for_all_owners(mon
     assert captured[0][0] == "CloneFailed"
     assert captured[0][2]["dm"] is True
     assert "sample_file_bot" in captured[0][1]
+    assert "<b>Mode:</b> Manager" in captured[0][1]
+    assert "Recent error logs" in captured[0][1]
     assert "never-include" not in captured[0][1]
 
 
+def test_clone_failed_owner_alert_includes_manager_mode_and_batbin_link(monkeypatch):
+    from core import botlog, batbin
+    from filestore.worker_bot.engine import WorkerEngine
+    import config
+
+    captured = []
+
+    async def event(tag, body, **kwargs):
+        captured.append((tag, body, kwargs))
+
+    async def publish(_text):
+        return "https://batbin.me/test-log"
+
+    monkeypatch.setattr(botlog, "event", event)
+    monkeypatch.setattr(botlog, "_client", FakeClient())
+    monkeypatch.setattr(batbin, "publish", publish)
+    monkeypatch.setattr(config, "BATBIN_LOGS_ENABLED", True)
+    run(WorkerEngine()._report_start_failure(
+            {"_id": 987654, "owner_id": 123, "bot_username": "sample_manager_bot",
+             "clone_profile": "nobara", "bot_token_encrypted": "never-post-this"},
+            RuntimeError("Manager clone exited before startup completed"),
+        ))
+
+    tag, body, kwargs = captured[0]
+    assert tag == "CloneFailed" and kwargs["dm"] is True
+    assert "<b>Mode:</b> Manager" in body
+    assert "https://batbin.me/test-log" in body
+    assert "Nobara" not in body and "never-post-this" not in body
+
+
+def test_failure_excerpt_hides_owner_ids_and_rebrands_runtime_name():
+    from filestore.worker_bot.engine import WorkerEngine
+
+    text = WorkerEngine()._sanitized_failure_logs(
+        {"_id": 123456, "owner_id": 6265999542, "clone_profile": "nobara"},
+        "Manager clone exited before startup completed",
+    )
+    assert "Manager" in text
+    assert "Nobara" not in text
+    assert "6265999542" not in text
+
+
 def test_clone_failed_log_is_always_sent_to_owner_dms(monkeypatch):
+
     captured = []
 
     async def event(tag, body, **kwargs):

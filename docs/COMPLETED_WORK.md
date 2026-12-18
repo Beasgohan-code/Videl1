@@ -1,6 +1,6 @@
 # Completed work
 
-Historical log only: entries below document prior implementation states and are not a statement of current capabilities. New clone registrations now run Nobara in a supervised clone-specific process; saved File Store modes remain supported and unknown legacy modes are preserved without automatic conversion. Current safety notes: `docs/TELEGRAM_CLONE_REGISTRATION_SAFETY.md`.
+Historical log only: entries below document prior implementation states and are not a statement of current capabilities. New clone registrations now use the Manager runtime in a supervised clone-specific process; saved File Store modes remain supported and unknown legacy modes are preserved without automatic conversion. Current safety notes: `docs/TELEGRAM_CLONE_REGISTRATION_SAFETY.md`.
 
 ## 2026-11-04 — Studio overview and navigation refresh
 

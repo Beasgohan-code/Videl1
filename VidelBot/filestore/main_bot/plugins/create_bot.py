@@ -191,7 +191,7 @@ async def accept_token(client: Client, user_id: int, token: str, status_msg, man
     bot_username = bot_info.get("username", "unknown")
     channel_note = ("File Store uses it for file delivery and logs."
                     if state["data"].get("clone_profile", "nobara") == "filestore"
-                    else "Nobara uses it for clone log and error reports.")
+                    else "Manager uses it for clone log and error reports.")
     restore_notice = (
         "<b>Restoring a removed clone:</b> Continuing will update its token and channel "
         "and reactivate its saved settings, including any shortener configuration. "
@@ -306,7 +306,7 @@ async def _finish_creation(client, user, status_msg, state):
         [styled_button("⚙️ Bot dashboard", style="primary", callback_data=f"dashboard_{bot_id}")],
         [styled_button("🔙 Back to menu", callback_data="back_menu")],
     ]
-    mode_label = "Nobara" if data.get("clone_profile") == "nobara" else "File Store"
+    mode_label = "Manager" if data.get("clone_profile") == "nobara" else "File Store"
     doc = (rich.Doc("✅", title, f"{mode_label} clone creation complete")
            .status("success" if worker_started else "warning", status)
            .kv_table([
@@ -401,14 +401,14 @@ async def _begin_creation(client: Client, query: CallbackQuery, *, manual: bool 
         from core import rich
         from core.ui import styled_button
         kb = InlineKeyboardMarkup([
-            [styled_button("🛡️ Nobara · group management", style="primary",
+            [styled_button("🛡️ Manager · group management", style="primary",
                            callback_data=f"clone_setup_{nonce}_nobara")],
             [styled_button("📁 File Store · file sharing", style="success",
                            callback_data=f"clone_setup_{nonce}_filestore")],
             *_creation_cancel_kb(state, "mode").inline_keyboard,
         ])
         doc = (rich.Doc("🤖", "Choose your clone mode", "Step 1 · select what your bot will do")
-               .status("info", "Nobara", "Group management and moderation features")
+               .status("info", "Manager", "Group management and moderation features")
                .status("success", "File Store", "File storage, sharing links, and delivery")
                .footer("This choice is saved with the clone. Restoring a saved clone keeps its original mode."))
         await rich.edit(query.message, doc, reply_markup=kb)
@@ -473,7 +473,7 @@ async def _show_connection_choice(client, query, state):
     kb.append([styled_button("🔑 Paste a token", style="primary",
                              callback_data=f"clone_setup_{nonce}_manual")])
     kb.extend(_creation_cancel_kb(state, "choice").inline_keyboard)
-    mode = "Nobara" if state.get("data", {}).get("clone_profile") == "nobara" else "File Store"
+    mode = "Manager" if state.get("data", {}).get("clone_profile") == "nobara" else "File Store"
     doc = (rich.Doc("🤖", f"Create your {mode} bot", "Step 2 · choose a secure connection method")
            .status("info", f"Selected mode: {mode}")
            .status("success" if enabled else "warning", "Telegram creation",

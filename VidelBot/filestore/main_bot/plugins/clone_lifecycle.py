@@ -3,7 +3,7 @@ Clone lifecycle: a clone nobody uses for CLONE_INACTIVE_DAYS (default 7) is deac
 
 • activity = any message / button press inside the clone (worker middleware → main_db.update_last_active)
 • a day before (¼ of the period for very short periods) the owner gets a warning with ✅ Keep it running
-• supported File Store/Nobara deactivation confirms the local worker stop before updating the registry.
+• supported File Store/Manager deactivation confirms the local worker stop before updating the registry.
 • Retired/unknown profile records are preserved and left untouched.
 • the owner gets 🟢 Reactivate and the log channel a #CloneDeactivated entry
 • reactivating (here or with 🟢 Start in the dashboard) restarts the inactivity clock

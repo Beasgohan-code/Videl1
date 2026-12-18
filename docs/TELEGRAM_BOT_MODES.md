@@ -12,7 +12,7 @@ online worker. An unsuccessful refresh can leave a cached older snapshot.
 The `/clone` card keeps the original small-caps FileStore layout and **Create
 Bot** button. After the user taps it and passes the existing clone eligibility,
 quota and cooldown checks, the first screen offers two saved runtime modes:
-**Nobara** for group management/moderation, or **File Store** for file sharing.
+**Manager** for group management/moderation, or **File Store** for file sharing.
 The next screen always offers **Paste a token**. It also offers **Create a bot
 with Telegram** only if `MANAGED_BOTS` and the outgoing bridge are enabled and a
 fresh bounded `getMe` identifies the configured bot and reports
@@ -33,21 +33,24 @@ user, including a renamed bot. Videl sends its username (when valid) and numeric
 ID in private and requires an explicit one-use five-minute confirmation before
 retrieving a token. It then checks both the token prefix and Telegram's token
 validation result against the proposed bot ID before continuing through log
-channel verification and registration in the selected runtime mode. Nobara runs
-in an isolated worker process, with eval and self-update
-commands disabled. The standalone primary Group Management and Music workers
-remain retired; Nobara's group modules run inside Nobara clones. Explicit unknown
+channel verification and registration in the selected runtime mode. Manager runs
+in an isolated worker process, with eval and self-update commands disabled. The
+standalone primary Group Management and Music workers remain retired; group
+management features run inside Manager clones. Explicit unknown
 legacy mode records remain preserved and are not relabeled or started. If the update or confirmation is
 missing or uncertain, manual token setup remains available.
 
 Clone startup failures, unhandled File Store worker-handler exceptions, and
-Nobara errors routed through its Pyrogram/PTB error handlers emit a sanitized
+Manager errors routed through its Pyrogram/PTB error handlers emit a sanitized
 `#CloneFailed` event to the configured log channel and directly to all
 configured owner DMs, even when `OWNER_DM_EVENTS` is customized. Alerts include
-clone identity, selected mode, clone-owner ID and a safe diagnostic; raw
-exception text is withheld to avoid exposing credentials. This does not include
-errors caught and suppressed inside individual features, transport/library logs,
-or process output that bypasses those standard handlers.
+clone identity, selected mode, clone-owner ID, safe diagnostics, a bounded inline
+log tail, and a Batbin link when upload succeeds. Logs are scrubbed of known
+credentials, bot tokens, database URIs, and clone-owner IDs before upload. Batbin
+pastes may be public to anyone with the link; set `BATBIN_LOGS_ENABLED=False` to
+keep logs local. Raw exception text is withheld from the alert. This does not
+include errors caught and suppressed inside individual features, transport/library
+logs, or process output that bypasses those standard handlers.
 
 The managed link, candidate, timeout and retrieval-failure screens use controls
 bound to the active in-process managed attempt. Their Cancel and manual-token
