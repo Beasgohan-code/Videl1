@@ -39,6 +39,23 @@ def test_clone_worker_buttons_use_small_caps_and_explicit_colors():
     assert _RICH_UI.colored_button("Help", callback_data="help").style == ButtonStyle.PRIMARY
 
 
+def test_start_handler_does_not_send_a_cross_bot_cached_media_id():
+    source = (_WORKER_ROOT / "__main__.py").read_text(encoding="utf-8")
+    tree = ast.parse(source)
+    start_handler = next(
+        node for node in tree.body
+        if isinstance(node, ast.AsyncFunctionDef) and node.name == "start_cmd"
+    )
+    media_calls = [
+        node for node in ast.walk(start_handler)
+        if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Attribute)
+        and node.func.attr == "reply_cached_media"
+    ]
+
+    assert media_calls == []
+
+
 def test_search_query_parser_preserves_start_help_deep_link():
     assert _RICH_UI.parse_help_query(["/help", "welcome", "text"]) == "welcome text"
     assert _RICH_UI.parse_help_query(["start", "help"]) == ""

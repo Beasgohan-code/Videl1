@@ -131,10 +131,8 @@ async def start_cmd(_, message : Message):
     await sleep(0.8)
     await x.delete()
 
-    await message.reply_cached_media(file_id = "CAACAgUAAxkBAAJuUGeBadZTdf_CjZY5sg_-DiHVwN6NAAI4FAACMBsIVIcDmYcfk1ruHgQ")
-
-    await sleep(0.2)
-
+    # Do not send a hard-coded Telegram file_id here: file IDs are scoped to the
+    # bot that obtained them, so this fails with MEDIA_EMPTY on Manager clones.
     user_mention = message.from_user.mention(style="html")
     bot_mention = app.me.mention(style="html")
     body = (
