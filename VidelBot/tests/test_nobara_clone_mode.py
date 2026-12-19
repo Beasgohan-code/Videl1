@@ -121,7 +121,7 @@ def test_manager_chatbot_ignores_non_reply_messages_without_error():
                    if isinstance(node, ast.AsyncFunctionDef) and node.name == "handle_chatbot")
     decorator = handler.decorator_list[0]
     message_filter = decorator.args[0]
-    expected_filter = ast.parse("filters.group & filters.reply", mode="eval").body
+    expected_filter = ast.parse("filters.group & filters.reply & filters.text", mode="eval").body
     assert ast.dump(message_filter) == ast.dump(expected_filter)
 
     handler.decorator_list = []
@@ -163,6 +163,73 @@ def test_manager_chatbot_ignores_non_reply_messages_without_error():
     run(namespace["handle_chatbot"](ClientStub(), MessageStub()))
     assert calls == [-100]
     assert "API key is not configured" in MessageStub.replies[-1]
+
+
+def test_manager_chatbot_upstream_failure_is_temporary_and_secret_free():
+    import ast
+    from pathlib import Path
+    from types import SimpleNamespace
+    from tests.harness import run
+
+    source = Path(__file__).resolve().parents[1] / "nobara_worker" / "Nobara" / "modules" / "chatbot.py"
+    tree = ast.parse(source.read_text(encoding="utf-8"), filename=str(source))
+    handler = next(node for node in tree.body
+                   if isinstance(node, ast.AsyncFunctionDef) and node.name == "handle_chatbot")
+    handler.decorator_list = []
+    captured, warnings, disabled = {}, [], []
+
+    class APIClient:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *_args):
+            return None
+
+        async def get(self, url, params):
+            captured.update(url=url, params=params)
+            raise OSError("upstream detail includes a secret")
+
+    class ClientStub:
+        async def send_chat_action(self, *_args, **_kwargs):
+            return None
+
+    class MessageStub:
+        from_user = SimpleNamespace(id=123)
+        chat = SimpleNamespace(id=-100)
+        reply_to_message = SimpleNamespace(from_user=SimpleNamespace(id=777))
+        text = "hello"
+
+        def __init__(self):
+            self.replies = []
+
+        async def reply_text(self, text):
+            self.replies.append(text)
+
+    namespace = {
+        "Client": object,
+        "Message": object,
+        "ChatAction": SimpleNamespace(TYPING="typing"),
+        "config": SimpleNamespace(BOT_ID=777, BRAINSHOP_API_KEY="synthetic-secret"),
+        "is_chatbot_enabled": lambda _chat_id: _enabled(),
+        "disable_chatbot": lambda chat_id: disabled.append(chat_id),
+        "httpx": SimpleNamespace(AsyncClient=lambda **_kwargs: APIClient(),
+                                  Timeout=lambda *_args, **_kwargs: None),
+        "log": SimpleNamespace(warning=lambda *args: warnings.append(args)),
+    }
+
+    async def _enabled():
+        return True
+
+    exec(compile(ast.Module(body=[handler], type_ignores=[]), str(source), "exec"), namespace)
+    message = MessageStub()
+    run(namespace["handle_chatbot"](ClientStub(), message))
+
+    assert captured.get("url", "").startswith("https://"), (captured, warnings, message.replies)
+    assert captured["params"]["key"] == "synthetic-secret"
+    assert message.replies and "temporarily unavailable" in message.replies[-1]
+    assert disabled == []
+    assert warnings and "OSError" in warnings[0][1]
+    assert "synthetic-secret" not in repr(warnings)
 
 
 def test_manager_sticker_emoji_matcher_does_not_depend_on_pyrogram_emoji_module():

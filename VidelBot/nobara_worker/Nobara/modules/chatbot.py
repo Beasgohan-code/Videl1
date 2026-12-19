@@ -1,4 +1,4 @@
-from Nobara import app , CHATBOT_GROUP
+from Nobara import app, CHATBOT_GROUP, log
 from Nobara.database.chatbotdb import enable_chatbot , disable_chatbot , is_chatbot_enabled
 from pyrogram import Client , filters
 from pyrogram.types import Message , CallbackQuery , InlineKeyboardButton , InlineKeyboardMarkup
@@ -50,7 +50,7 @@ async def toggle_announcements(client: Client, callback_query : CallbackQuery):
         await disable_chatbot(chat_id)
         await callback_query.message.edit_text("**🔴 𝖢𝗁𝖺𝗍𝖡𝗈𝗍 𝗁𝖺𝗏𝖾 𝖻𝖾𝖾𝗇 𝖽𝗂𝗌𝖺𝖻𝗅𝖾𝖽 𝖿𝗈𝗋 𝗍𝗁𝗂𝗌 𝖼𝗁𝖺𝗍.**")
 
-@app.on_message(filters.group & filters.reply, group=CHATBOT_GROUP)
+@app.on_message(filters.group & filters.reply & filters.text, group=CHATBOT_GROUP)
 @error
 @save
 async def handle_chatbot(client: Client, message: Message):
@@ -69,39 +69,38 @@ async def handle_chatbot(client: Client, message: Message):
         await message.reply_text("Chatbot is unavailable: its BrainShop API key is not configured by the operator.")
         return
 
-    await client.send_chat_action(message.chat.id, action=ChatAction.TYPING)
-    m = message.text
+    text = getattr(message, "text", None)
+    if not isinstance(text, str) or not text.strip():
+        return
 
-    # Fetch chatbot response from API asynchronously.
+    await client.send_chat_action(message.chat.id, action=ChatAction.TYPING)
+
+    # A transient upstream failure must not permanently switch off the feature
+    # for the entire chat. Keep diagnostics secret-free and fail this reply only.
     try:
-        async with httpx.AsyncClient(timeout=15) as client:
-            kuki_response = await client.get(
-                "http://api.brainshop.ai/get",
+        async with httpx.AsyncClient(timeout=httpx.Timeout(10, connect=3)) as api_client:
+            response = await api_client.get(
+                "https://api.brainshop.ai/get",
                 params={
                     "bid": 176809,
                     "key": config.BRAINSHOP_API_KEY,
                     "uid": user.id,
-                    "msg": m,
+                    "msg": text.strip()[:1000],
                 }
             )
-            response_data = kuki_response.json()
-            bot_response = response_data.get("cnt", "𝖨 𝖼𝗈𝗎𝗅𝖽𝗇'𝗍 𝗉𝗋𝗈𝖼𝖾𝗌𝗌 𝗍𝗁𝖺𝗍 𝗋𝗂𝗀𝗁𝗍 𝗇𝗈𝗐.")
-    except httpx.RequestError as e:
-        print(f"𝖤𝗋𝗋𝗈𝗋 𝖿𝖾𝗍𝖼𝗁𝗂𝗇𝗀 𝖼𝗁𝖺𝗍𝖻𝗈𝗍 𝗋𝖾𝗌𝗉𝗈𝗇𝗌𝖾: {e}")
-        bot_response = None
-    except Exception as e:
-        print(f"Unexpected error: {e}")
-        bot_response = None
-
-    if bot_response is None:
-        # Notify the group about the issue and disable the chatbot.
-        await message.reply_text(
-            "❌ 𝖢𝗁𝖺𝗍𝖻𝗈𝗍 𝗂𝗌 𝖿𝖺𝖼𝗂𝗇𝗀 𝗂𝗌𝗌𝗎𝖾𝗌 𝖺𝗇𝖽 𝗁𝖺𝗌 𝖻𝖾𝖾𝗇 𝖽𝗂𝗌𝖺𝖻𝗅𝖾𝖽 𝖿𝗈𝗋 𝗇𝗈𝗐. 𝖯𝗅𝖾𝖺𝗌𝖾 𝖼𝗈𝗇𝗍𝖺𝖼𝗍 𝗍𝗁𝖾 𝖻𝗈𝗍 𝗌𝗎𝗉𝗉𝗈𝗋𝗍."
-        )
-        await disable_chatbot(message.chat.id)
+            response.raise_for_status()
+            payload = response.json()
+            if not isinstance(payload, dict):
+                raise ValueError("Invalid chatbot response")
+            candidate = payload.get("cnt")
+            if not isinstance(candidate, str) or not candidate.strip():
+                raise ValueError("Chatbot response is empty")
+            bot_response = candidate.strip()[:4000]
+    except Exception as exc:
+        log.warning("Chatbot API request failed (%s)", type(exc).__name__)
+        await message.reply_text("Chatbot is temporarily unavailable. Please try again later.")
         return
 
-    # Reply to the user's message.
     await message.reply_text(bot_response)
 
 __module__ = "𝖢𝗁𝖺𝗍𝖻𝗈𝗍"
