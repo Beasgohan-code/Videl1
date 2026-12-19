@@ -248,7 +248,8 @@ def test_zero_unescaped_str_e_in_html_messages():
     send_methods = {"reply_text", "reply", "edit_text", "edit", "send_message"}
     offenders = []
     for p in sorted(root.rglob("*.py")):
-        if "tests" in p.parts or "__pycache__" in p.parts:
+        if ("tests" in p.parts
+                or any(part in {"__pycache__", ".venv", ".venv-ci", "node_modules"} for part in p.parts)):
             continue
         tree = ast.parse(p.read_text(encoding="utf-8"), filename=str(p))
         for node in ast.walk(tree):

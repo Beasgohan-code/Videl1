@@ -7,7 +7,7 @@ import {ApiError,request,type Session} from '../lib/api';
 const features=[
   ['filestore_enabled','File Store'],['batch_links','Batch links'],['permanent_link','Permanent links'],
   ['force_subscribe','Force subscribe'],['force_sub_request_mode','Join-request mode'],['auto_delete','Auto-delete'],
-  ['protect_content','Protect content'],['media_encoder','Media encoder'],['auto_watermark','Auto-watermark'],['group_moderation','Group moderation'],
+  ['protect_content','Protect content'],['media_encoder','Media encoder'],['auto_watermark','Auto-watermark'],
 ] as const;
 type Key=typeof features[number][0];
 type Summary=Record<Key,boolean|null>;

@@ -1,5 +1,4 @@
 from Videl.custom_filter import register
-from Videl.helper.disable import disable
 from Videl.uploader import upload
 from Videl.utils.async_http import get
 from Videl.utils.decorators import *
@@ -35,8 +34,7 @@ def get_top_result(results):
     }
 
 
-@register(pattern="findanime", disable=True)
-@disable
+@register(pattern="findanime")
 @exception
 @rate_limit(RATE_LIMIT_HEAVY)
 async def saucenao_search(client, message):

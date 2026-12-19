@@ -4,7 +4,6 @@ import random
 from pyrogram.types import ReplyParameters
 
 from Videl.custom_filter import register
-from Videl.helper.disable import disable
 from Videl.utils.async_http import get
 from Videl.utils.decorators import *
 
@@ -12,8 +11,7 @@ from Videl.utils.decorators import *
 @usage("/wall [query]")
 @example("/wall naruto")
 @description("This will send desired wallpaper.")
-@register(pattern="wall", disable=True)
-@disable
+@register(pattern="wall")
 @rate_limit(RATE_LIMIT_HEAVY)
 async def some1(client, message):
     try:

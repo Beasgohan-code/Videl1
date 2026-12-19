@@ -682,10 +682,14 @@ async def _delete_later(msgs, delay: int):
             pass
 
 
-@Client.on_message(filters.command(["renameset", "rename_settings", "renamesettings"]) & filters.user(config.ADMINS))
+@Client.on_message(filters.command(["renameset", "rename_settings", "renamesettings"]))
 async def renameset_cmd(client: Client, message: Message):
+    user = getattr(message, "from_user", None)
+    if not user or user.id not in config.ADMINS:
+        return await message.reply_text("👮 Admins only.")
     text, kb = await admin_view()
-    await message.reply_text(text, reply_markup=kb)
+    from core.ui import send_with_preview
+    return await send_with_preview(client, message.chat.id, text, kb, reply_to=message.id)
 
 
 # ─────────────────────────── incoming files ───────────────────────────

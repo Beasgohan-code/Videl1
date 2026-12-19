@@ -6,7 +6,6 @@ import random
 from pyrogram.types import InlineKeyboardButton, InlineKeyboardMarkup, InputMediaPhoto
 
 from Videl.custom_filter import callbackquery, register
-from Videl.helper.disable import disable
 from Videl.utils.async_http import get
 
 
@@ -29,8 +28,7 @@ async def anime_quote(anime):
 
 from pyrogram.enums import ParseMode
 
-@register(pattern="quote", disable=True)
-@disable
+@register(pattern="quote")
 async def quotes(client, message):
     try:
         anim: str = message.text.split(None, 1)[1]
@@ -58,8 +56,7 @@ async def change_quote(client, query):
     await query.edit_message_text(msg, reply_markup=keyboard, parse_mode=ParseMode.HTML)
 
 
-@register(pattern="animequotes", disable=True)
-@disable
+@register(pattern="animequotes")
 async def animequotes(client, message):
     keyboard = InlineKeyboardMarkup(
         [[InlineKeyboardButton("Change 🔁", callback_data="changek_quote")]]

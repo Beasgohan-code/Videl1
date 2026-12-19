@@ -3,7 +3,6 @@ import random
 from pyrogram.types import ReplyParameters
 
 from Videl.custom_filter import register as cum
-from Videl.helper.disable import disable
 
 reactions = [
     "( ͡° ͜ʖ ͡°)",
@@ -211,8 +210,7 @@ reactions = [
 ]
 
 
-@cum(pattern="react", disable=True)
-@disable
+@cum(pattern="react")
 async def react(client, message):
     react = random.choice(reactions)
     if message.reply_to_message_id:

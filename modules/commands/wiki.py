@@ -9,7 +9,6 @@ from wikipedia.exceptions import DisambiguationError, PageError
 
 from Videl import LOGGER
 from Videl.custom_filter import register
-from Videl.helper.disable import disable
 from Videl.utils.decorators import *
 
 
@@ -23,8 +22,7 @@ async def get_wikipedia_summary(search):
     return await asyncio.to_thread(_wikipedia_summary_sync, search)
 
 
-@register(pattern="wiki", disable=True)
-@disable
+@register(pattern="wiki")
 @rate_limit(RATE_LIMIT_HEAVY)
 async def wiki(client, message):
     if message.reply_to_message:

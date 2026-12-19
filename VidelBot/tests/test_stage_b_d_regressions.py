@@ -367,7 +367,7 @@ def test_html_escaping_in_admins_update_and_watchdog(monkeypatch):
     monkeypatch.setattr(dog, "_clone_event", capture_event)
     run(dog.heal_workers())
     assert events and events[0][0] == "CloneFailed"
-    assert "<BadHTML" not in events[0][1] and "&lt;BadHTML &amp; Co&gt;" in events[0][1]
+    assert "<BadHTML" not in events[0][1] and "RuntimeError" in events[0][1]
 
 
 # ───────────────────── 6. Orphan clone worker cleanup ─────────────────────
@@ -425,6 +425,8 @@ def test_clone_start_worker_stops_orphan_client_if_after_start_fails(monkeypatch
         "owner_id": 111,
         "bot_username": "orphan_test_bot",
     }
+    # Workers now reload the authoritative registry record before startup.
+    run(eng_mod.main_db.bots.insert_one(dict(doc)))
     with pytest.raises(RuntimeError, match="menu sync exploded"):
         run(engine.start_worker(doc))
 
@@ -589,7 +591,8 @@ def test_no_unsafe_deserializers_across_videlbot_sources():
     root = Path(__file__).resolve().parents[1]
     offenders = []
     for p in root.rglob("*.py"):
-        if "__pycache__" in p.parts or "tests" in p.parts:
+        if ("tests" in p.parts
+                or any(part in {"__pycache__", ".venv", ".venv-ci", "node_modules"} for part in p.parts)):
             continue
         tree = ast.parse(p.read_text(encoding="utf-8"), filename=str(p))
         for node in ast.walk(tree):

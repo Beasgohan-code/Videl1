@@ -13,6 +13,7 @@ import keep_alive
 
 
 def test_telegram_snapshot_plugin_has_no_calculator_command_or_poll_listener():
+    plugin_manager.set_plugins_dir(Path("plugins"))
     manifest = plugin_manager.discover()["widget"]
     assert manifest.commands == []
     assert issubclass(plugin.Plugin, PluginBase)

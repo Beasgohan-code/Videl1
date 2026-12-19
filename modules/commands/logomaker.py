@@ -9,7 +9,6 @@ import random
 from PIL import Image, ImageDraw, ImageFont
 
 from Videl.custom_filter import register
-from Videl.helper.disable import disable
 from Videl.utils.async_http import get
 from Videl.utils.decorators import *
 
@@ -274,8 +273,7 @@ def _render_logo(image_bytes, text, fname):
 @usage("/logo [text]")
 @example("/logo meow")
 @description("Generates logo image, try for yourself.")
-@register(pattern="logo", disable=True)
-@disable
+@register(pattern="logo")
 @exception
 async def lego(client, message):
     # Safer arg parsing
