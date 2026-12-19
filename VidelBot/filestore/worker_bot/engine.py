@@ -1071,7 +1071,7 @@ class WorkerEngine:
                 self.workers[bot_id] = worker
             worker._monitor_task = asyncio.create_task(
                 self._monitor_manager_exit(worker), name=f"manager-exit-{bot_id}")
-            log.info("Manager clone started: @%s (ID: %s; profile=Manager)", me.username, bot_id)
+            log.info("Manager clone started: @%s (ID: %s; profile=Manager)", identity.username, bot_id)
         except Exception:
             if process is not None and process.returncode is None:
                 try:

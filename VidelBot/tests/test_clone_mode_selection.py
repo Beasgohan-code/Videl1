@@ -74,6 +74,54 @@ def test_selected_manager_mode_is_not_silently_replaced_when_restoring_filestore
     assert saved["clone_profile"] == "filestore"
 
 
+def test_manager_start_completes_after_readiness_and_logs_username(monkeypatch, tmp_path):
+    import asyncio
+    import filestore.worker_bot.engine as engine_module
+    from filestore.worker_bot.engine import WorkerEngine, _ManagerWorkerProcess
+
+    bot_id = 123457
+    engine = WorkerEngine()
+    bot_doc = {"_id": bot_id, "owner_id": 123, "bot_username": "sample_manager_bot",
+               "clone_profile": "nobara", "bot_token_encrypted": "encrypted"}
+    monkeypatch.setenv("NOBARA_RUNTIME_ROOT", str(tmp_path))
+    monkeypatch.setattr(engine_module, "decrypt_token", lambda _token: "synthetic-token")
+
+    class Stdout:
+        def __init__(self):
+            self.lines = [f"NOBARA_READY:{bot_id}:sample_manager_bot\n".encode(), b""]
+
+        async def readline(self):
+            return self.lines.pop(0)
+
+    class Process:
+        pid = 12345
+        returncode = None
+
+        def __init__(self):
+            self.stdout = Stdout()
+
+        async def wait(self):
+            await asyncio.Future()
+
+    async def spawn_process(*_args, **_kwargs):
+        return Process()
+
+    monkeypatch.setattr(engine_module.asyncio, "create_subprocess_exec", spawn_process)
+    result = run(engine._start_manager_worker_locked(bot_doc))
+    worker = engine.get_worker(bot_id)
+
+    assert result is None
+    assert isinstance(worker, _ManagerWorkerProcess)
+    assert worker.me.username == "sample_manager_bot"
+    worker._monitor_task.cancel()
+
+    async def finish_monitor():
+        await asyncio.gather(worker._monitor_task, return_exceptions=True)
+
+    run(finish_monitor())
+    engine.workers.clear()
+
+
 def test_manager_start_replaces_a_stale_filestore_runtime(monkeypatch):
     from filestore.worker_bot.engine import WorkerEngine
 
