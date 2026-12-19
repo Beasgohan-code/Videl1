@@ -48,14 +48,14 @@ async def alive_command(client: Client, message: Message):
     rich_html, fallback_html = rich_screen(
         title,
         rich_image(config.ALIVE_IMG_URL) + rich_table,
-        note="All systems are online.",
-        quote="Ready to help keep your groups running smoothly.",
+        note="Everything is humming along.",
+        quote="Your community tools are ready when you are.",
     )
     fallback_html = (
         f"<b>{html.escape(title)}</b><br>"
         f'<a href="{html.escape(config.ALIVE_IMG_URL, quote=True)}">View status image</a><br>'
-        "<blockquote>All systems are online.</blockquote>"
-        f"{fallback_table}<br><blockquote>Ready to help keep your groups running smoothly.</blockquote>"
+        "<blockquote>Everything is humming along.</blockquote>"
+        f"{fallback_table}<br><blockquote>Your community tools are ready when you are.</blockquote>"
     )
 
     keyboard = InlineKeyboardMarkup([

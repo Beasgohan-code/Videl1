@@ -86,7 +86,7 @@ def get_paginated_buttons(page=1, items_per_page=15, modules=None):
             ])
 
     button_rows.append([
-        colored_button("🔎 Search modules", callback_data="search_help", style="primary"),
+        colored_button("🔎 Search tools", callback_data="search_help", style="primary"),
         colored_button("✖ Close", callback_data="delete", style="danger"),
     ])
     return InlineKeyboardMarkup(button_rows)
@@ -104,7 +104,8 @@ def get_main_menu_buttons():
             colored_button("👤 ᴏᴡɴᴇʀ", user_id=config.OWNER_ID, style="primary")
         ],
         [
-            colored_button("🆘 ʜᴇʟᴘ 🆘", callback_data="yumeko_help", style="success"),
+            colored_button("✨ Explore tools", callback_data="yumeko_help", style="success"),
+            colored_button("🔎 Find a tool", callback_data="search_help", style="primary"),
             colored_button("ℹ️ About", callback_data="about", style="primary")
         ]
     ]
@@ -138,15 +139,15 @@ async def start_cmd(_, message : Message):
     body = (
         rich_image(config.START_IMG_URL)
         + f"<p><b>Hey, {user_mention} 🧸</b></p>"
-        f"<p>I'm {bot_mention}, your versatile group management assistant.</p>"
-        "<b>What I can do</b>"
-        "<ul><li>Seamless group management</li><li>Powerful moderation tools</li>"
-        "<li>Fun and engaging features</li></ul>"
+        f"<p>I'm {bot_mention}, your group's calm, capable command partner.</p>"
+        "<b>Made for your community</b>"
+        "<ul><li>Keep conversations tidy with practical moderation</li><li>Automate welcomes and group routines</li>"
+        "<li>Add a little fun with games, media, and community tools</li></ul>"
     )
     rich_html, fallback_html = rich_screen(
-        f"Welcome to {bot_display_name(app)}", body,
-        note="Your groups, made easier.",
-        quote="Tap Help to explore modules and commands.",
+        f"{bot_display_name(app)} · Your command deck", body,
+        note="Your group. Your settings. One simple toolkit.",
+        quote="Pick a tool, then search by the task you have in mind.",
     )
     await reply_rich(
         message, rich_html, fallback_html,
@@ -157,13 +158,13 @@ async def start_cmd(_, message : Message):
 def module_library_screen(prefixes):
     body = (
         rich_image(config.HELP_IMG_URL)
-        + "<p>Choose a module below to see its guide and available commands.</p>"
+        + "<p>Choose a tool to open its quick guide and commands.</p>"
         f"<p><b>Available prefixes:</b> <code>{help_html(prefixes)}</code></p>"
     )
     return rich_screen(
-        f"{bot_display_name(app)} · Module Library", body,
-        note="Browse the tools available to your clone.",
-        quote="Try /help with a search term to filter the module list.",
+        f"{bot_display_name(app)} · Your toolkit", body,
+        note="Useful tools, one tap away.",
+        quote="Need something specific? Search by the task you have in mind.",
     )
 
 
@@ -179,12 +180,12 @@ def module_search_screen(query, results):
     query_html = html.escape(query, quote=False)
     body = (
         f"<p>Results for <code>{query_html}</code></p>"
-        "<p>Tap a result to open its module guide.</p>"
+        "<p>Tap a result for its commands and setup notes.</p>"
     )
     return rich_screen(
-        f"{bot_display_name(app)} · Search results", body,
+        f"{bot_display_name(app)} · Quick search", body,
         note=f"{len(results)} matching modules found.",
-        quote="Search looks through module names and help descriptions.",
+        quote="Search by a tool name or what you want to do.",
     )
 
 
@@ -202,7 +203,7 @@ async def help_command(client, message: Message):
             markup = get_paginated_buttons(modules=results)
         else:
             markup = InlineKeyboardMarkup([[
-                colored_button("↩ All modules", callback_data="yumeko_help", style="primary")
+                colored_button("↩ All tools", callback_data="yumeko_help", style="primary")
             ]])
     else:
         MODULE_SEARCH_RESULTS.pop(chat_id, None)
@@ -244,7 +245,7 @@ async def show_help_menu(client, query: CallbackQuery):
 @app.on_callback_query(filters.regex(r"^search_help$"))
 async def show_module_search_help(client, query: CallbackQuery):
     body = (
-        "<p>Search module names and descriptions from any private chat.</p>"
+        "<p>Tell me what you need and I'll point you to the right tool.</p>"
         "<p>Try <code>/help moderation</code> or <code>/help welcome text</code>.</p>"
     )
     rich_html, fallback_html = rich_screen(
@@ -255,7 +256,7 @@ async def show_module_search_help(client, query: CallbackQuery):
     await edit_rich(
         query.message, rich_html, fallback_html,
         reply_markup=InlineKeyboardMarkup([[
-            colored_button("↩ Module library", callback_data="yumeko_help", style="primary")
+            colored_button("↩ Your toolkit", callback_data="yumeko_help", style="primary")
         ]]),
     )
 
@@ -274,12 +275,12 @@ async def handle_help_callback(client, query: CallbackQuery):
         body = f"<blockquote>{help_html(help_text)}</blockquote>"
         rich_html, fallback_html = rich_screen(
             f"{bot_display_name(app)} · {module_name}", body,
-            quote="Use Back to return to the module library.",
+            quote="Use Back to return to your toolkit.",
         )
         await edit_rich(
             query.message, rich_html, fallback_html,
             reply_markup=InlineKeyboardMarkup([[
-                colored_button("↩ Back to modules", callback_data=f"area_{current_page}", style="primary")
+                colored_button("↩ Back to toolkit", callback_data=f"area_{current_page}", style="primary")
             ]]),
         )
     except (ValueError, IndexError):
@@ -310,14 +311,14 @@ async def handle_manager_home_callback(client, query: CallbackQuery):
     MODULE_SEARCH_RESULTS.pop(query.message.chat.id, None)
     body = (
         rich_image(config.START_IMG_URL)
-        + "<p>Your versatile group management assistant.</p>"
-        "<b>What I can do</b><ul><li>Group management</li>"
-        "<li>Moderation tools</li><li>Fun and engaging features</li></ul>"
+        + "<p>Your group, running a little smoother—one tap at a time.</p>"
+        "<b>Ready when you are</b><ul><li>Practical group tools</li>"
+        "<li>Calm, clear moderation</li><li>Room for a little fun</li></ul>"
     )
     rich_html, fallback_html = rich_screen(
-        f"Welcome to {bot_display_name(app)}", body,
-        note="Your groups, made easier.",
-        quote="Tap Help to explore modules and commands.",
+        f"{bot_display_name(app)} · Your command deck", body,
+        note="Your group. Your settings. One simple toolkit.",
+        quote="Pick a tool, then search by the task you have in mind.",
     )
     await edit_rich(
         query.message, rich_html, fallback_html,
@@ -338,15 +339,15 @@ async def handle_main_menu_callback(client, query: CallbackQuery):
 async def start_command(client, message: Message):
     body = (
         f"<p>Hello, {html.escape(message.from_user.first_name)} 👋</p>"
-        f"<p>Explore {html.escape(bot_display_name(app))}'s group tools and commands in private chat.</p>"
+        f"<p>Open {html.escape(bot_display_name(app))} in private chat for quick guides and group tools.</p>"
     )
     rich_html, fallback_html = rich_screen(
         f"{bot_display_name(app)} · Group help", body,
-        quote="Open the private menu to browse the module library.",
+        quote="Open the private menu to browse your toolkit.",
     )
     button = InlineKeyboardMarkup([[
         colored_button(
-            f"↗ Open {bot_display_name(app)} in PM",
+            "↗ Open private toolkit",
             url=f"https://t.me/{app.me.username}?start=help",
             style="primary",
         )

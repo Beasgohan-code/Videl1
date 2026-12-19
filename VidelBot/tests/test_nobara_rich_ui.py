@@ -95,6 +95,17 @@ def test_start_handler_does_not_send_a_cross_bot_cached_media_id():
     assert media_calls == []
 
 
+def test_command_deck_copy_is_personalized_and_avoids_internal_template_labels():
+    source = (_WORKER_ROOT / "__main__.py").read_text(encoding="utf-8")
+
+    assert "Your command deck" in source
+    assert "your group's calm, capable command partner" in source
+    assert 'colored_button("✨ Explore tools"' in source
+    assert 'colored_button("🔎 Find a tool"' in source
+    assert "Manager ·" not in source
+    assert "your clone" not in source
+
+
 def test_about_hides_external_source_and_related_bots_but_contacts_admin():
     source = (_WORKER_ROOT / "__main__.py").read_text(encoding="utf-8")
 
