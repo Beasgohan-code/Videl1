@@ -361,7 +361,7 @@ def test_manager_chat_permission_constants_use_supported_pyrogram_fields():
     assert instances["UNMUTE"]["can_send_messages"] is True
 
 
-def test_nobara_process_runtime_is_clone_scoped_and_disables_unsafe_admin_modules():
+def test_nobara_process_runtime_is_clone_scoped_and_skips_unsafe_admin_modules():
     from pathlib import Path
 
     root = Path(__file__).resolve().parents[1] / "nobara_worker"
@@ -371,5 +371,24 @@ def test_nobara_process_runtime_is_clone_scoped_and_disables_unsafe_admin_module
     assert "NOBARA_DATABASE_NAME" in config
     assert "NOBARA_RUNTIME_ID" in runtime or "NOBARA_BOT_ID" in runtime
     assert '"eval.py", "git.py"' in loader
-    assert 'filename == "music.py"' in loader
+    assert 'filename == "music.py"' not in loader
     assert "NOBARA_READY:" in runtime
+
+
+def test_nobara_music_surface_and_assistant_session_are_clone_scoped():
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[1]
+    music = (root / "nobara_worker" / "Nobara" / "modules" / "music.py").read_text()
+    engine = (root / "filestore" / "worker_bot" / "engine.py").read_text()
+    dockerfile = (root.parent / "Dockerfile").read_text()
+    for command in ("play", "vplay", "playforce", "vplayforce", "queue", "pause", "resume",
+                    "skip", "stop", "shuffle", "loop", "seek", "volume", "authusers", "song", "video"):
+        assert f'"{command}"' in music
+    assert 'f"NOBARA_MUSIC_SESSION_{bot_id}"' in engine
+    assert 'redacted_values.append(music_session)' in engine
+    assert "pip install --no-deps -r /app/nobara_worker/requirements-voice.txt" in dockerfile
+    assert "rich_screen" in music and "rich_image" in music and "colored_button" in music
+    assert "_progress_bar" in music and "_refresh_panel" in music
+    assert "_queue_card" in music and "qnext" in music and "qprev" in music
+    assert "edit_rich" in music and "reply_rich" in music

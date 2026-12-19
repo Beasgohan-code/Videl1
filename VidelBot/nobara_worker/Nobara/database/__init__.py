@@ -115,7 +115,8 @@ async def setup_indexes():
         [("owner_chat_id", 1), ("owner_message_id", 1)], unique=True
     )
     await owner_inbox_collection.create_index("expires_at", expireAfterSeconds=0)
-
+    await db.MusicPlaylists.create_index([("owner_id", 1), ("name_key", 1)], unique=True)
+    await db.MusicPlaylists.create_index([("owner_id", 1), ("updated_at", -1)])
 
     print("Indexes Setuped")
 

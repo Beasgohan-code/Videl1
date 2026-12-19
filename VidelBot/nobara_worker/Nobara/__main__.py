@@ -31,9 +31,6 @@ def load_modules_from_folder(folder_name):
             # These single-instance administrative tools execute arbitrary code,
             # mutate the shared checkout, or replace their supervised process.
             # They are deliberately not exposed to clone owners.
-            # Music functionality remains intentionally disabled in Videl clones.
-            if folder_name == "modules" and filename == "music.py":
-                continue
             if folder_name == "admin" and filename in {"eval.py", "git.py"}:
                 continue
             module_name = filename[:-3]
@@ -58,7 +55,8 @@ _MODULE_BUTTON_LABELS = {
     "joinreq": "Join Requests",
     "log_channel": "Log Channel",
     "massaction": "Mass Actions",
-    "mics": "Lyrics & Music",
+    "mics": "Lyrics",
+    "music": "Music Studio",
     "pokedex": "Pokédex",
     "sgen": "Session Generator",
     "social_media_downloader": "Social Downloader",
@@ -457,6 +455,8 @@ if __name__ == "__main__":
                 log.info("Database is not empty. Proceeding with startup.")
             from Nobara.modules.guardian import initialize_guardian
             await initialize_guardian()
+            from Nobara.modules.music import start_music_services
+            await start_music_services()
             scheduler.start()
             log.info("Async components initialized.")
 
@@ -467,6 +467,8 @@ if __name__ == "__main__":
         ptb.run_polling(timeout=15, drop_pending_updates=True)
         log.info("Bot started. Press Ctrl+C to stop.")
         idle()
+        from Nobara.modules.music import stop_music_services
+        loop.run_until_complete(stop_music_services())
 
     except Exception as e:
         log.exception(e)

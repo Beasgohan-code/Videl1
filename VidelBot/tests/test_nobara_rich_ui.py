@@ -291,15 +291,16 @@ def test_single_page_module_list_has_no_dead_next_button():
 
 
 def test_module_button_names_are_humanized_without_changing_callback_ids():
-    markup = _load_pagination_function(["afk", "mics", "social_media_downloader"])()
+    markup = _load_pagination_function(["afk", "mics", "music", "social_media_downloader"])()
     buttons = [button for row in markup.inline_keyboard for button in row]
-    assert [button.text for button in buttons[:3]] == [
+    assert [button.text for button in buttons[:4]] == [
         _RICH_UI.small_caps("AFK"),
-        _RICH_UI.small_caps("Lyrics & Music"),
+        _RICH_UI.small_caps("Lyrics"),
+        _RICH_UI.small_caps("Music Studio"),
         _RICH_UI.small_caps("Social Downloader"),
     ]
-    assert [button.callback_data for button in buttons[:3]] == [
-        "help_0_1", "help_1_1", "help_2_1",
+    assert [button.callback_data for button in buttons[:4]] == [
+        "help_0_1", "help_1_1", "help_2_1", "help_3_1",
     ]
 
 

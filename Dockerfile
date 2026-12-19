@@ -57,6 +57,7 @@ RUN set -eu; \
 # its import-time dependencies are listed explicitly in requirements-runtime.
 RUN python3 -m venv --system-site-packages /app/nobara_venv \
     && /app/nobara_venv/bin/pip install -r /app/nobara_worker/requirements-runtime.txt \
+    && /app/nobara_venv/bin/pip install --no-deps -r /app/nobara_worker/requirements-voice.txt \
     && /app/nobara_venv/bin/pip install --no-deps Python-ARQ \
     && /app/nobara_venv/bin/python -c "import pyrogram; assert pyrogram.__version__ == '3.1.7'" \
     && python3 -c "import pyrogram, richgram, aiogram; assert pyrogram.__version__ == '3.1.7' and richgram.RICH_AVAILABLE"

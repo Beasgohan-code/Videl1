@@ -32,3 +32,30 @@ Pyrogram API through system site packages while keeping
 Nobara's additional dependency versions separate. `Python-ARQ` is installed
 without its Pyrogram dependency to avoid replacing WzGram. Additional module
 dependencies are in `requirements-runtime.txt`.
+
+## Music module
+
+The Aoi-inspired `/music` Studio adds voice-chat `/play`, `/vplay`, `/playforce`,
+`/vplayforce`, `/queue`, `/pause`, `/resume`, `/skip`, `/stop`, `/shuffle`,
+`/loop`, `/seek`, `/volume`, `/mute`, `/unmute`, `/auth`, `/unauth`, and
+`/authusers`, personal `/playlist` create/add/play/delete workflows, and chat-based
+`/song` and `/video` uploads. The Rich now-playing
+card includes artwork, live progress, source/duration metadata, and responsive
+playback controls. The queue has a readable current/up-next layout. Requester
+labels, bounded queues/playlists, temporary per-track directories, media limits,
+and ordinary-emoji fallbacks round out the feature.
+This is a focused clone-worker implementation rather than a wholesale copy of
+Aoi's bot, services, or database.
+
+Voice playback requires a group call and one assistant user session per clone.
+Configure the session as a host secret named `NOBARA_MUSIC_SESSION_<bot_id>`;
+the worker supervisor passes only the matching clone's secret into its process
+and redacts it from captured logs. Do not set a single shared assistant session
+for all clones. Chat-based `/song` and `/video` remain available without it.
+PyTgCalls/ntgcalls are installed through `requirements-voice.txt` with transitive
+dependency resolution disabled so the runtime keeps Videl's WzGram Pyrogram API.
+
+The Python Aoi project is the best integration fit because its Pyrogram/PyTgCalls
+stack can run inside the existing Python clone worker. The Rust project is
+well-suited to a standalone bot, but would add a second runtime and session
+lifecycle here without improving integration.

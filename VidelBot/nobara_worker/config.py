@@ -17,6 +17,7 @@ class config:
     API_ID = _int("NOBARA_API_ID")
     API_HASH = os.environ.get("NOBARA_API_HASH", "")
     BOT_TOKEN = os.environ.get("NOBARA_BOT_TOKEN", "")
+    MUSIC_SESSION = os.environ.get("NOBARA_MUSIC_SESSION", "").strip()
     BOT_NAME = os.environ.get("NOBARA_BOT_NAME", "NobaraClone")
     BOT_USERNAME = os.environ.get("NOBARA_BOT_USERNAME", "")
     BOT_ID = _int("NOBARA_BOT_ID")

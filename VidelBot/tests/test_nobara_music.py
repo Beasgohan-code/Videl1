@@ -1,0 +1,150 @@
+"""Focused Nobara music checks that do not import the main bot's plugin tree."""
+import importlib.util
+import re
+import sys
+import types
+from pathlib import Path
+
+import pytest
+from pyrogram.enums import ButtonStyle
+from pyrogram.types import InlineKeyboardButton, InlineKeyboardMarkup
+
+
+MUSIC_PATH = Path(__file__).resolve().parents[1] / "nobara_worker" / "Nobara" / "modules" / "music.py"
+
+
+@pytest.fixture
+
+def music_module(monkeypatch):
+    class FakeApp:
+        def on_message(self, *_args, **_kwargs):
+            return lambda function: function
+
+        def on_callback_query(self, *_args, **_kwargs):
+            return lambda function: function
+
+    package = types.ModuleType("Nobara")
+    package.__path__ = []
+    package.app = FakeApp()
+    helper_package = types.ModuleType("Nobara.helper")
+    helper_package.__path__ = []
+    rich_ui = types.ModuleType("Nobara.helper.rich_ui")
+    style_map = {
+        "default": ButtonStyle.DEFAULT,
+        "primary": ButtonStyle.PRIMARY,
+        "success": ButtonStyle.SUCCESS,
+        "danger": ButtonStyle.DANGER,
+    }
+
+    def colored_button(text, *, callback_data=None, url=None, user_id=None, style="primary"):
+        return InlineKeyboardButton(
+            text=text, callback_data=callback_data, url=url, user_id=user_id,
+            style=style_map[style],
+        )
+
+    rich_ui.colored_button = colored_button
+    rich_ui.edit_rich = lambda *args, **kwargs: None
+    rich_ui.reply_rich = lambda *args, **kwargs: None
+    rich_ui.rich_image = lambda value: value
+    rich_ui.rich_screen = lambda *args, **kwargs: ("<b>test</b>", "test")
+    fake_config = types.ModuleType("config")
+    fake_config.config = types.SimpleNamespace(COMMAND_PREFIXES=["/"])
+
+    for name, module in {
+        "Nobara": package,
+        "Nobara.helper": helper_package,
+        "Nobara.helper.rich_ui": rich_ui,
+        "config": fake_config,
+    }.items():
+        monkeypatch.setitem(sys.modules, name, module)
+
+    worker_root = str(MUSIC_PATH.parents[2])
+    monkeypatch.syspath_prepend(worker_root)
+    spec = importlib.util.spec_from_file_location("nobara_music_under_test", MUSIC_PATH)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_track_has_stable_callback_safe_identity_and_save_button(music_module):
+    track = music_module._track("Song", "https://youtu.be/example", 125, "audio", "Tester")
+    assert re.fullmatch(r"[a-f0-9]{10}", track["queue_id"])
+    room = music_module._room(-100123)
+    room["current"] = track
+    buttons = [button for row in music_module._controls(room).inline_keyboard for button in row]
+    assert any(button.callback_data == "nobara_music:save" for button in buttons)
+
+
+def test_playlist_markup_exposes_browse_play_and_delete_actions(music_module):
+    playlist_id = "0123456789abcdef"
+    keyboard = music_module._playlist_markup([
+        {"_id": playlist_id, "name": "favorites", "tracks": [{"title": "Song"}]},
+    ])
+    buttons = keyboard.inline_keyboard[0]
+    assert [button.callback_data for button in buttons] == [
+        f"nobara_music:plview:{playlist_id}",
+        f"nobara_music:plplay:{playlist_id}",
+        f"nobara_music:pldelete:{playlist_id}",
+    ]
+
+
+def test_playlist_add_is_owner_scoped_deduplicated_and_bounded(music_module, monkeypatch):
+    import asyncio
+
+    from mongomock_motor import AsyncMongoMockClient
+
+    collection = AsyncMongoMockClient().music.playlists
+
+    async def get_collection():
+        return collection
+
+    async def scenario():
+        await collection.insert_one({"_id": "0123456789abcdef", "owner_id": 7, "tracks": []})
+        monkeypatch.setattr(music_module, "_playlist_collection", get_collection)
+        track = music_module._track("Song", "https://youtu.be/example", 125, "audio", "Tester")
+        assert await music_module._playlist_add_track(7, "0123456789abcdef", track) == "added"
+        assert await music_module._playlist_add_track(7, "0123456789abcdef", track) == "duplicate"
+        assert await music_module._playlist_add_track(8, "0123456789abcdef", track) == "missing"
+        await collection.update_one(
+            {"_id": "0123456789abcdef"},
+            {"$set": {"tracks": [
+                {"url": f"https://youtu.be/{index}"} for index in range(music_module.MAX_PLAYLIST_TRACKS)
+            ]}},
+        )
+        assert await music_module._playlist_add_track(7, "0123456789abcdef", track) == "full"
+
+    asyncio.run(scenario())
+
+
+def test_playlist_track_persistence_uses_an_allowlist(music_module):
+    entry = music_module._playlist_entry({
+        "title": "Song", "url": "https://youtu.be/example", "duration": 125,
+        "kind": "audio", "thumbnail": "https://example.com/image.jpg",
+        "channel": "Artist", "requester": "private user", "path": "/tmp/secret",
+    })
+    assert entry == {
+        "title": "Song", "url": "https://youtu.be/example", "duration": 125,
+        "kind": "audio", "thumbnail": "https://example.com/image.jpg", "channel": "Artist",
+    }
+
+
+def test_playlist_callback_patterns_are_valid_and_cover_actions():
+    import ast
+
+    tree = ast.parse(MUSIC_PATH.read_text(encoding="utf-8"))
+    patterns = [
+        node.args[0].value
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Attribute)
+        and node.func.attr == "regex"
+        and node.args
+        and isinstance(node.args[0], ast.Constant)
+        and isinstance(node.args[0].value, str)
+        and "nobara_music" in node.args[0].value
+    ]
+    callback_pattern = next(pattern for pattern in patterns if "pladd" in pattern)
+    compiled = re.compile(callback_pattern)
+    assert compiled.fullmatch("nobara_music:plplay:0123456789abcdef")
+    assert compiled.fullmatch("nobara_music:pladd:0123456789abcdef:0123456789")
+    assert not compiled.fullmatch("nobara_music:pladd:not-an-id:0123456789")

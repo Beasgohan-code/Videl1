@@ -8,7 +8,6 @@ from Nobara.helper.on_start import clear_downloads_folder
 from config import config
 from Nobara.decorator.save import save
 from Nobara.decorator.errors import error
-from youtubesearchpython.__future__ import VideosSearch
 
 class Downloader:
     def __init__(self, download_path='downloads'):
@@ -81,101 +80,6 @@ async def download_video(client: Client, message: Message):
         clear_downloads_folder()
     except Exception as e:
         return
-
-class SongDownloader:
-    def __init__(self, download_path='downloads'):
-        self.download_path = download_path
-        if not os.path.exists(self.download_path):
-            os.makedirs(self.download_path)
-
-    async def search_song(self, query):
-        videos_search = VideosSearch(query, limit=1)
-        results = await videos_search.next()
-        if results['result']:
-            video = results['result'][0]
-            return {
-                'title': video['title'],
-                'url': video['link'],
-                'duration': video['duration'],
-                'channel': video['channel']['name'],
-            }
-        return None
-
-    def download_song(self, url):
-        ydl_opts = {
-            'format': 'bestaudio/best',
-            'outtmpl': os.path.join(self.download_path, '%(title)s.%(ext)s'),
-            'postprocessors': [
-                {
-                    'key': 'FFmpegExtractAudio',
-                    'preferredcodec': 'mp3',
-                    'preferredquality': '192',
-                },
-                {
-                    'key': 'EmbedThumbnail',
-                },
-            ],
-            'writethumbnail': True,
-        }
-
-        with yt_dlp.YoutubeDL(ydl_opts) as ydl:
-            info = ydl.extract_info(url, download=True)
-
-            audio_path = ydl.prepare_filename(info).replace('.webm', '.mp3')
-            thumb_path = None
-            for file in os.listdir(self.download_path):
-                if file.startswith(info['title']) and file.endswith('.jpg'):
-                    thumb_path = os.path.join(self.download_path, file)
-                    break
-
-            song_info = {
-                'audio_path': audio_path,
-                'thumb_path': thumb_path,
-                'duration': info.get('duration'),
-                'title': info.get('title'),
-                'artist': info.get('artist', info.get('uploader')),
-            }
-            return song_info
-
-song_downloader = SongDownloader()
-
-@app.on_message(filters.command("song", prefixes=config.COMMAND_PREFIXES))
-@error
-@save
-async def download_song(client: Client, message: Message):
-    if len(message.command) < 2:
-        await message.reply("Please provide a song name.")
-        return
-
-    query = " ".join(message.command[1:])
-    a = await message.reply_text("**Searching for the song...**")
-
-    try:
-        search_result = await song_downloader.search_song(query)
-        if not search_result:
-            await a.edit("Could not find the song.")
-            return
-
-        await a.edit("**Downloading the song...**")
-
-        song_info = song_downloader.download_song(search_result['url'])
-        await a.delete()
-        await message.reply_audio(
-            audio=song_info['audio_path'],
-            thumb=song_info['thumb_path'],
-            caption=(
-                f"**{song_info['title']}**\n"
-                f"**Artist:** {song_info['artist']}\n"
-                f"**Duration:** {search_result['duration']}\n"
-                f"**Channel:** {search_result['channel']}"
-            ),
-            title=song_info['title'],
-            performer=song_info['artist'],
-        )
-        clear_downloads_folder()
-    except Exception as e:
-        await a.edit("An error occurred. Please try again later.")
-
 
 
 __module__ = "𝖣𝗈𝗐𝗇𝗅𝗈𝖺𝖽𝖾𝗋"

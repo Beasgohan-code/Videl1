@@ -44,6 +44,7 @@ jobs:
 
       - name: Check dependency & deployment configuration consistency
         run: |
+          python -m pip install --disable-pip-version-check 'PyYAML==6.0.3'
           cmp -s requirements.txt VidelBot/requirements.txt
           test -f Dockerfile
           test -f .dockerignore

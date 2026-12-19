@@ -989,6 +989,13 @@ class WorkerEngine:
             "NOBARA_REGISTRY_DATABASE": str(getattr(host_config, "FS_DB_NAME", "")),
             "NOBARA_RUNTIME_ID": str(bot_id),
         }
+        # Music assistant sessions are provisioned per clone. Never forward a
+        # shared session to every worker or inherit arbitrary host environment.
+        music_session_key = f"NOBARA_MUSIC_SESSION_{bot_id}"
+        music_session = os.environ.get(music_session_key, "").strip()
+        if music_session:
+            environment["NOBARA_MUSIC_SESSION"] = music_session
+
         # Optional operator-managed upstream API credentials are allow-listed;
         # arbitrary host environment variables are never inherited by a clone.
         for optional_key in ("NOBARA_ARQ_API_KEY", "NOBARA_BRAINSHOP_KEY",
@@ -1010,6 +1017,8 @@ class WorkerEngine:
         except OSError:
             pass
         redacted_values = [token, str(host_config.MONGO_URI), str(API_HASH)]
+        if music_session:
+            redacted_values.append(music_session)
         redacted_values.extend(environment[key] for key in (
             "NOBARA_ARQ_API_KEY", "NOBARA_BRAINSHOP_KEY", "NOBARA_OPENAI_KEY",
             "NOBARA_LYRICS_GENIUS_TOKEN"
