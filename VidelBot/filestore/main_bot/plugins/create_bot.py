@@ -158,10 +158,14 @@ async def accept_token(client: Client, user_id: int, token: str, status_msg, man
         for key in ("restore_deleted", "restore_expected_token"):
             data.pop(key, None)
         data["managed"] = bool(managed)
-        # Restores keep their saved runtime; new registrations use the mode selected in the wizard.
-        data["clone_profile"] = (existing.get("clone_profile", "filestore") if existing
-                                 else data.get("clone_profile", "nobara"))
+        # The mode explicitly selected in this setup controls the runtime, including restores.
+        # A restored clone keeps its existing settings/data, while the other runtime uses its
+        # own isolated database and does not erase the previous mode's data.
+        selected_profile = data.get("clone_profile", "nobara")
+        data["clone_profile"] = selected_profile
         if existing:
+            saved_profile = existing.get("clone_profile", "filestore")
+            data["restore_mode_changed"] = saved_profile != selected_profile
             data["restore_deleted"] = True
             data["restore_expected_token"] = existing["bot_token_encrypted"]
             if "clone_profile" in existing and existing.get("clone_profile") not in {"filestore", "nobara"}:
@@ -198,6 +202,12 @@ async def accept_token(client: Client, user_id: int, token: str, status_msg, man
         "Existing stored data is retained. Cancel if you do not want to restore it.\n\n"
         if state["data"].get("restore_deleted") else ""
     )
+    if state["data"].get("restore_mode_changed"):
+        selected_label = "Manager" if state["data"].get("clone_profile") == "nobara" else "File Store"
+        restore_notice += (
+            f"<b>Runtime mode:</b> This clone will run as {selected_label}. "
+            "Data from the previous runtime remains in its separate database.\n\n"
+        )
 
     await status_msg.edit_text(
         f"<b>✅ Token verified!</b>\n\n"
@@ -410,7 +420,7 @@ async def _begin_creation(client: Client, query: CallbackQuery, *, manual: bool 
         doc = (rich.Doc("🤖", "Choose your clone mode", "Step 1 · select what your bot will do")
                .status("info", "Manager", "Group management and moderation features")
                .status("success", "File Store", "File storage, sharing links, and delivery")
-               .footer("This choice is saved with the clone. Restoring a saved clone keeps its original mode."))
+               .footer("This choice is saved with the clone. When restoring, the selected mode is applied; data from the previous runtime stays isolated."))
         await rich.edit(query.message, doc, reply_markup=kb)
         try:
             await query.answer()

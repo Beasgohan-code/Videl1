@@ -19,7 +19,7 @@ def test_clone_registration_saves_nobara_profile():
     assert active[0]["clone_profile"] == "nobara"
 
 
-def test_restore_keeps_existing_filestore_profile():
+def test_restore_keeps_existing_filestore_profile_when_filestore_is_selected():
     from mongomock_motor import AsyncMongoMockClient
     from filestore.database.main_db import MainDB
 
@@ -33,6 +33,29 @@ def test_restore_keeps_existing_filestore_profile():
                               clone_profile="filestore"))
     assert restored["clone_profile"] == "filestore"
     assert restored["settings"] == original["settings"]
+
+
+def test_restore_applies_selected_manager_mode_without_deleting_saved_settings():
+    from mongomock_motor import AsyncMongoMockClient
+    from filestore.database.main_db import MainDB
+
+    db = MainDB.__new__(MainDB)
+    db.bots = AsyncMongoMockClient().registry.bots
+    run(db.add_bot(53003, 8, "old-token", "saved_bot", -100,
+                   clone_profile="filestore"))
+    original = run(db.get_bot(53003))
+    run(db.bots.update_one(
+        {"_id": 53003},
+        {"$set": {"is_deleted": True, "is_active": False,
+                   "settings.start_message": "Keep my welcome", "legacy_data": {"keep": True}}},
+    ))
+    restored = run(db.add_bot(53003, 8, "new-token", "saved_bot", -101,
+                              restore_deleted=True, expected_old_token="old-token",
+                              clone_profile="nobara"))
+    assert restored["clone_profile"] == "nobara"
+    assert restored["settings"]["start_message"] == "Keep my welcome"
+    assert restored["legacy_data"] == {"keep": True}
+    assert restored["created_at"] == original["created_at"]
 
 
 def test_nobara_profile_is_supported_by_clone_status_and_old_profiles_remain_unsupported():

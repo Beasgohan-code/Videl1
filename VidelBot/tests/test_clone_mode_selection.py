@@ -3,14 +3,17 @@ from tests.harness import FakeClient, FakeMsg, FakeQuery, no_botapi, reset_db, r
 from filestore.main_bot.plugins import create_bot, my_bots
 
 
-def setup(monkeypatch):
+def setup(monkeypatch, *, reset=True):
     from core import rich
 
     async def edit_rich(message, doc, reply_markup=None):
         return await message.edit_text(doc.classic(), reply_markup=reply_markup)
 
     monkeypatch.setattr(rich, "edit", edit_rich)
-    run(reset_db())
+    if reset:
+        run(reset_db())
+    else:
+        run(create_bot.main_db.bots.delete_many({}))
     no_botapi()
     create_bot._creation_state.clear()
 
@@ -36,6 +39,39 @@ def test_filestore_mode_choice_is_saved_through_token_verification(monkeypatch):
     assert state["data"]["clone_profile"] == "filestore"
     assert "File Store uses it" in status.text
     assert "Nobara uses it" not in status.text
+
+
+def test_selected_manager_mode_is_not_silently_replaced_when_restoring_filestore_clone(monkeypatch):
+    setup(monkeypatch, reset=False)
+    bot_id = 123457
+    saved = run(create_bot.main_db.add_bot(
+        bot_id, 123, "old-encrypted-token", "saved_bot", -100,
+        clone_profile="filestore",
+    ))
+    run(create_bot.main_db.bots.update_one(
+        {"_id": bot_id}, {"$set": {"is_deleted": True, "is_active": False}},
+    ))
+
+    query = FakeQuery("create_bot", uid=123)
+    run(create_bot.create_bot_callback(FakeClient(), query))
+    state = create_bot._creation_state[123]
+    mode = FakeQuery(f"clone_setup_{state['creation_control_nonce']}_nobara", uid=123,
+                     message=query.message)
+    run(create_bot.creation_control_callback(FakeClient(), mode))
+
+    async def verified(_token):
+        return {"id": bot_id, "username": "saved_bot", "first_name": "Saved"}
+
+    monkeypatch.setattr(create_bot, "validate_bot_token", verified)
+    status = FakeMsg("status")
+    assert run(create_bot.accept_token(
+        FakeClient(), 123, "new-token", status, expected_state=state,
+    ))
+    assert state["data"]["clone_profile"] == "nobara"
+    assert state["data"]["restore_mode_changed"] is True
+    assert "This clone will run as Manager" in status.text
+    assert "previous runtime remains in its separate database" in status.text
+    assert saved["clone_profile"] == "filestore"
 
 
 def test_supervisor_start_failure_emits_sanitized_clonefailed_for_all_owners(monkeypatch):

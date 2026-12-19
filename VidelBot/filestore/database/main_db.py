@@ -130,15 +130,15 @@ class MainDB:
                 raise BotRegistrationConflict
             match = {"_id": bot_id, "owner_id": owner_id, "is_deleted": True,
                      "bot_token_encrypted": expected_old_token}
-            saved_profile = clone_profile
-            match["$or"] = ([{"clone_profile": {"$exists": False}},
-                             {"clone_profile": "filestore"}]
-                            if saved_profile == "filestore" else
-                            [{"clone_profile": "nobara"}])
+            match["$or"] = [
+                {"clone_profile": {"$exists": False}},
+                {"clone_profile": {"$in": ["filestore", "nobara"]}},
+            ]
             restored = await self.bots.find_one_and_update(
                 match,
                 {"$set": {"bot_token_encrypted": bot_token_encrypted,
                           "bot_username": bot_username, "log_channel_id": log_channel_id,
+                          "clone_profile": clone_profile,
                           "is_active": True, "is_deleted": False, "managed": bool(managed)}},
                 return_document=ReturnDocument.AFTER,
                 collation=Collation("simple"),
