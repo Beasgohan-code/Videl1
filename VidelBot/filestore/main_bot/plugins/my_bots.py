@@ -87,10 +87,15 @@ async def my_bots_callback(client: Client, query: CallbackQuery):
     from filestore.main_bot.plugins.clone_lifecycle import period, status_of
     from core.ui import styled_button
     buttons = []
-    counts = {"🟢": 0, "💤": 0, "🔴": 0, "❔": 0}
+    counts = {"🟢": 0, "💤": 0, "🔴": 0, "❔": 0, "⚠️": 0}
     for bot in bots:
         bot_id = bot["_id"]
-        emoji, _label = status_of(bot, worker_engine.get_worker(bot_id) is not None)
+        expected_profile = bot.get("clone_profile", "filestore")
+        actual_profile = worker_engine.get_worker_profile(bot_id)
+        if actual_profile and actual_profile != expected_profile:
+            emoji = "⚠️"
+        else:
+            emoji, _label = status_of(bot, actual_profile == expected_profile and actual_profile is not None)
         counts[emoji] += 1
         username = bot.get("bot_username")
         if not isinstance(username, str) or not re.fullmatch(r"[A-Za-z][A-Za-z0-9_]{4,31}", username, flags=re.ASCII):
@@ -115,7 +120,7 @@ async def my_bots_callback(client: Client, query: CallbackQuery):
     from core import rich
     doc = (rich.Doc("📋", "My bots", f"{len(bots)} / {max_bots if max_bots < 999 else '∞'} clones")
            .status("success" if counts["🟢"] else "info", "Live snapshot", summary)
-           .text("Choose a bot to open its dashboard. Status icons show this process's observation, not a health guarantee."))
+           .text("Choose a bot to open its dashboard. ⚠️ means this process has a worker in a different mode than the saved clone profile; Start will reconcile it."))
     if note:
         doc.footer(note)
     await rich.edit(query.message, doc, InlineKeyboardMarkup(buttons))
@@ -162,8 +167,13 @@ async def _manager_dashboard(query, bot):
     from filestore.worker_bot.engine import worker_engine
 
     bot_id = bot["_id"]
-    running = worker_engine.get_worker(bot_id) is not None
-    status = "🟢 Running" if running else "🔴 Stopped"
+    actual_profile = worker_engine.get_worker_profile(bot_id)
+    running = actual_profile == "nobara"
+    status = (
+        "🟢 Running · Manager" if running else
+        "⚠️ File Store worker observed; tap Start to reconcile" if actual_profile == "filestore" else
+        "🔴 Stopped"
+    )
     doc = (rich.Doc("🤖", f"@{bot.get('bot_username') or 'clone'}", "Group management · isolated runtime")
            .status("success" if running else "warning", "Runtime", status)
            .kv_table([
@@ -221,11 +231,15 @@ async def dashboard_callback(client: Client, query: CallbackQuery):
         return await _unsupported_legacy_dashboard(query, bot)
 
     from filestore.worker_bot.engine import worker_engine
-    is_live = worker_engine.get_worker(bot_id) is not None
+    actual_profile = worker_engine.get_worker_profile(bot_id)
+    is_live = actual_profile == "filestore"
     from datetime import datetime, timezone
     from filestore.main_bot.plugins.clone_lifecycle import ago, last_activity, period, status_of
-    emoji, label = status_of(bot, is_live)
-    status = f"{emoji} {label}"
+    if actual_profile == "nobara":
+        status = "⚠️ Manager worker observed; tap Start to reconcile"
+    else:
+        emoji, label = status_of(bot, is_live)
+        status = f"{emoji} {label}"
     now = datetime.now(timezone.utc)
     idle = now - last_activity(bot, now)
     limit = period()
@@ -349,7 +363,9 @@ async def toggle_bot_callback(client: Client, query: CallbackQuery):
         return await query.answer("This legacy clone mode is unsupported and was not changed.", show_alert=True)
 
     from filestore.worker_bot.engine import worker_engine
-    is_live = worker_engine.get_worker(bot_id) is not None
+    expected_profile = bot.get("clone_profile", "filestore")
+    actual_profile = worker_engine.get_worker_profile(bot_id)
+    is_live = actual_profile == expected_profile
 
     if is_live:
         # Answer immediately before slow stop

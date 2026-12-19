@@ -292,18 +292,36 @@ class WorkerEngine:
     async def _start_worker_locked(self, bot_doc: dict):
         bot_id = bot_doc["_id"]
         profile = bot_doc.get("clone_profile", "filestore")
+        if profile not in {"filestore", "nobara"}:
+            raise RuntimeError("Unsupported clone profile")
+
         prior = self.workers.get(bot_id)
-        if (isinstance(prior, _ManagerWorkerProcess) and not prior.is_connected
-                and prior._monitor_task and prior._monitor_task is not asyncio.current_task()):
-            await asyncio.gather(prior._monitor_task, return_exceptions=True)
+        if isinstance(prior, _ManagerWorkerProcess) and not prior.is_connected:
+            if prior._monitor_task and prior._monitor_task is not asyncio.current_task():
+                # Wait for its exit monitor to drain diagnostics and remove the
+                # old entry before _start_manager_worker_locked checks the map.
+                await asyncio.gather(prior._monitor_task, return_exceptions=True)
+            prior = self.get_worker(bot_id)
+        else:
+            # Also reap disconnected File Store clients before duplicate checks.
+            prior = self.get_worker(bot_id)
+
+        # A mode change (for example, restoring a removed clone as Manager)
+        # must replace a stale in-process worker instead of silently keeping the
+        # old runtime just because this bot ID already exists in `workers`.
+        if prior is not None:
+            running_profile = "nobara" if isinstance(prior, _ManagerWorkerProcess) else "filestore"
+            if running_profile != profile:
+                if not await self._stop_worker_locked(bot_id):
+                    raise RuntimeError("Previous clone stop could not be confirmed")
+                prior = None
+
         if profile == "nobara":
             return await self._start_manager_worker_locked(bot_doc)
-        if profile != "filestore":
-            raise RuntimeError("Unsupported clone profile")
 
         async with self._lock:
             if bot_id in self.workers:
-                log.warning(f"Worker {bot_id} already running, skipping")
+                log.warning("File Store worker %s is already running; skipping duplicate start", bot_id)
                 return
 
         try:
@@ -1053,7 +1071,7 @@ class WorkerEngine:
                 self.workers[bot_id] = worker
             worker._monitor_task = asyncio.create_task(
                 self._monitor_manager_exit(worker), name=f"manager-exit-{bot_id}")
-            log.info("Manager clone started: %s", bot_id)
+            log.info("Manager clone started: @%s (ID: %s; profile=Manager)", me.username, bot_id)
         except Exception:
             if process is not None and process.returncode is None:
                 try:
@@ -1075,26 +1093,30 @@ class WorkerEngine:
             log.error("Manager clone start failed for %s.", bot_id)
             raise
 
+    async def _stop_worker_locked(self, bot_id: int) -> bool:
+        """Stop a worker while the caller holds that bot's operation lock."""
+        async with self._lock:
+            app = self.workers.pop(bot_id, None) or self._uncertain_stops.pop(bot_id, None)
+        if app:
+            for task in getattr(getattr(app, "_videl_ctx", None), "tasks", []):
+                task.cancel()
+            stop_timeout = 20.0 if isinstance(app, _ManagerWorkerProcess) else 3.0
+            try:
+                await asyncio.wait_for(app.stop(block=True), timeout=stop_timeout)
+                if _client_still_running(app):
+                    self._uncertain_stops[bot_id] = app
+                    log.warning("Worker stop could not be confirmed: %s.", bot_id)
+                else:
+                    log.info("Worker stopped: %s", bot_id)
+            except Exception:
+                self._uncertain_stops[bot_id] = app
+                log.error("Error stopping worker %s.", bot_id)
+        return bot_id not in self._uncertain_stops
+
     async def stop_worker(self, bot_id: int):
         """Stop a worker; block profile changes when stopping is uncertain."""
         async with self._operation_lock(bot_id):
-            async with self._lock:
-                app = self.workers.pop(bot_id, None) or self._uncertain_stops.pop(bot_id, None)
-            if app:
-                for task in getattr(getattr(app, "_videl_ctx", None), "tasks", []):
-                    task.cancel()
-                stop_timeout = 20.0 if isinstance(app, _ManagerWorkerProcess) else 3.0
-                try:
-                    await asyncio.wait_for(app.stop(block=True), timeout=stop_timeout)
-                    if _client_still_running(app):
-                        self._uncertain_stops[bot_id] = app
-                        log.warning("Worker stop could not be confirmed: %s.", bot_id)
-                    else:
-                        log.info("Worker stopped: %s", bot_id)
-                except Exception:
-                    self._uncertain_stops[bot_id] = app
-                    log.error("Error stopping worker %s.", bot_id)
-            return bot_id not in self._uncertain_stops
+            return await self._stop_worker_locked(bot_id)
 
     async def stop_all_workers(self):
         """Stop all running worker bots."""
@@ -1118,7 +1140,19 @@ class WorkerEngine:
                 if self.workers.get(bot_id) is worker:
                     self.workers.pop(bot_id, None)
             return None
+        if worker is not None and not isinstance(worker, _ManagerWorkerProcess):
+            if not _client_still_running(worker):
+                if self.workers.get(bot_id) is worker:
+                    self.workers.pop(bot_id, None)
+                return None
         return worker
+
+    def get_worker_profile(self, bot_id: int) -> str | None:
+        """Report the runtime type actually held by this process for one clone."""
+        worker = self.get_worker(bot_id)
+        if worker is None:
+            return None
+        return "nobara" if isinstance(worker, _ManagerWorkerProcess) else "filestore"
 
     @property
     def active_count(self) -> int:

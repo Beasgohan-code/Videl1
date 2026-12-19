@@ -74,6 +74,100 @@ def test_selected_manager_mode_is_not_silently_replaced_when_restoring_filestore
     assert saved["clone_profile"] == "filestore"
 
 
+def test_manager_start_replaces_a_stale_filestore_runtime(monkeypatch):
+    from filestore.worker_bot.engine import WorkerEngine
+
+    bot_id = 123458
+    engine = WorkerEngine()
+    starts = []
+
+    class StaleFileStoreWorker:
+        is_connected = True
+        is_initialized = True
+
+        async def stop(self, block=True):
+            self.is_connected = False
+            self.is_initialized = False
+
+    stale = StaleFileStoreWorker()
+    engine.workers[bot_id] = stale
+
+    async def start_manager(bot_doc):
+        starts.append(bot_doc["clone_profile"])
+        return "manager-started"
+
+    monkeypatch.setattr(engine, "_start_manager_worker_locked", start_manager)
+    result = run(engine._start_worker_locked({"_id": bot_id, "clone_profile": "nobara"}))
+
+    assert result == "manager-started"
+    assert starts == ["nobara"]
+    assert stale.is_connected is False
+    assert bot_id not in engine.workers
+    assert engine.get_worker_profile(bot_id) is None
+
+
+def test_manager_start_waits_for_dead_worker_monitor_before_restarting(monkeypatch):
+    import asyncio
+    from types import SimpleNamespace
+    from filestore.worker_bot.engine import WorkerEngine, _ManagerWorkerProcess
+
+    bot_id = 123460
+    engine = WorkerEngine()
+    starts = []
+    bot_doc = {"_id": bot_id, "clone_profile": "nobara"}
+    dead = _ManagerWorkerProcess(bot_id, SimpleNamespace(returncode=1), None, None, bot_doc)
+    engine.workers[bot_id] = dead
+
+    async def start_manager(_bot_doc):
+        starts.append(True)
+        return "restarted"
+
+    async def monitor_exit():
+        await asyncio.sleep(0)
+        if engine.workers.get(bot_id) is dead:
+            engine.workers.pop(bot_id)
+
+    async def exercise():
+        dead._monitor_task = asyncio.create_task(monitor_exit())
+        monkeypatch.setattr(engine, "_start_manager_worker_locked", start_manager)
+        return await engine._start_worker_locked(bot_doc)
+
+    result = run(exercise())
+    assert result == "restarted"
+    assert starts == [True]
+    assert bot_id not in engine.workers
+
+
+def test_mode_mismatch_does_not_start_replacement_when_old_worker_stop_is_uncertain(monkeypatch):
+    import pytest
+    from filestore.worker_bot.engine import WorkerEngine
+
+    bot_id = 123459
+    engine = WorkerEngine()
+    starts = []
+
+    class UncertainFileStoreWorker:
+        is_connected = True
+        is_initialized = True
+
+        async def stop(self, block=True):
+            # Keep the runtime marked live so the replacement is correctly blocked.
+            return None
+
+    stale = UncertainFileStoreWorker()
+    engine.workers[bot_id] = stale
+
+    async def start_manager(_bot_doc):
+        starts.append(True)
+
+    monkeypatch.setattr(engine, "_start_manager_worker_locked", start_manager)
+    with pytest.raises(RuntimeError, match="Previous clone stop could not be confirmed"):
+        run(engine._start_worker_locked({"_id": bot_id, "clone_profile": "nobara"}))
+
+    assert starts == []
+    assert engine._uncertain_stops[bot_id] is stale
+
+
 def test_supervisor_start_failure_emits_sanitized_clonefailed_for_all_owners(monkeypatch):
     from core import botlog
     import config
