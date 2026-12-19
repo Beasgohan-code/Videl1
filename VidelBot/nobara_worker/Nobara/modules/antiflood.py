@@ -15,7 +15,6 @@ from Nobara.helper.user import is_user_admin  # Import the function that checks 
 from Nobara.helper.anti_flood_helper import *
 from Nobara.helper.handler import MultiCommandHandler
 from Nobara.database.approve_db import is_user_approved
-from Nobara.helper.rich_ui import note_html, reply_note
 
 async def flood_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     settings = await get_antiflood_settings(update.effective_chat.id)
@@ -27,22 +26,32 @@ async def flood_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     # Check if the command issuer is an admin
     if not await is_user_admin(update, context, user.id):
-        await reply_note(update.message, "Admin access needed", "Only chat admins can change flood settings.")
+        await update.message.reply_text(
+            "*𝖧𝗈𝗅𝖽 𝗎𝗉!* 𝖮𝗇𝗅𝗒 𝖺𝖽𝗆𝗂𝗇𝗌 𝖼𝖺𝗇 𝗎𝗌𝖾 𝗍𝗁𝗂𝗌 𝖼𝗈𝗆𝗆𝖺𝗇𝖽.",
+            parse_mode="Markdown"
+        )
         return
 
     # Check if antiflood is disabled
     if settings.get("flood_threshold", 0) == 0:
-        await reply_note(update.message, "Flood control is off", "Use /setflood to turn it on.")
+        await update.message.reply_text(
+            "𝖳𝗁𝗂𝗌 𝖼𝗁𝖺𝗍 𝗂𝗌 𝗇𝗈𝗍 𝖼𝗎𝗋𝗋𝖾𝗇𝗍𝗅𝗒 𝖾𝗇𝖿𝗈𝗋𝖼𝗂𝗇𝗀 𝖿𝗅𝗈𝗈𝖽 𝖼𝗈𝗇𝗍𝗋𝗈𝗅.",
+            parse_mode="Markdown"
+        )
         return
 
     # Convert the action duration from seconds into a human-readable format
     action_duration_seconds = settings.get("action_duration", 86400)  # Default: 1 day
     readable_duration = str(timedelta(seconds=action_duration_seconds))
 
-    await reply_note(
-        update.message,
-        "Flood settings",
-        f"Threshold: {settings['flood_threshold']} messages · Timed limit: {settings['flood_timer_count']} in {settings['flood_timer_duration']}s · Action: {settings['flood_action'].capitalize()} · Duration: {readable_duration} · Delete messages: {'On' if settings['delete_flood_messages'] else 'Off'}.",
+    await update.message.reply_text(
+        f"**𝖠𝗇𝗍𝗂-𝖥𝗅𝗈𝗈𝖽 𝖲𝖾𝗍𝗍𝗂𝗇𝗀𝗌**\n"
+        f"• **𝖳𝗁𝗋𝖾𝗌𝗁𝗈𝗅𝖽:** {settings['flood_threshold']} messages\n"
+        f"• **𝖳𝗂𝗆𝖾𝖽 𝖥𝗅𝗈𝗈𝖽:** {settings['flood_timer_count']} messages in {settings['flood_timer_duration']} seconds\n"
+        f"• **𝖠𝖼𝗍𝗂𝗈𝗇:** {settings['flood_action'].capitalize()}\n"
+        f"• **𝖠𝖼𝗍𝗂𝗈𝗇 𝖣𝗎𝗋𝖺𝗍𝗂𝗈𝗇:** {readable_duration}\n"
+        f"• **𝖣𝖾𝗅𝖾𝗍𝖾 𝖥𝗅𝗈𝗈𝖽 𝖬𝖾𝗌𝗌𝖺𝗀𝖾𝗌:** {'Enabled' if settings['delete_flood_messages'] else 'Disabled'}",
+        parse_mode="Markdown"
     )
 
 # Command: /setflood - Set message count to trigger flood action
@@ -56,23 +65,28 @@ async def setflood_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     # Check if the command issuer is an admin
     if not await is_user_admin(update, context, user.id):
-        await reply_note(update.message, "Admin access needed", "Only chat admins can change flood settings.")
+        await update.message.reply_text(
+            "*𝖧𝗈𝗅𝖽 𝗎𝗉!* 𝖮𝗇𝗅𝗒 𝖺𝖽𝗆𝗂𝗇𝗌 𝖼𝖺𝗇 𝗎𝗌𝖾 𝗍𝗁𝗂𝗌 𝖼𝗈𝗆𝗆𝖺𝗇𝖽.",
+            parse_mode="Markdown"
+        )
         return
 
     if len(context.args) != 1:
-        await reply_note(update.message, "Usage", "Use /setflood <number> or /setflood off.")
+        await update.message.reply_text("𝖴𝗌𝖺𝗀𝖾: `/𝗌𝖾𝗍𝖿𝗅𝗈𝗈𝖽 <𝗇𝗎𝗆𝖻a𝖾𝗋/𝗈𝖿𝖿>`", parse_mode="Markdown")
         return
     arg = context.args[0].lower()
     if arg in ["off", "no", "0"]:
         await set_flood_threshold(update.effective_chat.id, 0)
-        await reply_note(update.message, "Flood control off", "Flood protection is disabled.")
+        await update.message.reply_text("𝖠𝗇𝗍𝗂-𝖥𝗅𝗈𝗈𝖽 𝗁𝖺𝗌 𝖻𝖾𝖾𝗇 **𝖽𝗂𝗌𝖺𝖻𝗅𝖾𝖽**.", parse_mode="Markdown")
     else:
         try:
             threshold = int(arg)
             await set_flood_threshold(update.effective_chat.id, threshold)
-            await reply_note(update.message, "Threshold updated", f"Flood protection triggers after {threshold} messages.")
+            await update.message.reply_text(
+                f"𝖠𝗇𝗍𝗂-𝖥𝗅𝗈𝗈𝖽 𝗂𝗌 𝗇𝗈𝗐 𝗍𝗋𝗂𝗀𝗀𝖾𝗋𝖾𝖽 𝖺𝖿𝗍𝖾𝗋 **{𝗍𝗁𝗋𝖾𝗌𝗁𝗈𝗅𝖽} 𝗆𝖾𝗌𝗌𝖺𝗀𝖾𝗌**.", parse_mode="Markdown"
+            )
         except ValueError:
-            await reply_note(update.message, "Invalid number", "Use a positive message count or off.")
+            await update.message.reply_text("𝖯𝗅𝖾𝖺𝗌𝖾 𝗉𝗋𝗈𝗏𝗂𝖽𝖾 𝖺 **𝗏𝖺𝗅𝗂𝖽 𝗇𝗎𝗆𝖻𝖾𝗋** 𝖿𝗈𝗋 𝗆𝖾𝗌𝗌𝖺𝗀𝖾 𝗍𝗁𝗋𝖾𝗌𝗁𝗈𝗅𝖽.", parse_mode="Markdown")
 
 # Command: /actionduration - Set the duration for tban or tmute
 async def actionduration_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -85,19 +99,29 @@ async def actionduration_command(update: Update, context: ContextTypes.DEFAULT_T
 
     # Check if the command issuer is an admin
     if not await is_user_admin(update, context, user.id):
-        await reply_note(update.message, "Admin access needed", "Only chat admins can change flood settings.")
+        await update.message.reply_text(
+            "*𝖧𝗈𝗅𝖽 𝗎𝗉!* 𝖮𝗇𝗅𝗒 𝖺𝖽𝗆𝗂𝗇𝗌 𝖼𝖺𝗇 𝗎𝗌𝖾 𝗍𝗁𝗂𝗌 𝖼𝗈𝗆𝗆𝖺𝗇𝖽.",
+            parse_mode="Markdown"
+        )
         return
 
     if not context.args:
-        await reply_note(update.message, "Usage", "Set a duration, e.g. /actionduration 1d 2h 3m.")
+        await update.message.reply_text(
+            "𝖴𝗌𝖺𝗀𝖾: `/𝖺𝖼𝗍𝗂𝗈𝗇𝖽𝗎𝗋𝖺𝗍𝗂𝗈𝗇 <𝖽𝗎𝗋𝖺𝗍𝗂𝗈𝗇>`\n"
+            "𝖤𝗑𝖺𝗆𝗉𝗅𝖾: `/𝖺𝖼𝗍𝗂𝗈𝗇𝖽𝗎𝗋𝖺𝗍𝗂𝗈𝗇 𝟣𝖽 𝟤𝗁 𝟥𝗆 𝟦𝗌`",
+            parse_mode="Markdown",
+        )
         return
 
     try:
         duration = parse_duration(" ".join(context.args))
         await set_flood_action_duration(update.effective_chat.id, duration.total_seconds())
-        await reply_note(update.message, "Duration updated", f"The action lasts {duration}.")
+        await update.message.reply_text(
+            f"𝖠𝖼𝗍𝗂𝗈𝗇 𝖽𝗎𝗋𝖺𝗍𝗂𝗈𝗇 𝗌𝖾𝗍 𝗍𝗈 **{str(duration)}**.",
+            parse_mode="Markdown",
+        )
     except ValueError as e:
-        await reply_note(update.message, "Invalid duration", "Use a value such as 30s, 5m, or 1h.")
+        await update.message.reply_text("Invalid duration value.", parse_mode="Markdown")
 
 # Command: /setfloodtimer - Set timed flood settings
 async def setfloodtimer_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -110,19 +134,26 @@ async def setfloodtimer_command(update: Update, context: ContextTypes.DEFAULT_TY
 
     # Check if the command issuer is an admin
     if not await is_user_admin(update, context, user.id):
-        await reply_note(update.message, "Admin access needed", "Only chat admins can change flood settings.")
+        await update.message.reply_text(
+            "*𝖧𝗈𝗅𝖽 𝗎𝗉!* 𝖮𝗇𝗅𝗒 𝖺𝖽𝗆𝗂𝗇𝗌 𝖼𝖺𝗇 𝗎𝗌𝖾 𝗍𝗁𝗂𝗌 𝖼𝗈𝗆𝗆𝖺𝗇𝖽.",
+            parse_mode="Markdown"
+        )
         return
 
     if len(context.args) != 2:
-        await reply_note(update.message, "Usage", "Use /setfloodtimer <count> <seconds>.")
+        await update.message.reply_text(
+            "𝖴𝗌𝖺𝗀𝖾: `/𝗌𝖾𝗍𝖿𝗅𝗈𝗈𝖽𝗍𝗂𝗆𝖾𝗋 <𝖼𝗈𝗎𝗇𝗍> <𝖽𝗎𝗋𝖺𝗍𝗂𝗈𝗇 𝗂𝗇 𝗌𝖾𝖼𝗈𝗇𝖽𝗌>`", parse_mode="Markdown"
+        )
         return
     try:
         count = int(context.args[0])
         duration = int(context.args[1])
         await set_flood_timer(update.effective_chat.id, count, duration)
-        await reply_note(update.message, "Timed flood updated", f"Limit: {count} messages in {duration} seconds.")
+        await update.message.reply_text(
+            f"𝖳𝗂𝗆𝖾𝖽 𝖠𝗇𝗍𝗂-𝖥𝗅𝗈𝗈𝖽 𝗌𝖾𝗍 𝗍𝗈 **{𝖼𝗈𝗎𝗇𝗍} 𝗆𝖾𝗌𝗌𝖺𝗀𝖾𝗌 𝗂𝗇 {𝖽𝗎𝗋𝖺𝗍𝗂𝗈𝗇} 𝗌𝖾𝖼𝗈𝗇𝖽𝗌**.", parse_mode="Markdown"
+        )
     except ValueError:
-        await reply_note(update.message, "Invalid numbers", "Use whole numbers for count and duration.")
+        await update.message.reply_text("𝖯𝗅𝖾𝖺𝗌𝖾 𝗉𝗋𝗈𝗏𝗂𝖽𝖾 **𝗏𝖺𝗅𝗂𝖽 𝗇𝗎𝗆𝖻𝖾𝗋𝗌** 𝖿𝗈𝗋 𝖼𝗈𝗎𝗇𝗍 𝖺𝗇𝖽 𝖽𝗎𝗋𝖺𝗍𝗂𝗈𝗇.", parse_mode="Markdown")
 
 # Command: /floodmode - Set action for flood detection
 async def floodmode_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -135,18 +166,25 @@ async def floodmode_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     # Check if the command issuer is an admin
     if not await is_user_admin(update, context, user.id):
-        await reply_note(update.message, "Admin access needed", "Only chat admins can change flood settings.")
+        await update.message.reply_text(
+            "*𝖧𝗈𝗅𝖽 𝗎𝗉!* 𝖮𝗇𝗅𝗒 𝖺𝖽𝗆𝗂𝗇𝗌 𝖼𝖺𝗇 𝗎𝗌𝖾 𝗍𝗁𝗂𝗌 𝖼𝗈𝗆𝗆𝖺𝗇𝖽.",
+            parse_mode="Markdown"
+        )
         return
 
     if not context.args:
-        await reply_note(update.message, "Usage", "Use /floodmode ban, mute, kick, tban, or tmute.")
+        await update.message.reply_text(
+            "𝖴𝗌𝖺𝗀𝖾: `/𝖿𝗅𝗈𝗈𝖽𝗆𝗈𝖽𝖾 <𝖻𝖺𝗇/𝗆𝗎𝗍𝖾/𝗄𝗂𝖼𝗄/𝗍𝖻𝖺𝗇/𝗍𝗆𝗎𝗍𝖾>`", parse_mode="Markdown"
+        )
         return
     action = context.args[0].lower()
     if action not in ["ban", "mute", "kick", "tban", "tmute"]:
-        await reply_note(update.message, "Invalid action", "Choose ban, mute, kick, tban, or tmute.")
+        await update.message.reply_text(
+            "𝖨𝗇𝗏𝖺𝗅𝗂𝖽 𝖺𝖼𝗍𝗂𝗈𝗇. 𝖴𝗌𝖾 **𝖻𝖺𝗇/𝗆𝗎𝗍𝖾/𝗄𝗂𝖼𝗄/𝗍𝖻𝖺𝗇/𝗍𝗆𝗎𝗍𝖾**.", parse_mode="Markdown"
+        )
         return
     await set_flood_action(update.effective_chat.id, action)
-    await reply_note(update.message, "Mode updated", f"Flood action: {action}.")
+    await update.message.reply_text(f"𝖥𝗅𝗈𝗈𝖽 𝗆𝗈𝖽𝖾 𝗌𝖾𝗍 𝗍𝗈 **{action}**.", parse_mode="Markdown")
 
 # Command: /clearflood - Set whether to delete flood messages
 async def clearflood_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -159,18 +197,19 @@ async def clearflood_command(update: Update, context: ContextTypes.DEFAULT_TYPE)
 
     # Check if the command issuer is an admin
     if not await is_user_admin(update, context, user.id):
-        await reply_note(update.message, "Admin access needed", "Only chat admins can change flood settings.")
+        await update.message.reply_text(
+            "**𝖧𝗈𝗅𝖽 𝗎𝗉!* 𝖮𝗇𝗅𝗒 𝖺𝖽𝗆𝗂𝗇𝗌 𝖼𝖺𝗇 𝗎𝗌𝖾 𝗍𝗁𝗂𝗌 𝖼𝗈𝗆𝗆𝖺𝗇𝖽.",
+            parse_mode="Markdown"
+        )
         return
 
     if not context.args or context.args[0].lower() not in ["yes", "no", "on", "off"]:
-        await reply_note(update.message, "Usage", "Use /clearflood yes or /clearflood no.")
+        await update.message.reply_text("𝖴𝗌𝖺𝗀𝖾: `/𝖼𝗅𝖾𝖺𝗋𝖿𝗅𝗈𝗈𝖽 <𝗒𝖾𝗌/𝗇𝗈>`", parse_mode="Markdown")
         return
     delete = context.args[0].lower() in ["yes", "on"]
     await set_delete_flood_messages(update.effective_chat.id, delete)
-    await reply_note(
-        update.message,
-        "Flood messages updated",
-        "Flood messages will be deleted." if delete else "Flood messages will stay in chat.",
+    await update.message.reply_text(
+        f"𝖥𝗅𝗈𝗈𝖽 𝗆𝖾𝗌𝗌𝖺𝗀𝖾𝗌 𝗐𝗂𝗅𝗅 **{'𝖻𝖾 𝖽𝖾𝗅𝖾𝗍𝖾𝖽' if delete else '𝗇𝗈𝗍 𝖻𝖾 𝖽𝖾𝗅𝖾𝗍𝖾𝖽'}**.", parse_mode="Markdown"
     )
 
 # Flood detection logic
@@ -221,16 +260,12 @@ async def take_flood_action(update: Update, context: ContextTypes.DEFAULT_TYPE, 
     duration_seconds = await get_flood_action_duration(chat_id)
     duration = timedelta(seconds=duration_seconds) if duration_seconds else timedelta(days=3)
 
-    # Short, plain-language notice; the person's display name is escaped by note_html.
-    user_name = update.effective_user.first_name or "A member"
-    action_text = {
-        "ban": "banned",
-        "tban": "temporarily banned",
-        "mute": "muted",
-        "tmute": "temporarily muted",
-        "kick": "removed",
-    }.get(action, action)
-    announcement = note_html("Flood action", f"{user_name} was {action_text} for flooding.")
+    # Announcement message
+    user_mention = update.effective_user.mention_html()
+    announcement = (
+        f" <b>Anti-Flood Alert</b> \n\n"
+        f"User {user_mention} has been <b>{action.capitalize()}ed</b> for violating the anti-flood rules."
+    )
     await update.effective_chat.send_message(announcement, parse_mode="HTML")
 
     # Execute the chosen action

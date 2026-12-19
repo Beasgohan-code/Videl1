@@ -9,7 +9,6 @@ from Nobara import app
 from Nobara.database.welcome_db import Greetings
 from Nobara.decorator.chatadmin import can_change_info , chatadmin
 from config import config
-from Nobara.helper.rich_ui import reply_note
 
 ChatType = enums.ChatType
 
@@ -59,15 +58,15 @@ async def cleanwlcm(_, m: Message):
     if len(args) >= 2:
         if args[1].lower() == "on":
             db.set_current_cleanwelcome_settings(True)
-            await reply_note(m, "Updated", "Welcome cleanup is on.")
+            await m.reply_text("Turned on!")
             return
         if args[1].lower() == "off":
             db.set_current_cleanwelcome_settings(False)
-            await reply_note(m, "Updated", "Welcome cleanup is off.")
+            await m.reply_text("Turned off!")
             return
-        await reply_note(m, "Check your option", "Use on or off.")
+        await m.reply_text("what are you trying to do ??")
         return
-    await reply_note(m, "Welcome cleanup", "Enabled" if status else "Disabled")
+    await m.reply_text(f"Current settings:- {status}")
     return
 
 
@@ -81,15 +80,15 @@ async def cleangdbye(_, m: Message):
     if len(args) >= 2:
         if args[1].lower() == "on":
             db.set_current_cleangoodbye_settings(True)
-            await reply_note(m, "Updated", "Goodbye cleanup is on.")
+            await m.reply_text("Turned on!")
             return
         if args[1].lower() == "off":
             db.set_current_cleangoodbye_settings(False)
-            await reply_note(m, "Updated", "Goodbye cleanup is off.")
+            await m.reply_text("Turned off!")
             return
-        await reply_note(m, "Check your option", "Use on or off.")
+        await m.reply_text("what are you trying to do ??")
         return
-    await reply_note(m, "Goodbye cleanup", "Enabled" if status else "Disabled")
+    await m.reply_text(f"Current settings:- {status}")
     return
 
 
@@ -102,26 +101,32 @@ async def save_wlcm(_, m: Message):
     args = m.text.split(None, 1)
 
     if len(args) >= 4096:
-        await reply_note(m, "Message too long", "Keep welcome text under 4096 characters.")
+        await m.reply_text(
+            "Word limit exceed !!",
+        )
         return
     if not (m.reply_to_message and m.reply_to_message.text) and len(m.command) == 0:
-        await reply_note(m, "Text needed", "Reply to a text message or provide welcome text.")
+        await m.reply_text(
+            "Error: There is no text in here! and only text with buttons are supported currently !",
+        )
         return
     text, msgtype, file = await get_wlcm_type(m)
     if not m.reply_to_message and msgtype == Types.TEXT and len(m.command) <= 2:
-        await reply_note(m, "Message missing", "Add welcome text after the command.")
+        await m.reply_text(f"<code>{m.text}</code>\n\nError: There is no data in here!")
         return
 
     if not text and not file:
-        await reply_note(m, "Message missing", "Add the welcome or goodbye text after the command.")
+        await m.reply_text(
+            "Please provide some data!",
+        )
         return
 
     if not msgtype:
-        await reply_note(m, "Text needed", "Add a message for the bot to send.")
+        await m.reply_text("Please provide some data for this to reply with!")
         return
 
     db.set_welcome_text(text, msgtype, file)
-    await reply_note(m, "Saved", "The welcome message is ready.")
+    await m.reply_text("Saved welcome!")
     return
 
 
@@ -134,27 +139,33 @@ async def save_gdbye(_, m: Message):
     args = m.text.split(None, 1)
 
     if len(args) >= 4096:
-        await reply_note(m, "Message too long", "Keep goodbye text under 4096 characters.")
+        await m.reply_text(
+            "Word limit exceeds !!",
+        )
         return
     if not (m.reply_to_message and m.reply_to_message.text) and len(m.command) == 0:
-        await reply_note(m, "Text needed", "Reply to a text message or provide a goodbye message.")
+        await m.reply_text(
+            "Error: There is no text in here! and only text with buttons are supported currently !",
+        )
         return
     text, msgtype, file = await get_wlcm_type(m)
 
     if not m.reply_to_message and msgtype == Types.TEXT and len(m.command) <= 2:
-        await reply_note(m, "Message missing", "Add goodbye text after the command.")
+        await m.reply_text(f"<code>{m.text}</code>\n\nError: There is no data in here!")
         return
 
     if not text and not file:
-        await reply_note(m, "Message missing", "Add the welcome or goodbye text after the command.")
+        await m.reply_text(
+            "Please provide some data!",
+        )
         return
 
     if not msgtype:
-        await reply_note(m, "Text needed", "Add a message for the bot to send.")
+        await m.reply_text("Please provide some data for this to reply with!")
         return
 
     db.set_goodbye_text(text, msgtype, file)
-    await reply_note(m, "Saved", "The goodbye message is ready.")
+    await m.reply_text("Saved goodbye!")
     return
 
 
@@ -166,7 +177,7 @@ async def resetgb(_, m: Message):
         return
     text = "Sad to see you leaving {first}.\nTake Care!"
     db.set_goodbye_text(text, None)
-    await reply_note(m, "Reset", "The goodbye message is back to default.")
+    await m.reply_text("Ok Done!")
     return
 
 
@@ -178,7 +189,7 @@ async def resetwlcm(_, m: Message):
         return
     text = "Hey {first}, welcome to {chatname}!"
     db.set_welcome_text(text, None)
-    await reply_note(m, "Reset", "The welcome message is back to default.")
+    await m.reply_text("Done!")
     return
 
 
@@ -336,12 +347,13 @@ async def welcome(c: Client, m: Message):
 
     if len(args) >= 2:
         if args[1].lower() == "noformat":
-            clean_welcome = db.get_current_cleanwelcome_settings()
-            cleanup = db.get_current_cleanservice_settings()
-            await reply_note(
-                m,
-                "Welcome settings",
-                f"Messages {'on' if status else 'off'} · cleanup {'on' if clean_welcome else 'off'} · service {'on' if cleanup else 'off'}. Saved text follows.",
+            await m.reply_text(
+                f"""Current welcome settings:-
+            Welcome : {status}
+            Clean Welcome: {db.get_current_cleanwelcome_settings()}
+            Cleaning service: {db.get_current_cleanservice_settings()}
+            Welcome text in no formating:
+            """,
             )
             await c.send_message(
                 m.chat.id, text=oo, parse_mode=enums.ParseMode.DISABLED
@@ -349,20 +361,21 @@ async def welcome(c: Client, m: Message):
             return
         if args[1].lower() == "on":
             db.set_current_welcome_settings(True)
-            await reply_note(m, "Updated", "Welcome messages are on.")
+            await m.reply_text("I will greet newly joined member from now on.")
             return
         if args[1].lower() == "off":
             db.set_current_welcome_settings(False)
-            await reply_note(m, "Updated", "Welcome messages are off.")
+            await m.reply_text("I will stay quiet when someone joins.")
             return
-        await reply_note(m, "Check your option", "Use on, off, or noformat.")
+        await m.reply_text("what are you trying to do ??")
         return
-    clean_welcome = db.get_current_cleanwelcome_settings()
-    cleanup = db.get_current_cleanservice_settings()
-    await reply_note(
-        m,
-        "Welcome settings",
-        f"Messages {'on' if status else 'off'} · cleanup {'on' if clean_welcome else 'off'} · service {'on' if cleanup else 'off'}.",
+    await m.reply_text(
+        f"""Current welcome settings:-
+    Welcome : {status}
+    Clean Welcome: {db.get_current_cleanwelcome_settings()}
+    Cleaning service: {db.get_current_cleanservice_settings()}
+    Welcome text:
+    """,
     )
     UwU = db.get_welcome_media()
     mtype = db.get_welcome_msgtype()
@@ -397,12 +410,13 @@ async def goodbye(c: Client, m: Message):
         return
     if len(args) >= 2:
         if args[1].lower() == "noformat":
-            clean_goodbye = db.get_current_cleangoodbye_settings()
-            cleanup = db.get_current_cleanservice_settings()
-            await reply_note(
-                m,
-                "Goodbye settings",
-                f"Messages {'on' if status else 'off'} · cleanup {'on' if clean_goodbye else 'off'} · service {'on' if cleanup else 'off'}. Saved text follows.",
+            await m.reply_text(
+                f"""Current goodbye settings:-
+            Goodbye : {status}
+            Clean Goodbye: {db.get_current_cleangoodbye_settings()}
+            Cleaning service: {db.get_current_cleanservice_settings()}
+            Goodbye text in no formating:
+            """,
             )
             await c.send_message(
                 m.chat.id, text=oo, parse_mode=enums.ParseMode.DISABLED
@@ -410,20 +424,21 @@ async def goodbye(c: Client, m: Message):
             return
         if args[1].lower() == "on":
             db.set_current_goodbye_settings(True)
-            await reply_note(m, "Updated", "Goodbye messages are on.")
+            await m.reply_text("I don't want but I will say goodbye to the fugitives")
             return
         if args[1].lower() == "off":
             db.set_current_goodbye_settings(False)
-            await reply_note(m, "Updated", "Goodbye messages are off.")
+            await m.reply_text("I will stay quiet for fugitives")
             return
-        await reply_note(m, "Check your option", "Use on, off, or noformat.")
+        await m.reply_text("what are you trying to do ??")
         return
-    clean_goodbye = db.get_current_cleangoodbye_settings()
-    cleanup = db.get_current_cleanservice_settings()
-    await reply_note(
-        m,
-        "Goodbye settings",
-        f"Messages {'on' if status else 'off'} · cleanup {'on' if clean_goodbye else 'off'} · service {'on' if cleanup else 'off'}.",
+    await m.reply_text(
+        f"""Current Goodbye settings:-
+    Goodbye : {status}
+    Clean Goodbye: {db.get_current_cleangoodbye_settings()}
+    Cleaning service: {db.get_current_cleanservice_settings()}
+    Goodbye text:
+    """,
     )
     UwU = db.get_goodbye_media()
     mtype = db.get_goodbye_msgtype()

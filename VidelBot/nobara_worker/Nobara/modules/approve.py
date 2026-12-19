@@ -1,5 +1,5 @@
 from pyrogram import Client, filters
-from pyrogram.types import Message, InlineKeyboardMarkup, CallbackQuery
+from pyrogram.types import Message , InlineKeyboardButton , InlineKeyboardMarkup , CallbackQuery
 from Nobara.database.approve_db import *
 from Nobara import app
 from Nobara.helper.user import UNMUTE
@@ -9,7 +9,6 @@ from Nobara.decorator.chatadmin import can_change_info , chatadmin , chatowner
 from Nobara.helper.log_helper import send_log, format_log
 from Nobara.decorator.errors import error
 from Nobara.decorator.save import save
-from Nobara.helper.rich_ui import colored_button, edit_note, reply_note
 
 # Command: /approve
 @app.on_message(filters.command("approve") & filters.group)
@@ -33,7 +32,7 @@ async def approve_user_command(client: Client, message: Message):
         else:
             args = message.text.split(maxsplit=1)
             if len(args) < 2:
-                await reply_note(message, "User needed", "Reply to a member or provide their user ID or username.")
+                await message.reply("𝖯𝗅𝖾𝖺𝗌𝖾 𝗌𝗉𝖾𝖼𝗂𝖿𝗒 𝖺 𝗎𝗌𝖾𝗋 𝖨𝖣 𝗈𝗋 𝗎𝗌𝖾𝗋𝗇𝖺𝗆𝖾 𝗍𝗈 𝖺𝗉𝗉𝗋𝗈𝗏𝖾.")
                 return
             user_id = args[1]
             if user_id.isdigit():
@@ -48,15 +47,17 @@ async def approve_user_command(client: Client, message: Message):
         # Improved admin check
         chat_member = await client.get_chat_member(chat_id, user_id)
         if chat_member.status in [ChatMemberStatus.ADMINISTRATOR, ChatMemberStatus.OWNER]:
-            await reply_note(message, "Already an admin", f"{user_name} is exempt from automated moderation.")
+            await message.reply_text(
+                f"{user_name} 𝗂𝗌 𝖺𝗅𝗋𝖾𝖺𝖽𝗒 𝖺𝗇 𝖺𝖽𝗆𝗂𝗇. 𝖫𝗈𝖼𝗄𝗌, 𝖺𝗇𝗍𝗂𝖿𝗅𝗈𝗈𝖽, 𝖺𝗇𝖽 𝖻𝗅𝗈𝖼𝗄𝗅𝗂𝗌𝗍𝗌 𝖽𝗈𝗇'𝗍 𝖺𝗉𝗉𝗅𝗒 𝗍𝗈 𝗍𝗁𝖾𝗆."
+            )
             return
 
         if await is_user_approved(chat_id, user_id):
-            await reply_note(message, "Already approved", f"{user_name} is already on the approved list.")
+            await message.reply(f"{user_name} 𝗂𝗌 𝖺𝗅𝗋𝖾𝖺𝖽𝗒 𝖺𝗉𝗉𝗋𝗈𝗏𝖾𝖽. 𝖫𝗈𝖼𝗄𝗌, 𝖺𝗇𝗍𝗂𝖿𝗅𝗈𝗈𝖽, 𝖺𝗇𝖽 𝖻𝗅𝗈𝖼𝗄𝗅𝗂𝗌𝗍𝗌 𝗐𝗈𝗇'𝗍 𝖺𝗉𝗉𝗅𝗒 𝗍𝗈 𝗍𝗁𝖾𝗆 𝗂𝗇 {message.chat.title}.")
             return
 
         if await approve_user(chat_id, user_id, user_name):
-            await reply_note(message, "Approved", f"{user_name} is now exempt from automated moderation.")
+            await message.reply(f"{user_name} 𝗁𝖺𝗌 𝖻𝖾𝖾𝗇 𝖺𝗉𝗉𝗋𝗈𝗏𝖾𝖽 𝗂𝗇 {message.chat.title}! 𝖳𝗁𝖾𝗒 𝗐𝗂𝗅𝗅 𝗇𝗈𝗐 𝖻𝖾 𝗂𝗀𝗇𝗈𝗋𝖾𝖽 𝖻𝗒 𝖺𝗎𝗍𝗈𝗆𝖺𝗍𝖾𝖽 𝖺𝖽𝗆𝗂𝗇 𝖺𝖼𝗍𝗂𝗈𝗇𝗌 𝗅𝗂𝗄𝖾 𝗅𝗈𝖼𝗄𝗌, 𝖻𝗅𝗈𝖼𝗄𝗅𝗂𝗌𝗍𝗌, 𝖺𝗇𝖽 𝖺𝗇𝗍𝗂𝖿𝗅𝗈𝗈𝖽.")
 
             # Log the approval
             log_message = await format_log(
@@ -74,12 +75,12 @@ async def approve_user_command(client: Client, message: Message):
                 permissions=UNMUTE
             )
         except ChatAdminRequired:
-            await reply_note(message, "Admin rights needed", "The bot needs admin privileges for this action.")
+            await message.reply_text("𝖨 𝗅𝖺𝖼𝗄 𝖺𝖽𝗆𝗂𝗇 𝗉𝗋𝗂𝗏𝗂𝗅𝖾𝗀𝖾𝗌 𝗁𝖾𝗋𝖾. 𝖯𝗅𝖾𝖺𝗌𝖾 𝗀𝗋𝖺𝗇𝗍 𝗆𝖾 '𝖼𝖺𝗇_𝗋𝖾𝗌𝗍𝗋𝗂𝖼𝗍_𝗆𝖾𝗆𝖻𝖾𝗋𝗌' 𝗋𝗂𝗀𝗁𝗍𝗌!")
 
     except ChatAdminRequired:
-        await reply_note(message, "Admin rights needed", "The bot needs admin privileges for this action.")
+        await message.reply_text("𝖨 𝗅𝖺𝖼𝗄 𝖺𝖽𝗆𝗂𝗇 𝗉𝗋𝗂𝗏𝗂𝗅𝖾𝗀𝖾𝗌 𝗁𝖾𝗋𝖾!")
     except Exception as e:
-        await reply_note(message, "Something went wrong", "Please try again.")
+        await message.reply_text("An error occurred. Please try again later.")
 
 
 # Command: /unapprove
@@ -100,7 +101,7 @@ async def unapprove_user_command(client: Client, message: Message):
         else:
             args = message.text.split(maxsplit=1)
             if len(args) < 2:
-                await reply_note(message, "User needed", "Reply to a member or provide their user ID or username to unapprove.")
+                await message.reply("𝖯𝗅𝖾𝖺𝗌𝖾 𝗌𝗉𝖾𝖼𝗂𝖿𝗒 𝖺 𝗎𝗌𝖾𝗋 𝖨𝖣 𝗈𝗋 𝗎𝗌𝖾𝗋𝗇𝖺𝗆𝖾 𝗍𝗈 𝗎𝗇𝖺𝗉𝗉𝗋𝗈𝗏𝖾.")
                 return
 
             user_id = args[1]
@@ -116,15 +117,17 @@ async def unapprove_user_command(client: Client, message: Message):
         # Improved admin check
         chat_member = await client.get_chat_member(chat_id, user_id)
         if chat_member.status in [ChatMemberStatus.ADMINISTRATOR, ChatMemberStatus.OWNER]:
-            await reply_note(message, "Already an admin", f"{user_name} is exempt from automated moderation.")
+            await message.reply_text(
+                f"{user_name} 𝗂𝗌 𝖺𝗅𝗋𝖾𝖺𝖽𝗒 𝖺𝗇 𝖺𝖽𝗆𝗂𝗇. 𝖫𝗈𝖼𝗄𝗌, 𝖺𝗇𝗍𝗂𝖿𝗅𝗈𝗈𝖽, 𝖺𝗇𝖽 𝖻𝗅𝗈𝖼𝗄𝗅𝗂𝗌𝗍𝗌 𝖽𝗈𝗇'𝗍 𝖺𝗉𝗉𝗅𝗒 𝗍𝗈 𝗍𝗁𝖾𝗆."
+            )
             return
 
         if not await is_user_approved(chat_id, user_id):
-            await reply_note(message, "Not approved", f"{user_name} is not on the approved list.")
+            await message.reply_text(f"{user_name} is not approved yet.")
             return
 
         await unapprove_user(chat_id, user_id)
-        await reply_note(message, "Removed", f"{user_name} is no longer approved.")
+        await message.reply(f"{user_name} 𝗂𝗌 𝗇𝗈 𝗅𝗈𝗇𝗀𝖾𝗋 𝖺𝗉𝗉𝗋𝗈𝗏𝖾𝖽 𝗂𝗇{message.chat.title}.")
         # Log the approval
         log_message = await format_log(
             action="User Unapproved",
@@ -135,9 +138,9 @@ async def unapprove_user_command(client: Client, message: Message):
         await send_log(chat_id, log_message)
 
     except ChatAdminRequired:
-        await reply_note(message, "Admin rights needed", "The bot needs admin privileges for this action.")
+        await message.reply_text("𝖨 𝗅𝖺𝖼𝗄 𝖺𝖽𝗆𝗂𝗇 𝗉𝗋𝗂𝗏𝗂𝗅𝖾𝗀𝖾𝗌 𝗁𝖾𝗋𝖾!")
     except Exception as e:
-        await reply_note(message, "Something went wrong", "Please try again.")
+        await message.reply_text("An error occurred. Please try again later.")
 
 
 @app.on_message(filters.command("approved") & filters.group)
@@ -151,10 +154,10 @@ async def approved_users_command(client: Client, message: Message):
     chat_id = message.chat.id
     approved_users = await get_approved_users(chat_id)
     if not approved_users:
-        await reply_note(message, "No approved users", "This chat has no approved members.")
+        await message.reply("𝖭𝗈 𝗎𝗌𝖾𝗋𝗌 𝖺𝗋𝖾 𝖼𝗎𝗋𝗋𝖾𝗇𝗍𝗅𝗒 𝖺𝗉𝗉𝗋𝗈𝗏𝖾𝖽 𝗂𝗇 𝗍𝗁𝗂𝗌 𝖼𝗁𝖺𝗍.")
     else:
         approved_list = "\n".join([f"- {user_name} (ID: {user_id})" for user_id, user_name in approved_users])
-        await reply_note(message, "Approved users", f"{len(approved_users)} members are exempt from automated moderation.\n{approved_list}")
+        await message.reply(f"𝖠𝗅𝗅 𝖢𝗎𝗋𝗋𝖾𝗇𝗍𝗅𝗒 𝖠𝗉𝗉𝗋𝗈𝗏𝖾𝖽 𝖴𝗌𝖾𝗋𝗌 𝖨𝗇 {message.chat.title} : \n{approved_list}")
 
 
 @app.on_message(filters.command("unapproveall") & filters.group)
@@ -164,14 +167,14 @@ async def approved_users_command(client: Client, message: Message):
 async def remove_all_approve_users(client: Client, message: Message):
 
     # Send confirmation message with an inline button
-    confirmation_buttons = InlineKeyboardMarkup([
-        [colored_button("Unapprove all", callback_data="confirm_remove_approved_users", style="danger")],
-        [colored_button("🗑️", callback_data="cancel", style="primary")],
-    ])
-    await reply_note(
-        message,
-        "Remove all approved users?",
-        f"This clears the approved list for {message.chat.title}.",
+    confirmation_buttons = InlineKeyboardMarkup(
+        [
+            [InlineKeyboardButton("𝖴𝗇𝖺𝗉𝗉𝗋𝗈𝗏𝖾 𝖠𝗅𝗅", callback_data=f"confirm_remove_approved_users")],
+            [InlineKeyboardButton("🗑️", callback_data="cancel")],
+        ]
+    )
+    await message.reply(
+        f"𝖠𝗋𝖾 𝗒𝗈𝗎 𝗌𝗎𝗋𝖾 𝗒𝗈𝗎 𝗐𝖺𝗇𝗍 𝗍𝗈 𝗋𝖾𝗆𝗈𝗏𝖾 𝖺𝗅𝗅 𝖺𝗉𝗉𝗋𝗈𝗏𝖾𝖽 𝗎𝗌𝖾𝗋𝗌 𝖿𝗋𝗈𝗆 {message.chat.title}?",
         reply_markup=confirmation_buttons,
     )
 
@@ -189,19 +192,17 @@ async def confirm_remove_all(client: Client, callback_query: CallbackQuery):
         result = await unapprove_all_users(chat_id)
 
         if result:
-            await edit_note(
-                callback_query.message,
-                "Approved list cleared",
-                f"Removed all approved users from {callback_query.message.chat.title}.",
-            )
+            await callback_query.message.edit_text(f"𝖠𝗅𝗅 𝖠𝗉𝗉𝗋𝗈𝗏𝖾𝖽 𝖴𝗌𝖾𝗋𝗌 𝖧𝖺𝗌 𝖡𝖾𝖾𝗇 𝖴𝗇𝖺𝗉𝗉𝗋𝗈𝗏𝖾𝖽 𝖿𝗋𝗈𝗆 {callback_query.message.chat.title}!")
         else:
-            await edit_note(callback_query.message, "No approved users", "The list was already empty.")
+            await callback_query.message.edit_text(f"𝖭𝗈 𝖠𝗉𝗉𝗋𝗈𝗏𝖾𝖽 𝖴𝗌𝖾𝗋 𝖥𝗈𝗎𝗇𝖽 𝖨𝗇 {callback_query.message.chat.title}.")
 
-        await callback_query.answer("Done.", show_alert=False)
-    except Exception as error:
-        print(f"Error during approval cleanup: {error}")
-        await edit_note(callback_query.message, "Could not clear list", "Please try again.")
-        await callback_query.answer("Could not complete the action.", show_alert=True)
+        # Acknowledge the callback
+        await callback_query.answer("All filters removed!", show_alert=False)
+    except Exception as e:
+        # Handle any errors gracefully
+        print(f"Error during callback processing: {e}")
+        await callback_query.message.edit_text("𝖠𝗇 𝖾𝗋𝗋𝗈𝗋 𝗈𝖼𝖼𝗎𝗋𝗋𝖾𝖽 𝗐𝗁𝗂𝗅𝖾 𝗋𝖾𝗆𝗈𝗏𝗂𝗇𝗀 𝖿𝗂𝗅𝗍𝖾𝗋𝗌.")
+        await callback_query.answer("Error occurred!", show_alert=True)
 
 
 __module__ = "𝖠𝗉𝗉𝗋𝗈𝗏𝖺𝗅"
