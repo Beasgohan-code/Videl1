@@ -21,3 +21,8 @@ if not getattr(_filters.user, "_videl_tracked", False):
 
     _filters.user.__init__ = _tracked_user_init
     _filters.user._videl_tracked = True
+
+# Decorate messages at the transport/parser boundary as well as in rich-card
+# helpers, so direct command/worker sends do not silently keep Unicode emojis.
+from core.premium_transport import install_pyrogram_premium_emoji as _install_premium_emoji
+_install_premium_emoji()

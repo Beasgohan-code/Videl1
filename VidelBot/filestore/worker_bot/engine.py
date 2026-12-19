@@ -1,7 +1,16 @@
 
 import asyncio
+import logging
+import os
+import re
+import signal
+import sys
 import time
+import weakref
 import html as _html
+from logging.handlers import RotatingFileHandler
+from pathlib import Path
+from types import SimpleNamespace
 
 from config import env_int
 from pyrogram import Client, filters, ContinuePropagation
@@ -15,6 +24,10 @@ from pyrogram.types import (
     InlineKeyboardButton,
     ChatJoinRequest,
 )
+from core.premium_transport import install_pyrogram_premium_emoji
+
+install_pyrogram_premium_emoji()
+
 from filestore.fs_config import API_ID, API_HASH, LOGGER, OWNERS
 from filestore.database.main_db import MainDB
 from filestore.database.worker_db import WorkerDB
@@ -25,17 +38,81 @@ MAX_LINK_FILES = env_int("MAX_LINK_FILES", 1000)   # files one share link may de
 log = LOGGER(__name__)
 main_db = MainDB()
 
+
+class _ManagerWorkerProcess:
+    """Supervise one Manager bot in a dedicated subprocess and data directory."""
+
+    def __init__(self, bot_id: int, process, identity, output_task, bot_doc):
+        self.bot_id = bot_id
+        self.process = process
+        self.me = identity
+        self._output_task = output_task
+        self._bot_doc = dict(bot_doc)
+        self._monitor_task = None
+
+    @property
+    def is_connected(self):
+        return self.process.returncode is None
+
+    @property
+    def is_initialized(self):
+        return self.is_connected
+
+    async def get_me(self):
+        if not self.is_connected:
+            raise RuntimeError("Manager clone process is no longer running")
+        return self.me
+
+    async def stop(self, block=True):
+        if self.process.returncode is None:
+            try:
+                os.killpg(self.process.pid, signal.SIGTERM)
+            except (ProcessLookupError, PermissionError, AttributeError):
+                self.process.terminate()
+            try:
+                await asyncio.wait_for(self.process.wait(), timeout=15)
+            except asyncio.TimeoutError:
+                try:
+                    os.killpg(self.process.pid, signal.SIGKILL)
+                except (ProcessLookupError, PermissionError, AttributeError):
+                    self.process.kill()
+                await self.process.wait()
+        if self._output_task and not self._output_task.done():
+            try:
+                await asyncio.wait_for(asyncio.shield(self._output_task), timeout=1)
+            except asyncio.TimeoutError:
+                self._output_task.cancel()
+                await asyncio.gather(self._output_task, return_exceptions=True)
+
+
+
+def _client_still_running(app):
+    return (getattr(app, "is_connected", False) is True
+            or getattr(app, "is_initialized", False) is True)
+
+
 class WorkerEngine:
     """
-    Manages multiple Pyrogram bot clients concurrently.
+    Manages legacy File Store clients and isolated Manager clone processes.
 
-    Each user-created bot runs as its own Pyrogram Client instance
-    with dynamically registered handlers.
+    Historical File Store records run as Pyrogram Client instances; new
+    registrations run the full Manager stack in one supervised subprocess each.
     """
 
     def __init__(self):
-        self.workers: dict[int, Client] = {}  # bot_id -> Client
+        self.workers: dict[int, Client | _ManagerWorkerProcess] = {}  # bot_id -> live worker
         self._lock = asyncio.Lock()
+        # The per-bot locks coordinate starts, stops and profile selection in
+        # this process only. They do not provide a distributed lease.
+        self._operation_locks = weakref.WeakValueDictionary()
+        self._uncertain_stops = {}
+
+    def _operation_lock(self, bot_id: int):
+        lock = self._operation_locks.get(bot_id)
+        if lock is None:
+            lock = asyncio.Lock()
+            self._operation_locks[bot_id] = lock
+        return lock
 
     async def start_all_workers(self):
         """Start all active bots from the database."""
@@ -43,7 +120,8 @@ class WorkerEngine:
         log.info(f"Starting {len(bots)} worker bots...")
 
         # Start workers in parallel batches for speed
-        BATCH_SIZE = 50
+        # Manager starts three Telegram runtimes per clone; keep rollout concurrency low.
+        BATCH_SIZE = 2
         for i in range(0, len(bots), BATCH_SIZE):
             batch = bots[i:i + BATCH_SIZE]
             tasks = []
@@ -64,19 +142,193 @@ class WorkerEngine:
             log.error(f"Failed to start worker bot {bot_id}.")
 
     async def start_worker(self, bot_doc: dict):
-        """Start a single worker bot."""
+        """Start using the current registry record, serialized per bot locally."""
         bot_id = bot_doc["_id"]
+        try:
+            async with self._operation_lock(bot_id):
+                current = await main_db.get_bot(bot_id)
+                if not current or current.get("is_deleted"):
+                    raise RuntimeError("Clone record is unavailable")
+                if bot_id in self._uncertain_stops:
+                    raise RuntimeError("Previous clone stop could not be confirmed")
+                await self._start_worker_locked(current)
+        except Exception as exc:
+            await self._report_start_failure(bot_doc, exc)
+            raise
+
+    async def _report_start_failure(self, bot_doc: dict, exc: Exception):
+        """Send a sanitized #CloneFailed alert to the configured owner DMs."""
+        safe_errors = {
+            "Clone record is unavailable",
+            "Previous clone stop could not be confirmed",
+            "Unsupported clone profile",
+            "Clone credential unavailable",
+            "Manager clone startup failed",
+            "Manager clone startup timed out",
+            "Manager clone exited before startup completed",
+            "Manager clone identity could not be confirmed",
+            "Manager clone exited during startup",
+        }
+        reason = str(exc) if str(exc) in safe_errors else type(exc).__name__
+        import traceback
+        details = "".join(traceback.format_exception(type(exc), exc, exc.__traceback__))
+        await self._report_clone_failed(bot_doc, "Clone startup could not be confirmed", reason, details)
+
+    async def _report_runtime_failure(self, bot_doc: dict, error_type: str, exception=None):
+        """Notify owners of an uncaught clone-handler or reported Manager error."""
+        safe_type = error_type if isinstance(error_type, str) and re.fullmatch(r"[A-Za-z][A-Za-z0-9_.-]{0,63}", error_type) else "UnknownError"
+        import traceback
+        details = "".join(traceback.format_exception(type(exception), exception, exception.__traceback__)) if exception else ""
+        await self._report_clone_failed(bot_doc, "Clone runtime error was reported", safe_type, details)
+
+    def _sanitized_failure_logs(self, bot_doc: dict, reason: str, details: str = "") -> str:
+        """Read a bounded local log tail and scrub credentials/owner identifiers."""
+        lines = [f"Failure: {reason}"]
+        if details:
+            lines.extend(details.splitlines()[-60:])
+        bot_id = bot_doc.get("_id")
+        if isinstance(bot_id, int) and bot_id > 0 and bot_doc.get("clone_profile") == "nobara":
+            runtime_root = Path(os.environ.get("NOBARA_RUNTIME_ROOT", "/tmp/videl-nobara"))
+            path = runtime_root / str(bot_id) / "supervisor.log"
+            try:
+                with path.open("rb") as file:
+                    size = path.stat().st_size
+                    file.seek(max(0, size - 48_000))
+                    raw_tail = file.read().decode("utf-8", "replace")
+                lines.extend(raw_tail.splitlines()[-100:])
+            except OSError:
+                lines.append("No local runtime log file was available.")
+        else:
+            lines.append("No local runtime log file was available for this worker type.")
+
+        text = "\n".join(lines)
+        # IDs are identifiers, not secrets, but owner/channel IDs should never
+        # escape in a public paste. Redact exact numeric tokens even when a
+        # synthetic/test deployment uses a short ID (secret-value checks below
+        # deliberately ignore short strings to avoid mangling ordinary logs).
+        for label, identifier in (("owner", bot_doc.get("owner_id")),
+                                  ("log channel", bot_doc.get("log_channel_id"))):
+            if isinstance(identifier, int) or (isinstance(identifier, str) and identifier.isdigit()):
+                value = str(identifier)
+                if value:
+                    text = re.sub(rf"(?<!\d){re.escape(value)}(?!\d)",
+                                  f"[redacted {label} id]", text)
+        secrets = []
+        try:
+            encrypted = bot_doc.get("bot_token_encrypted")
+            if isinstance(encrypted, str):
+                secrets.append(encrypted)
+                secrets.append(decrypt_token(encrypted))
+        except Exception:
+            pass
+        try:
+            import config as host_config
+            secrets.extend([str(getattr(host_config, "MONGO_URI", "")), str(API_HASH)])
+        except Exception:
+            pass
+        for env_key in ("NOBARA_ARQ_API_KEY", "NOBARA_BRAINSHOP_KEY", "NOBARA_OPENAI_KEY", "NOBARA_LYRICS_GENIUS_TOKEN"):
+            if os.environ.get(env_key):
+                secrets.append(os.environ[env_key])
+        for secret in secrets:
+            # Short placeholders such as API_HASH="x" would corrupt every log line.
+            if len(secret) >= 6 and secret not in {"0", "None"}:
+                text = text.replace(secret, "[redacted]")
+        text = re.sub(r"\b\d{5,}:[A-Za-z0-9_-]{20,}\b", "[redacted bot token]", text)
+        text = re.sub(r"(?i)mongodb(?:\+srv)?://\S+", "[redacted database URI]", text)
+        text = re.sub(r"(?i)nobara", "Manager", text)
+        return text[-12_000:]
+
+    async def _report_clone_failed(self, bot_doc: dict, title: str, reason: str, details: str = ""):
+        """Common sanitized #CloneFailed event with inline and Batbin log excerpts."""
+        try:
+            from core import botlog
+            bot_id = botlog.esc(bot_doc.get("_id", "unknown"))
+            owner_id = botlog.esc(bot_doc.get("owner_id", "unknown"))
+            username = botlog.esc(bot_doc.get("bot_username", "unknown"))
+            profile = "Manager" if bot_doc.get("clone_profile") == "nobara" else "File Store"
+            excerpt = self._sanitized_failure_logs(bot_doc, reason, details)
+            paste_url = None
+            try:
+                import config as host_config
+                if getattr(host_config, "BATBIN_LOGS_ENABLED", True):
+                    from core.batbin import publish
+                    paste_url = await asyncio.wait_for(publish(excerpt), timeout=5)
+            except Exception:
+                paste_url = None
+            detail = botlog.esc(excerpt[-1200:])
+            log_section = f"\n\n<b>Recent error logs:</b>\n<pre>{detail}</pre>"
+            if paste_url:
+                log_section += f"\n\n🔗 <a href=\"{botlog.esc(paste_url)}\">Open full sanitized logs on Batbin</a>"
+            body = (f"<b>❌ {botlog.esc(title)}.</b>\n\n"
+                    f"<b>Clone:</b> @{username} (<code>{bot_id}</code>)\n"
+                    f"<b>Mode:</b> {profile}\n"
+                    f"<b>Clone owner ID:</b> <code>{owner_id}</code>\n"
+                    f"<b>Safe diagnostic:</b> {botlog.esc(reason)}\n"
+                    f"{log_section}\n\n"
+                    "Raw credentials are redacted from the excerpt.")
+            await botlog.event("CloneFailed", body, dm=True)
+        except Exception:
+            log.warning("Clone failure notification could not be queued.")
+
+    async def _monitor_manager_exit(self, worker: _ManagerWorkerProcess):
+        """Report unexpected exits after readiness, including the captured log tail."""
+        try:
+            return_code = await worker.process.wait()
+            if worker._output_task:
+                await asyncio.gather(worker._output_task, return_exceptions=True)
+            async with self._lock:
+                if self.workers.get(worker.bot_id) is not worker:
+                    return  # an intentional stop removed it before signaling
+                self.workers.pop(worker.bot_id, None)
+            await self._report_runtime_failure(
+                worker._bot_doc, "WorkerExited",
+                RuntimeError(f"Manager worker exited unexpectedly (code {return_code})"),
+            )
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            log.warning("Manager worker exit could not be fully reported.")
+
+    async def _start_worker_locked(self, bot_doc: dict):
+        bot_id = bot_doc["_id"]
+        profile = bot_doc.get("clone_profile", "filestore")
+        if profile not in {"filestore", "nobara"}:
+            raise RuntimeError("Unsupported clone profile")
+
+        prior = self.workers.get(bot_id)
+        if isinstance(prior, _ManagerWorkerProcess) and not prior.is_connected:
+            if prior._monitor_task and prior._monitor_task is not asyncio.current_task():
+                # Wait for its exit monitor to drain diagnostics and remove the
+                # old entry before _start_manager_worker_locked checks the map.
+                await asyncio.gather(prior._monitor_task, return_exceptions=True)
+            prior = self.get_worker(bot_id)
+        else:
+            # Also reap disconnected File Store clients before duplicate checks.
+            prior = self.get_worker(bot_id)
+
+        # A mode change (for example, restoring a removed clone as Manager)
+        # must replace a stale in-process worker instead of silently keeping the
+        # old runtime just because this bot ID already exists in `workers`.
+        if prior is not None:
+            running_profile = "nobara" if isinstance(prior, _ManagerWorkerProcess) else "filestore"
+            if running_profile != profile:
+                if not await self._stop_worker_locked(bot_id):
+                    raise RuntimeError("Previous clone stop could not be confirmed")
+                prior = None
+
+        if profile == "nobara":
+            return await self._start_manager_worker_locked(bot_doc)
 
         async with self._lock:
             if bot_id in self.workers:
-                log.warning(f"Worker {bot_id} already running, skipping")
+                log.warning("File Store worker %s is already running; skipping duplicate start", bot_id)
                 return
 
         try:
             token = decrypt_token(bot_doc["bot_token_encrypted"])
-        except Exception as e:
-            log.error(f"Cannot decrypt token for bot {bot_id}: {e}")
-            return
+        except Exception:
+            log.error("Cannot decrypt token for bot %s.", bot_id)
+            raise RuntimeError("Clone credential unavailable") from None
 
         log_channel_id = bot_doc["log_channel_id"]
         owner_id = bot_doc["owner_id"]
@@ -92,6 +344,11 @@ class WorkerEngine:
             in_memory=True,
             workers=4,
         )
+
+        if hasattr(app, "on_error"):
+            async def report_clone_handler_error(_client, exception, _handler, _update, _users, _chats):
+                await self._report_runtime_failure(bot_doc, type(exception).__name__, exception)
+            app.on_error()(report_clone_handler_error)
 
         # Global middleware to update last_active
         # (throttle checked here first, so busy clones don't spawn a task per update)
@@ -659,47 +916,254 @@ class WorkerEngine:
         except Exception:
             for task in getattr(ctx, "tasks", []):
                 task.cancel()
-            if getattr(app, "is_connected", False):
+            if _client_still_running(app):
                 try:
-                    await asyncio.wait_for(app.stop(block=False), timeout=3.0)
+                    await asyncio.wait_for(app.stop(block=True), timeout=3.0)
                 except Exception:
-                    pass
+                    self._uncertain_stops[bot_id] = app
+                if _client_still_running(app):
+                    self._uncertain_stops[bot_id] = app
             # Telegram/client exceptions may include token-bearing URLs.
             log.error(f"Failed to start worker {bot_id}.")
             raise
 
-    async def stop_worker(self, bot_id: int):
-        """Stop a single worker bot."""
+    async def _start_manager_worker_locked(self, bot_doc: dict):
+        bot_id = bot_doc["_id"]
         async with self._lock:
-            app = self.workers.pop(bot_id, None)
+            if bot_id in self.workers:
+                log.warning("Worker %s already running, skipping", bot_id)
+                return
 
+        try:
+            token = decrypt_token(bot_doc["bot_token_encrypted"])
+        except Exception:
+            raise RuntimeError("Clone credential unavailable") from None
+
+        import config as host_config
+        source_root = Path(__file__).resolve().parents[2] / "nobara_worker"
+        runtime_root = Path(os.environ.get("NOBARA_RUNTIME_ROOT", "/tmp/videl-nobara"))
+        workdir = runtime_root / str(bot_id)
+        workdir.mkdir(parents=True, exist_ok=True, mode=0o700)
+        try:
+            workdir.chmod(0o700)
+        except OSError:
+            pass
+        # Upstream code reads these assets relative to cwd; keep mutable state
+        # and downloads clone-local while sharing immutable package assets.
+        clone_package_data = workdir / "Nobara"
+        clone_package_data.mkdir(exist_ok=True)
+        for asset in ("resources", "fonts"):
+            link = clone_package_data / asset
+            if not link.exists() and not link.is_symlink():
+                link.symlink_to(source_root / "Nobara" / asset, target_is_directory=True)
+        (clone_package_data / "downloads").mkdir(exist_ok=True)
+        (workdir / "tmp").mkdir(exist_ok=True)
+        import shutil
+        for filename in ("trivia.json", "sudoers.json"):
+            source = source_root / filename
+            target = workdir / filename
+            if not target.exists() and source.is_file():
+                shutil.copy2(source, target)
+        clone_db_name = f"VidelNobaraClone_{bot_id}"
+        environment = {
+            "PATH": os.environ.get("PATH", "/usr/local/bin:/usr/bin:/bin"),
+            "HOME": str(workdir),
+            "TMPDIR": str(workdir / "tmp"),
+            "TMP": str(workdir / "tmp"),
+            "TEMP": str(workdir / "tmp"),
+            "LANG": os.environ.get("LANG", "C.UTF-8"),
+            "LC_ALL": os.environ.get("LC_ALL", "C.UTF-8"),
+            "TZ": os.environ.get("TZ", "Asia/Kolkata"),
+            "PYTHONUNBUFFERED": "1",
+            "PYTHONPATH": str(source_root),
+            "NOBARA_API_ID": str(API_ID),
+            "NOBARA_API_HASH": str(API_HASH),
+            "NOBARA_BOT_TOKEN": token,
+            "NOBARA_BOT_ID": str(bot_id),
+            "NOBARA_BOT_NAME": f"videl_clone_{bot_id}",
+            "NOBARA_BOT_USERNAME": str(bot_doc.get("bot_username", "")),
+            "NOBARA_OWNER_ID": str(bot_doc["owner_id"]),
+            "NOBARA_LOG_CHANNEL": str(bot_doc.get("log_channel_id", 0) or 0),
+            "NOBARA_MONGODB_URI": str(host_config.MONGO_URI),
+            "NOBARA_DATABASE_NAME": clone_db_name,
+            "NOBARA_REGISTRY_DATABASE": str(getattr(host_config, "FS_DB_NAME", "")),
+            "NOBARA_RUNTIME_ID": str(bot_id),
+        }
+        # Optional operator-managed upstream API credentials are allow-listed;
+        # arbitrary host environment variables are never inherited by a clone.
+        for optional_key in ("NOBARA_ARQ_API_KEY", "NOBARA_BRAINSHOP_KEY",
+                             "NOBARA_OPENAI_KEY", "NOBARA_LYRICS_GENIUS_TOKEN"):
+            if os.environ.get(optional_key):
+                environment[optional_key] = os.environ[optional_key]
+
+        worker_logger = logging.getLogger(f"nobara.clone.{bot_id}")
+        worker_logger.setLevel(logging.INFO)
+        worker_logger.propagate = False
+        worker_log_handler = RotatingFileHandler(
+            workdir / "supervisor.log", maxBytes=5 * 1024 * 1024, backupCount=2,
+            encoding="utf-8",
+        )
+        worker_log_handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(message)s"))
+        worker_logger.addHandler(worker_log_handler)
+        try:
+            (workdir / "supervisor.log").chmod(0o600)
+        except OSError:
+            pass
+        redacted_values = [token, str(host_config.MONGO_URI), str(API_HASH)]
+        redacted_values.extend(environment[key] for key in (
+            "NOBARA_ARQ_API_KEY", "NOBARA_BRAINSHOP_KEY", "NOBARA_OPENAI_KEY",
+            "NOBARA_LYRICS_GENIUS_TOKEN"
+        ) if key in environment)
+
+        def close_worker_log():
+            if worker_log_handler in worker_logger.handlers:
+                worker_logger.removeHandler(worker_log_handler)
+            worker_log_handler.close()
+
+        def redacted_log_line(line):
+            for secret in redacted_values:
+                if secret:
+                    line = line.replace(secret, "[redacted]")
+            return line[:4000]
+
+        process = None
+        pump_task = None
+        ready = asyncio.get_running_loop().create_future()
+        try:
+            process = await asyncio.create_subprocess_exec(
+                os.environ.get("NOBARA_PYTHON", sys.executable), str(source_root / "run_clone.py"),
+                cwd=str(workdir), env=environment,
+                stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT,
+                start_new_session=True,
+            )
+
+            async def drain_output():
+                try:
+                    while line := await process.stdout.readline():
+                        text = redacted_log_line(line.decode("utf-8", "replace").strip())
+                        if text:
+                            worker_logger.info("%s", text)
+                        if text.startswith("VIDEL_CLONE_ERROR:"):
+                            await self._report_runtime_failure(bot_doc, text.split(":", 1)[1])
+                        if text.startswith("NOBARA_READY:") and not ready.done():
+                            try:
+                                _, raw_id, username = text.split(":", 2)
+                                ready.set_result(SimpleNamespace(id=int(raw_id), username=username))
+                            except (ValueError, TypeError):
+                                ready.set_exception(RuntimeError("Invalid Manager readiness response"))
+                        elif text.startswith("NOBARA_START_ERROR") and not ready.done():
+                            ready.set_exception(RuntimeError("Manager clone startup failed"))
+                finally:
+                    close_worker_log()
+                    if not ready.done():
+                        ready.set_exception(RuntimeError("Manager clone exited before startup completed"))
+
+            pump_task = asyncio.create_task(drain_output(), name=f"nobara-output-{bot_id}")
+            try:
+                identity = await asyncio.wait_for(ready, timeout=180)
+            except asyncio.TimeoutError:
+                raise RuntimeError("Manager clone startup timed out") from None
+            if identity.id != bot_id or process.returncode is not None:
+                raise RuntimeError("Manager clone identity could not be confirmed")
+            worker = _ManagerWorkerProcess(bot_id, process, identity, pump_task, bot_doc)
+            async with self._lock:
+                if process.returncode is not None:
+                    raise RuntimeError("Manager clone exited during startup")
+                self.workers[bot_id] = worker
+            worker._monitor_task = asyncio.create_task(
+                self._monitor_manager_exit(worker), name=f"manager-exit-{bot_id}")
+            log.info("Manager clone started: @%s (ID: %s; profile=Manager)", identity.username, bot_id)
+        except Exception:
+            if process is not None and process.returncode is None:
+                try:
+                    os.killpg(process.pid, signal.SIGTERM)
+                except (ProcessLookupError, PermissionError, AttributeError):
+                    process.terminate()
+                try:
+                    await asyncio.wait_for(process.wait(), timeout=5)
+                except asyncio.TimeoutError:
+                    try:
+                        os.killpg(process.pid, signal.SIGKILL)
+                    except (ProcessLookupError, PermissionError, AttributeError):
+                        process.kill()
+                    await process.wait()
+            if pump_task and not pump_task.done():
+                pump_task.cancel()
+                await asyncio.gather(pump_task, return_exceptions=True)
+            close_worker_log()
+            log.error("Manager clone start failed for %s.", bot_id)
+            raise
+
+    async def _stop_worker_locked(self, bot_id: int) -> bool:
+        """Stop a worker while the caller holds that bot's operation lock."""
+        async with self._lock:
+            app = self.workers.pop(bot_id, None) or self._uncertain_stops.pop(bot_id, None)
         if app:
             for task in getattr(getattr(app, "_videl_ctx", None), "tasks", []):
                 task.cancel()
+            stop_timeout = 20.0 if isinstance(app, _ManagerWorkerProcess) else 3.0
             try:
-                # Prevent app.stop() from hanging forever if there's a connection issue
-                await asyncio.wait_for(app.stop(block=False), timeout=3.0)
-                log.info(f"Worker stopped: {bot_id}")
+                await asyncio.wait_for(app.stop(block=True), timeout=stop_timeout)
+                if _client_still_running(app):
+                    self._uncertain_stops[bot_id] = app
+                    log.warning("Worker stop could not be confirmed: %s.", bot_id)
+                else:
+                    log.info("Worker stopped: %s", bot_id)
             except Exception:
-                log.error(f"Error stopping worker {bot_id}.")
+                self._uncertain_stops[bot_id] = app
+                log.error("Error stopping worker %s.", bot_id)
+        return bot_id not in self._uncertain_stops
+
+    async def stop_worker(self, bot_id: int):
+        """Stop a worker; block profile changes when stopping is uncertain."""
+        async with self._operation_lock(bot_id):
+            return await self._stop_worker_locked(bot_id)
 
     async def stop_all_workers(self):
         """Stop all running worker bots."""
         async with self._lock:
-            bot_ids = list(self.workers.keys())
+            bot_ids = list(set(self.workers) | set(self._uncertain_stops))
 
         for bot_id in bot_ids:
             await self.stop_worker(bot_id)
 
-        log.info("All workers stopped")
+        if self._uncertain_stops:
+            log.warning("Some worker stops could not be confirmed.")
+        else:
+            log.info("All workers stopped")
 
-    def get_worker(self, bot_id: int) -> Client | None:
-        """Get a running worker client by bot_id."""
-        return self.workers.get(bot_id)
+    def get_worker(self, bot_id: int) -> Client | _ManagerWorkerProcess | None:
+        """Get a locally observed live worker; reap exited Manager processes."""
+        worker = self.workers.get(bot_id)
+        if isinstance(worker, _ManagerWorkerProcess) and not worker.is_connected:
+            # Let the exit monitor drain the final output and emit diagnostics first.
+            if not worker._monitor_task or worker._monitor_task.done():
+                if self.workers.get(bot_id) is worker:
+                    self.workers.pop(bot_id, None)
+            return None
+        if worker is not None and not isinstance(worker, _ManagerWorkerProcess):
+            # Only reap a Pyrogram client when its lifecycle state explicitly
+            # confirms disconnection. Test doubles and alternate client types
+            # may not expose these properties; absence is not proof of death.
+            if (getattr(worker, "is_connected", None) is False
+                    and getattr(worker, "is_initialized", None) is False):
+                if self.workers.get(bot_id) is worker:
+                    self.workers.pop(bot_id, None)
+                return None
+        return worker
+
+    def get_worker_profile(self, bot_id: int) -> str | None:
+        """Report the runtime type actually held by this process for one clone."""
+        worker = self.get_worker(bot_id)
+        if worker is None:
+            return None
+        return "nobara" if isinstance(worker, _ManagerWorkerProcess) else "filestore"
 
     @property
     def active_count(self) -> int:
-        """Number of currently running workers."""
+        """Number of locally observed live workers."""
+        for bot_id in list(self.workers):
+            self.get_worker(bot_id)
         return len(self.workers)
 
 # =============================================================================

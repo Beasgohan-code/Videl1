@@ -2,13 +2,11 @@ import time
 
 from Videl.custom_filter import register
 from Videl.helper.admins import get_time
-from Videl.helper.disable import disable
 
 StartTime = time.time()
 
 
-@register(pattern="ping", disable=True)
-@disable
+@register(pattern="ping")
 async def ping(client, event):
     start_time = time.time()
     message = await event.reply("Pinging...")

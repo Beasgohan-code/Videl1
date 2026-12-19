@@ -23,7 +23,13 @@ from core import bg  # noqa: E402
 import VideoEncoder.utils.direct_link_generator as dlg  # noqa: E402
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
-SOURCES = [p for p in ROOT.rglob("*.py") if "tests" not in p.parts and "__pycache__" not in p.parts]
+# These AST conventions apply to VidelBot-managed code. Nobara is a separate
+# vendored runtime with its own dependency and handler lifecycle.
+SOURCES = [
+    p for p in ROOT.rglob("*.py")
+    if "tests" not in p.parts and "Nobara" not in p.parts
+    and not any(part in {"__pycache__", ".venv", ".venv-ci", "node_modules"} for part in p.parts)
+]
 
 
 @pytest.fixture(autouse=True)
@@ -61,7 +67,18 @@ def test_spawn_logs_crashes_with_the_task_name(caplog):
         await asyncio.sleep(0)
     with caplog.at_level(logging.ERROR, logger="videl.bg"):
         run(go())
-    assert any("crashy" in r.getMessage() and "kaboom" in r.getMessage() for r in caplog.records)
+    records = [r for r in caplog.records if "crashy" in r.getMessage() and "kaboom" in r.getMessage()]
+    assert records
+    assert records[0].exc_info is not None
+    assert records[0].exc_info[0] is RuntimeError
+    assert "boom" in "".join(logging.Formatter().formatException(records[0].exc_info))
+
+
+def test_spawn_requires_a_running_loop_and_closes_unsubmitted_coroutine():
+    coro = asyncio.sleep(30)
+    with pytest.raises(RuntimeError, match="requires a running event loop"):
+        bg.spawn(coro, name="outside-loop")
+    assert coro.cr_frame is None
 
 
 def test_spawn_ignores_cancellation():
@@ -228,5 +245,5 @@ def test_vupload_missing_file_answers_instead_of_crashing(monkeypatch):
 def test_vupload_probes_run_off_the_event_loop():
     src = (ROOT / "VideoEncoder/plugins/upload.py").read_text()
     body = src.split("async def videoupload", 1)[1].split("\n@", 1)[0]
-    assert "asyncio.to_thread(get_duration" in body and "asyncio.to_thread(get_thumbnail" in body
+    assert "await media_metadata(file)" in body and "asyncio.to_thread(get_thumbnail" in body
     assert "os.path.isfile(file)" in body

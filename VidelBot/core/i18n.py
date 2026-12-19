@@ -6,7 +6,7 @@
   set_lang(uid, code)  saved in videl_users.lang (+ in-memory cache)
   /lang · 🌐 button    picker
 
-English output is exactly the original texts.START_TXT / home keyboard, so nothing changes for English users.
+The English start message stays compatible with texts.START_TXT; button labels may use the compact small-caps home style.
 """
 import logging
 
@@ -90,6 +90,11 @@ S = {
                   "es": "Premium|Telegram Stars, regalos y referidos", "id": "Premium|Telegram Stars, hadiah & referral",
                   "ru": "Премиум|Telegram Stars, подарки и рефералы", "ar": "بريميوم|نجوم Telegram والهدايا والإحالات"},
     # buttons
+    "b.add_me": {"en": "➕ ᴀᴅᴅ ᴍᴇ", "hi": "➕ ग्रुप में जोड़ें", "ml": "➕ ഗ്രൂപ്പിൽ ചേർക്കുക",
+                 "ta": "➕ குழுவில் சேர்", "es": "➕ Añadirme", "id": "➕ Tambahkan",
+                 "ru": "➕ Добавить", "ar": "➕ أضفني"},
+    "b.dev": {"en": "🤖 ᴅᴇᴠ", "hi": "🤖 डेवलपर", "ml": "🤖 ഡെവലപ്പർ", "ta": "🤖 டெவலப்பர்",
+               "es": "🤖 Desarrollador", "id": "🤖 Pengembang", "ru": "🤖 Разработчик", "ar": "🤖 المطوّر"},
     "b.clone": {"en": "⚡ Clone Bot", "hi": "⚡ क्लोन बॉट", "ml": "⚡ ക്ലോൺ ബോട്ട്", "ta": "⚡ குளோன் பாட்", "es": "⚡ Clonar bot",
                 "id": "⚡ Klon Bot", "ru": "⚡ Клон-бот", "ar": "⚡ نسخ البوت"},
     "b.encoder": {"en": "🎬 Encoder", "hi": "🎬 एन्कोडर", "ml": "🎬 എൻകോഡർ", "ta": "🎬 என்கோடர்", "es": "🎬 Codificador",
@@ -100,7 +105,7 @@ S = {
                 "id": "🧰 Alat", "ru": "🧰 Инструменты", "ar": "🧰 الأدوات"},
     "b.settings": {"en": "⚙️ Settings", "hi": "⚙️ सेटिंग्स", "ml": "⚙️ ക്രമീകരണങ്ങൾ", "ta": "⚙️ அமைப்புகள்",
                    "es": "⚙️ Ajustes", "id": "⚙️ Pengaturan", "ru": "⚙️ Настройки", "ar": "⚙️ الإعدادات"},
-    "b.help": {"en": "🆘 Help & Guide", "hi": "🆘 मदद और गाइड", "ml": "🆘 സഹായം & ഗൈഡ്", "ta": "🆘 உதவி & வழிகாட்டி",
+    "b.help": {"en": "❓ ʜᴇʟᴘ", "hi": "🆘 मदद और गाइड", "ml": "🆘 സഹായം & ഗൈഡ്", "ta": "🆘 உதவி & வழிகாட்டி",
                "es": "🆘 Ayuda y guía", "id": "🆘 Bantuan & Panduan", "ru": "🆘 Помощь", "ar": "🆘 المساعدة والدليل"},
     "b.premium": {"en": "💎 Premium", "hi": "💎 प्रीमियम", "ml": "💎 പ്രീമിയം", "ta": "💎 பிரீமியம்", "es": "💎 Premium",
                   "id": "💎 Premium", "ru": "💎 Премиум", "ar": "💎 بريميوم"},
@@ -108,11 +113,11 @@ S = {
                 "es": "🤝 Invita y gana", "id": "🤝 Ajak & Dapatkan", "ru": "🤝 Пригласи друга", "ar": "🤝 ادعُ واربح"},
     "b.about": {"en": "ℹ️ About", "hi": "ℹ️ परिचय", "ml": "ℹ️ വിവരം", "ta": "ℹ️ பற்றி", "es": "ℹ️ Acerca de",
                 "id": "ℹ️ Tentang", "ru": "ℹ️ О боте", "ar": "ℹ️ حول"},
-    "b.support": {"en": "💬 Support", "hi": "💬 सहायता", "ml": "💬 സപ്പോർട്ട്", "ta": "💬 ஆதரவு", "es": "💬 Soporte",
+    "b.support": {"en": "💬 sᴜᴘᴘᴏʀᴛ", "hi": "💬 सहायता", "ml": "💬 സപ്പോർട്ട്", "ta": "💬 ஆதரவு", "es": "💬 Soporte",
                   "id": "💬 Dukungan", "ru": "💬 Поддержка", "ar": "💬 الدعم"},
     "b.channels": {"en": "📢 Channels", "hi": "📢 चैनल", "ml": "📢 ചാനലുകൾ", "ta": "📢 சேனல்கள்", "es": "📢 Canales",
                    "id": "📢 Channel", "ru": "📢 Каналы", "ar": "📢 القنوات"},
-    "b.language": {"en": "🌐 Language", "hi": "🌐 भाषा", "ml": "🌐 ഭാഷ", "ta": "🌐 மொழி", "es": "🌐 Idioma",
+    "b.language": {"en": "🌐 ʟᴀɴɢᴜᴀɢᴇ", "hi": "🌐 भाषा", "ml": "🌐 ഭാഷ", "ta": "🌐 மொழி", "es": "🌐 Idioma",
                    "id": "🌐 Bahasa", "ru": "🌐 Язык", "ar": "🌐 اللغة"},
     "b.back": {"en": "⬅️ Back to Home", "hi": "⬅️ होम पर वापस", "ml": "⬅️ ഹോമിലേക്ക്", "ta": "⬅️ முகப்புக்கு",
                "es": "⬅️ Volver al inicio", "id": "⬅️ Kembali", "ru": "⬅️ На главную", "ar": "⬅️ العودة للرئيسية"},

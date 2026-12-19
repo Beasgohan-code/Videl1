@@ -36,7 +36,7 @@ def test_all_plugins_import_and_register():
     assert n >= 150
     run(__import__("asyncio").sleep(0.2))
     groups = app.dispatcher.groups
-    assert sorted(k for k in groups if k < 0) == [-20, -10, -5, -4, -3, -2, -1]   # -20 replay guard · -5 senderless
+    assert sorted(k for k in groups if k < 0) == [-20, -10, -6, -5, -4, -3, -2, -1]  # owner tools · senderless
     from pyrogram.handlers import ErrorHandler
     err_handlers = getattr(app.dispatcher, "error_handlers", None) or [
         h for hs in groups.values() for h in hs if isinstance(h, ErrorHandler)
@@ -739,8 +739,8 @@ def test_check_clone_health(monkeypatch):
         run(check_bots(c, m))
         last = m.sent[-1]
         report = last.edits[-1] if last.edits else last.text
-        assert "reachable: <code>1</code>" in report and "responding: <code>1</code>" in report
-        assert "not running: <code>1</code>" in report and "deactivated: <code>1</code>" in report
+        assert "matching identity: <code>1</code>" in report and "check unconfirmed: <code>1</code>" in report
+        assert "active, no local client: <code>1</code>" in report and "inactive, no local client: <code>1</code>" in report
         assert "dead_bot" in report and "gone_bot" in report and "/check fix" in report
     finally:
         worker_engine.workers.pop(1, None)

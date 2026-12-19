@@ -64,19 +64,6 @@ OFFICIAL_TEMPLATES: list[dict[str, Any]] = [
         },
     },
     {
-        "template_id": "tpl_off_mod_shield",
-        "name": "Anti-Raid Supergroup Shield",
-        "category": "bot_config",
-        "official": True,
-        "publisher": "Videl Official",
-        "version": "1.1.0",
-        "description": "Group moderation bot preset with join-request notifications and error alerts.",
-        "payload": {
-            "features": {"group_moderation": True},
-            "settings": {"welcome_message": "Welcome {mention}! Please review /rules.", "notify_on_error": True},
-        },
-    },
-    {
         "template_id": "tpl_off_dl_notify",
         "name": "Download Completion Notifier",
         "category": "automation_workflow",
@@ -769,18 +756,6 @@ async def seed_demo_workspace_if_empty(workspace_id: str, demo_user_id: int) -> 
             "username": "demo_vault_bot",
             "template": "filestore",
             "tags": ["demo", "filestore"],
-            "fleet_group": "Demo Fleet",
-        },
-        allow_unverified_offline=True,
-    )
-    await services_bots.create_or_register_bot(
-        workspace_id,
-        demo_user_id,
-        {
-            "display_name": "[DEMO] Community Guard Bot",
-            "username": "demo_guard_bot",
-            "template": "group_management",
-            "tags": ["demo", "moderation"],
             "fleet_group": "Demo Fleet",
         },
         allow_unverified_offline=True,

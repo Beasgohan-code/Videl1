@@ -87,18 +87,10 @@ def _is_command(message: Message) -> bool:
     return text.startswith("/")
 
 
-_ANON_GROUP_MOD_CMDS = frozenset({
-    "gsettings", "gban", "gunban", "kick", "punch", "mute", "unmute",
-    "warn", "unwarn", "warns", "warnconfig", "warnrecover", "faq", "tag", "deltag", "clearreactions", "delreactions",
-    "topic", "joinmode", "rules", "setrules", "welcome", "goodbye",
-    "lock", "unlock", "gfilter", "delfilter", "gfilters", "antiraid",
-})
-
-
 @Client.on_message(filters.incoming & ~filters.service, group=-5)
 async def senderless_gate(client: Client, message: Message):
     """Channel posts and anonymous-admin messages have no from_user; every module expects one.
-    Let /id and group-moderation commands from anonymous group admins through; drop the rest."""
+    Let /id through; drop other senderless updates so handlers never see an absent user."""
     if message.from_user:
         return
     text = message.text or message.caption or ""
@@ -111,8 +103,6 @@ async def senderless_gate(client: Client, message: Message):
         and message.sender_chat
         and message.sender_chat.id == message.chat.id
     )
-    if is_anon_grp and cmd in _ANON_GROUP_MOD_CMDS:
-        return
     if _is_command(message) and is_anon_grp:
         try:
             await message.reply_text("👤 You're posting as the group (anonymous admin). "

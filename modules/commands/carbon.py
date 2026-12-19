@@ -5,15 +5,13 @@ import carbon
 
 from Videl import LOGGER, SUPPORT_CHAT
 from Videl.custom_filter import register
-from Videl.helper.disable import disable
 from Videl.utils.decorators import *
 
 
 @usage("/carbon [text/reply to text]")
 @example("/carbon meow")
 @description("Generates carbon image, try for yourself.")
-@register(pattern="carbon", disable=True)
-@disable
+@register(pattern="carbon")
 async def cba(client, message):
     if not message.reply_to_message and not message.pattern_match.group(1):
         return await usage_string(message, cba)

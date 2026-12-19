@@ -19,7 +19,10 @@ def _done(task: asyncio.Task) -> None:
         return
     exc = task.exception()
     if exc is not None:
-        log.error("background task %r crashed: %s", task.get_name(), exc, exc_info=exc)
+        # `exc_info` must be a (type, value, traceback) tuple here: callbacks run
+        # after the exception context has unwound, so `exc_info=True` is empty.
+        log.error("background task %r crashed: %s", task.get_name(), exc,
+                  exc_info=(type(exc), exc, exc.__traceback__))
 
 
 def track(task: asyncio.Task, *, name: str | None = None) -> asyncio.Task:
@@ -35,10 +38,18 @@ def track(task: asyncio.Task, *, name: str | None = None) -> asyncio.Task:
 
 
 def spawn(coro, *, name: str = "bg") -> asyncio.Task:
+    """Create and track a task on the currently running event loop.
+
+    Refuse to queue work on a dormant loop: those tasks never run and are a
+    particularly opaque source of missed jobs during startup and tests.
+    """
     try:
         loop = asyncio.get_running_loop()
     except RuntimeError:
-        loop = asyncio.get_event_loop()
+        close = getattr(coro, "close", None)
+        if close is not None:
+            close()
+        raise RuntimeError("bg.spawn() requires a running event loop") from None
     return track(loop.create_task(coro), name=name)
 
 

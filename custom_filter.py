@@ -20,8 +20,6 @@ from Videl.utils.ads import (
 from Videl.utils.metrics import track_command
 from Videl.utils.trace import TRACE_ID
 
-DISABLE_COMMANDS = []
-
 # listen() watchers are raw main-bot-only handlers, not smart-plugin
 # discovered — each needs its own group so multiple watchers on the same
 # message all get a chance to run (group-limited first-match doesn't block
@@ -147,15 +145,6 @@ def _is_group_message(message) -> bool:
     return chat_type in (ChatType.GROUP, ChatType.SUPERGROUP)
 
 
-def command_lister(commands: Union[str, List[str]], disable: bool = False) -> None:
-    if not disable:
-        return
-    if isinstance(commands, str):
-        DISABLE_COMMANDS.append(commands)
-    elif isinstance(commands, list):
-        DISABLE_COMMANDS.extend(commands)
-
-
 def commands_helper(commands: Union[str, List[str]]) -> List[str]:
     if isinstance(commands, str):
         return [commands, f"{commands}@{BOT_USERNAME}"]
@@ -174,9 +163,7 @@ def command(
     commands: Union[str, List[str]],
     prefixes: Union[str, List[str]] = ["/", "!"],
     case_sensitive: bool = False,
-    disable: bool = False,
 ):
-    command_lister(commands, disable)
     commands_list = commands_helper(commands)
 
     command_re = re.compile(r"([\"'])(.*?)(?<!\\)\1|(\S+)")
@@ -204,10 +191,6 @@ def command(
                     re.sub(r"\\([\"'])", r"\1", m.group(2) or m.group(3) or "")
                     for m in command_re.finditer(without_prefix[len(cmd) :])
                 ]
-                from Videl.helper.bot2bot import bot_command_allowed
-
-                if not await bot_command_allowed(message, cmd):
-                    return False
                 mark_pyrogram_command_message(message, _is_group_message(message))
                 return True
         return False
@@ -225,7 +208,7 @@ def command(
     )
 
 
-def pattern_filter(pattern: str, check_bot2bot: bool = True):
+def pattern_filter(pattern: str):
     """Filter reproducing the old Telethon `pattern=` command semantics.
 
     Matches "/cmd" and "!cmd" (optionally suffixed with @<this bot's
@@ -233,8 +216,6 @@ def pattern_filter(pattern: str, check_bot2bot: bool = True):
     handlers can read their arguments from capture groups.
     """
     compiled = re.compile(r"(?i)^(?:/|!)(?:{})\s?(?:\s|$)([\s\S]*)$".format(pattern))
-    command_name = str(pattern)
-
     async def func(flt, client, message):
         text = message.text or message.caption
         if not text:
@@ -253,11 +234,6 @@ def pattern_filter(pattern: str, check_bot2bot: bool = True):
             return False
 
         message.pattern_match = match
-        if flt.check_bot2bot:
-            from Videl.helper.bot2bot import bot_command_allowed
-
-            if not await bot_command_allowed(message, flt.command_name):
-                return False
         mark_pyrogram_command_message(message, _is_group_message(message))
         return True
 
@@ -265,8 +241,6 @@ def pattern_filter(pattern: str, check_bot2bot: bool = True):
         func,
         "PatternCommand",
         compiled=compiled,
-        command_name=command_name,
-        check_bot2bot=check_bot2bot,
     )
 
 
@@ -310,7 +284,7 @@ def _dev_users_filter():
     return create(func, "DevUsers")
 
 
-def register(disable: bool = False, **args):
+def register(**args):
     """Register a command handler. Handlers receive ``(client, message)``.
 
     Attaches via pyrogram's native ``func.handlers`` mechanism (same as
@@ -318,7 +292,6 @@ def register(disable: bool = False, **args):
     both the main bot and every clone.
     """
     command_pattern = args.get("pattern")
-    command_lister(command_pattern, disable)
     filters = pattern_filter(command_pattern)
 
     def decorator(func):
@@ -350,7 +323,7 @@ def callbackquery(**args):
 def auth(**args):
     """Register a DEV_USERS-only command handler (new + edited messages)."""
     command_pattern = args.get("pattern")
-    filters = pattern_filter(command_pattern, check_bot2bot=False) & _dev_users_filter()
+    filters = pattern_filter(command_pattern) & _dev_users_filter()
 
     def decorator(func):
         wrapped_func = unified_wrapper(func, command_name=str(command_pattern))

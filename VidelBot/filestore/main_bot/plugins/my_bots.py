@@ -1,7 +1,8 @@
 
 import html
 import asyncio
-from pyrogram import Client, filters
+import re
+from pyrogram import Client, enums, filters
 from pyrogram.types import (
     CallbackQuery,
     InlineKeyboardMarkup,
@@ -10,6 +11,7 @@ from pyrogram.types import (
 from filestore.fs_config import LOGGER, BACKEND_API_SECRET, BACKEND_API_URL
 from filestore.database.main_db import MainDB
 from filestore.utils.security import mask_token, decrypt_token
+from filestore.utils.registry_ids import valid_registry_id
 
 log = LOGGER(__name__)
 
@@ -22,10 +24,21 @@ async def _clone_log(client, tag: str, user, bot: dict, extra: str = ""):
                 f"<b>🤖 Clone bot:</b> @{bot.get('bot_username', 'unknown')} (<code>{bot.get('_id')}</code>)")
         if extra:
             body += f"\n{extra}"
-        await botlog.event(tag, body, client=client)
+        # Clone start failures are actionable and must reach configured owners even when
+        # LOG_CHANNEL is configured or OWNER_DM_EVENTS was customized.
+        await botlog.event(tag, body, client=client,
+                           dm=True if tag == "CloneFailed" else None)
     except Exception:
         log.warning("Clone event logging failed.")
 main_db = MainDB()
+
+
+def _observed_profile(worker_engine, bot_id: int, expected_profile: str) -> str | None:
+    """Read a runtime profile while retaining compatibility with test/alternate engines."""
+    get_profile = getattr(worker_engine, "get_worker_profile", None)
+    if callable(get_profile):
+        return get_profile(bot_id)
+    return expected_profile if worker_engine.get_worker(bot_id) is not None else None
 
 
 def _rotate_row(bot: dict):
@@ -35,6 +48,21 @@ def _rotate_row(bot: dict):
     except Exception:
         return []
 
+def _navigation_blocked(user_id, *, allow_registration=False):
+    """Do not discard another active wizard; only the list permits registration."""
+    from filestore.main_bot.plugins.create_bot import _creation_state
+    state = _creation_state.get(user_id)
+    return state is not None and not (allow_registration and state.get("step") == "registering")
+
+
+async def _busy_notice(query):
+    from filestore.main_bot.plugins.create_bot import _creation_state
+    if (_creation_state.get(query.from_user.id) or {}).get("step") == "registering":
+        return await query.answer("Registration is in progress. Check My Bots and wait before opening its dashboard.", show_alert=True)
+    return await query.answer(
+        "A bot setup or setting is in progress. Continue it or use /cancel in private chat.", show_alert=True)
+
+
 # =============================================================================
 # CALLBACK: My Bots (list all bots)
 # =============================================================================
@@ -43,66 +71,139 @@ async def my_bots_callback(client: Client, query: CallbackQuery):
     """List all bots owned by the user."""
     user_id = query.from_user.id
 
-    from filestore.main_bot.plugins.create_bot import _creation_state
-    _creation_state.pop(user_id, None)
-
+    if _navigation_blocked(user_id, allow_registration=True):
+        return await _busy_notice(query)
     bots = await main_db.get_user_bots(user_id)
+    if _navigation_blocked(user_id, allow_registration=True):
+        return await _busy_notice(query)
 
     if not bots:
-        await query.message.edit_text(
-            "<b>━━━━━━━━━━━━━━━━━━━━━\n"
-            "📋 𝗠𝗬 𝗕𝗢𝗧𝗦\n"
-            "━━━━━━━━━━━━━━━━━━━━━</b>\n\n"
-            "<blockquote>ʏᴏᴜ ʜᴀᴠᴇɴ'ᴛ ᴄʀᴇᴀᴛᴇᴅ ᴀɴʏ ʙᴏᴛs ʏᴇᴛ.\n"
-            "ᴛᴀᴘ <b>⚡ ᴄʀᴇᴀᴛᴇ ʙᴏᴛ</b> ᴛᴏ ɢᴇᴛ sᴛᴀʀᴛᴇᴅ!</blockquote>",
-            reply_markup=InlineKeyboardMarkup([
-                [InlineKeyboardButton("⚡ ᴄʀᴇᴀᴛᴇ ʙᴏᴛ", callback_data="create_bot")],
-                [InlineKeyboardButton("🔙 ʙᴀᴄᴋ", callback_data="back_menu")],
-            ]),
-        )
+        from core import rich
+        from core.ui import styled_button
+        doc = (rich.Doc("📋", "My bots", "Your clone workspace")
+               .status("empty", "No bots yet", "Create your first clone to get started"))
+        markup = InlineKeyboardMarkup([
+            [styled_button("⚡ Create a bot", style="success", callback_data="create_bot")],
+            [styled_button("🔙 Back to menu", style="primary", callback_data="back_menu")],
+        ])
+        await rich.edit(query.message, doc, reply_markup=markup)
         await query.answer()
         return
 
     # Build buttons for each bot
     from filestore.worker_bot.engine import worker_engine
     from filestore.main_bot.plugins.clone_lifecycle import period, status_of
+    from core.ui import styled_button
     buttons = []
-    counts = {"🟢": 0, "💤": 0, "🔴": 0}
+    counts = {"🟢": 0, "💤": 0, "🔴": 0, "❔": 0, "⚠️": 0}
     for bot in bots:
         bot_id = bot["_id"]
-        emoji, _label = status_of(bot, worker_engine.get_worker(bot_id) is not None)
+        expected_profile = bot.get("clone_profile", "filestore")
+        actual_profile = _observed_profile(worker_engine, bot_id, expected_profile)
+        if actual_profile and actual_profile != expected_profile:
+            emoji = "⚠️"
+        else:
+            emoji, _label = status_of(bot, actual_profile == expected_profile and actual_profile is not None)
         counts[emoji] += 1
-        buttons.append([InlineKeyboardButton(f"{emoji} @{bot.get('bot_username', 'unknown')}",
-                                             callback_data=f"dashboard_{bot_id}")])
+        username = bot.get("bot_username")
+        if not isinstance(username, str) or not re.fullmatch(r"[A-Za-z][A-Za-z0-9_]{4,31}", username, flags=re.ASCII):
+            username = "unknown"
+        buttons.append([styled_button(f"{emoji} @{username}", style="primary",
+                                      callback_data=f"dashboard_{bot_id}")])
     from core.plans import clone_limit
     max_bots = await clone_limit(query.from_user.id)
+    if _navigation_blocked(user_id, allow_registration=True):
+        return await _busy_notice(query)
     if len(bots) < max_bots:
-        buttons.append([InlineKeyboardButton("⚡ ᴄʀᴇᴀᴛᴇ ᴀɴᴏᴛʜᴇʀ", callback_data="create_bot")])
-    else:   # Bot API 10.3 disabled button – a status chip, not an action
-        buttons.append([InlineKeyboardButton(f"🔒 ʟɪᴍɪᴛ ʀᴇᴀᴄʜᴇᴅ · {len(bots)}/{max_bots}",
-                                             callback_data="noop:limit")])
-        buttons.append([InlineKeyboardButton("💳 ᴍᴏʀᴇ ʙᴏᴛs · ᴘʟᴀɴs", callback_data="vx_home")])
-    buttons.append([InlineKeyboardButton("🔙 ʙᴀᴄᴋ ᴛᴏ ᴍᴇɴᴜ", callback_data="back_menu")])
+        buttons.append([styled_button("⚡ Create another", style="success", callback_data="create_bot")])
+    else:   # Disabled status chip; plans remain an explicit action.
+        buttons.append([styled_button(f"🔒 Limit reached · {len(bots)}/{max_bots}", disabled=True)])
+        buttons.append([styled_button("💳 More bots · plans", style="primary", callback_data="vx_home")])
+    buttons.append([styled_button("🔙 Back to menu", style="primary", callback_data="back_menu")])
 
-    summary = " · ".join(f"{k} {v}" for k, v in counts.items() if v)
+    summary = " · ".join(f"{k} {v}" for k, v in counts.items() if v) or "No running clones yet"
     limit = period()
-    note = (f"\n<i>💤 Clones unused for {limit.days} days switch off automatically – tap one to turn it back on.</i>"
+    note = (f"Clones unused for {limit.days} days switch off automatically; open a clone to reactivate it."
             if limit else "")
-    from core.ui import smart_edit
-    await smart_edit(
-        query.message,
-        f"<b>━━━━━━━━━━━━━━━━━━━━━\n"
-        f"📋 𝗠𝗬 𝗕𝗢𝗧𝗦  [{len(bots)}/{max_bots if max_bots < 999 else '∞'}]\n"
-        f"━━━━━━━━━━━━━━━━━━━━━</b>\n\n"
-        f"<blockquote>{summary}\nsᴇʟᴇᴄᴛ ᴀ ʙᴏᴛ ᴛᴏ ᴏᴘᴇɴ ɪᴛs ᴅᴀsʜʙᴏᴀʀᴅ:</blockquote>{note}",
-        InlineKeyboardMarkup(buttons),
-    )
+    from core import rich
+    doc = (rich.Doc("📋", "My bots", f"{len(bots)} / {max_bots if max_bots < 999 else '∞'} clones")
+           .status("success" if counts["🟢"] else "info", "Live snapshot", summary)
+           .text("Choose a bot to open its dashboard. ⚠️ means this process has a worker in a different mode than the saved clone profile; Start will reconcile it."))
+    if note:
+        doc.footer(note)
+    await rich.edit(query.message, doc, InlineKeyboardMarkup(buttons))
     await query.answer()
 
 
 # =============================================================================
 # CALLBACK: Bot Dashboard (main dashboard for a specific bot)
 # =============================================================================
+
+def _dashboard_identity(query):
+    """Only direct human owners in their own private conversation may view it."""
+    user = getattr(query, "from_user", None)
+    chat = getattr(getattr(query, "message", None), "chat", None)
+    uid = getattr(user, "id", None)
+    return (type(uid) is int and 0 < uid < 2**63
+            and getattr(user, "is_bot", None) is False
+            and getattr(chat, "type", None) == enums.ChatType.PRIVATE
+            and getattr(chat, "id", None) == uid)
+
+
+async def _unsupported_legacy_dashboard(query, bot):
+    """Expose retained legacy records without offering an unsafe conversion."""
+    from core.ui import smart_edit
+    bot_id = bot["_id"]
+    saved_profile = bot.get("clone_profile")
+    label = str(saved_profile)[:64] if isinstance(saved_profile, str) else "unknown / malformed"
+    text = ("<b>⚠️ Unsupported legacy clone</b>\n\n"
+            f"<b>Bot ID:</b> <code>{bot_id}</code>\n"
+            f"<b>Saved mode:</b> <code>{html.escape(label)}</code>\n\n"
+            "This version runs File Store and Manager clones only. The historical record and its data were left unchanged; "
+            "this clone will not be started or migrated automatically. Contact the operator for a deliberate recovery.")
+    buttons = [[InlineKeyboardButton("🔙 Back to My Bots", callback_data="my_bots")]]
+    await smart_edit(query.message, text, InlineKeyboardMarkup(buttons))
+    try:
+        await query.answer()
+    except Exception:
+        pass
+
+
+async def _manager_dashboard(query, bot):
+    from core import rich
+    from core.ui import smart_edit
+    from filestore.worker_bot.engine import worker_engine
+
+    bot_id = bot["_id"]
+    actual_profile = _observed_profile(worker_engine, bot_id, "nobara")
+    running = actual_profile == "nobara"
+    status = (
+        "🟢 Running · Manager" if running else
+        "⚠️ File Store worker observed; tap Start to reconcile" if actual_profile == "filestore" else
+        "🔴 Stopped"
+    )
+    doc = (rich.Doc("🤖", f"@{bot.get('bot_username') or 'clone'}", "Group management · isolated runtime")
+           .status("success" if running else "warning", "Runtime", status)
+           .kv_table([
+               ("Bot", rich.code("@" + str(bot.get("bot_username", "unknown")))),
+               ("Owner", rich.code(bot.get("owner_id"))),
+               ("Log channel", rich.code(bot.get("log_channel_id", "Not set"))),
+               ("Mongo database", rich.code("Isolated per clone")),
+           ])
+           .footer("This clone runs as an isolated worker; this panel controls its lifecycle only."))
+    keyboard = InlineKeyboardMarkup([
+        [InlineKeyboardButton("📝 Start message", callback_data=f"startcfg_{bot_id}"),
+         InlineKeyboardButton("👑 Transfer owner", callback_data=f"xown_{bot_id}")],
+        [InlineKeyboardButton("🔴 Stop" if running else "🟢 Start", callback_data=f"toggle_bot_{bot_id}")],
+        [InlineKeyboardButton("🗑 Delete clone", callback_data=f"confirm_delete_{bot_id}")],
+        [InlineKeyboardButton("🔙 Back to My Bots", callback_data="my_bots")],
+    ])
+    await rich.edit(query.message, doc, reply_markup=keyboard)
+    try:
+        await query.answer()
+    except Exception:
+        pass
+
 
 @Client.on_callback_query(filters.regex(r"^dashboard_(\d+)$"))
 async def dashboard_callback(client: Client, query: CallbackQuery):
@@ -114,23 +215,39 @@ async def dashboard_callback(client: Client, query: CallbackQuery):
         return
 
     bot_id = int(match.group(1))
+    if not _dashboard_identity(query) or not 0 < bot_id < 2**63:
+        return await query.answer("❌ Bot not found or access denied!", show_alert=True)
     user_id = query.from_user.id
 
-    from filestore.main_bot.plugins.create_bot import _creation_state
-    _creation_state.pop(user_id, None)
+    if _navigation_blocked(user_id):
+        return await _busy_notice(query)
 
     # Verify ownership
     bot = await main_db.get_bot(bot_id)
-    if not bot or bot["owner_id"] != user_id:
+    if _navigation_blocked(user_id):
+        return await _busy_notice(query)
+    if (not bot or not valid_registry_id(bot.get("_id")) or bot["_id"] != bot_id
+            or not valid_registry_id(bot.get("owner_id")) or bot["owner_id"] != user_id
+            or bot.get("is_deleted", False) is not False):
         await query.answer("❌ Bot not found or access denied!", show_alert=True)
         return
 
+    mode = bot.get("clone_profile", "filestore")
+    if mode == "nobara":
+        return await _manager_dashboard(query, bot)
+    if mode != "filestore":
+        return await _unsupported_legacy_dashboard(query, bot)
+
     from filestore.worker_bot.engine import worker_engine
-    is_live = worker_engine.get_worker(bot_id) is not None
+    actual_profile = _observed_profile(worker_engine, bot_id, mode)
+    is_live = actual_profile == "filestore"
     from datetime import datetime, timezone
     from filestore.main_bot.plugins.clone_lifecycle import ago, last_activity, period, status_of
-    emoji, label = status_of(bot, is_live)
-    status = f"{emoji} {label}"
+    if actual_profile == "nobara":
+        status = "⚠️ Manager worker observed; tap Start to reconcile"
+    else:
+        emoji, label = status_of(bot, is_live)
+        status = f"{emoji} {label}"
     now = datetime.now(timezone.utc)
     idle = now - last_activity(bot, now)
     limit = period()
@@ -143,32 +260,33 @@ async def dashboard_callback(client: Client, query: CallbackQuery):
     username = bot.get("bot_username", "unknown")
     channel = bot.get("log_channel_id", "Not set")
 
-    # Get settings summary
-    settings = bot.get("settings", {})
-    shortener = bot.get("shortener", {})
+    # Render registry details as structured, escaped Richgram values. Stored
+    # settings are operator/user data: never interpolate them as raw HTML.
+    settings = bot.get("settings")
+    settings = settings if isinstance(settings, dict) else {}
+    shortener = bot.get("shortener")
+    shortener = shortener if isinstance(shortener, dict) else {}
     auto_del = settings.get("auto_delete_time", 0)
-    auto_del_text = f"{auto_del}s" if auto_del > 0 else "ᴅɪsᴀʙʟᴇᴅ"
-    shortener_status = "✅" if shortener.get("enabled") else "❌"
-    protect_status = "✅ ᴏɴ" if settings.get("protect_content") else "❌ ᴏꜰꜰ"
-    perm_link_status = "✅ ᴏɴ" if settings.get("permanent_link") else "❌ ᴏꜰꜰ"
-    maint_status = "🛠 ᴏɴ" if settings.get("maintenance_mode") else "❌ ᴏꜰꜰ"
+    auto_del_text = f"{auto_del}s" if isinstance(auto_del, (int, float)) and auto_del > 0 else "Disabled"
+    shortener_status = "Enabled" if shortener.get("enabled") is True else "Disabled"
+    protect_status = "On" if settings.get("protect_content") is True else "Off"
+    perm_link_status = "On" if settings.get("permanent_link") is True else "Off"
+    maint_status = "On" if settings.get("maintenance_mode") is True else "Off"
 
-    text = (
-        f"<b>━━━━━━━━━━━━━━━━━━━━━\n"
-        f"⚙️ 𝗕𝗢𝗧 𝗗𝗔𝗦𝗛𝗕𝗢𝗔𝗥𝗗\n"
-        f"━━━━━━━━━━━━━━━━━━━━━</b>\n\n"
-        f"<blockquote>"
-        f"◈ <b>ʙᴏᴛ:</b> @{username}\n"
-        f"◈ <b>sᴛᴀᴛᴜs:</b> {status}\n"
-        f"{activity_line}"
-        f"◈ <b>ᴄʜᴀɴɴᴇʟ:</b> <code>{channel}</code>\n"
-        f"◈ <b>ᴀᴜᴛᴏ-ᴅᴇʟ:</b> {auto_del_text}\n"
-        f"◈ <b>sʜᴏʀᴛᴇɴᴇʀ:</b> {shortener_status}\n"
-        f"◈ <b>ᴘʀᴏᴛᴇᴄᴛɪᴏɴ:</b> {protect_status}\n"
-        f"◈ <b>ᴘᴇʀᴍ ʟɪɴᴋ:</b> {perm_link_status}\n"
-        f"◈ <b>ᴍᴀɪɴᴛᴇɴᴀɴᴄᴇ:</b> {maint_status}"
-        f"</blockquote>"
-    )
+    from core import rich
+    dashboard_doc = (rich.Doc("⚙️", "Bot dashboard", "File Store clone · owner controls")
+                     .status("success" if is_live else "warning", "Runtime", status)
+                     .text(activity_line.strip())
+                     .kv_table([
+                         ("Bot", rich.code("@" + str(username))),
+                         ("Log channel", rich.code(channel)),
+                         ("Auto-delete", auto_del_text),
+                         ("Shortener", shortener_status),
+                         ("Content protection", protect_status),
+                         ("Permanent links", perm_link_status),
+                         ("Maintenance", maint_status),
+                     ])
+                     .footer("Local client status is an observation, not a health check or guarantee."))
 
     keyboard = InlineKeyboardMarkup([
         [
@@ -184,7 +302,7 @@ async def dashboard_callback(client: Client, query: CallbackQuery):
         ],
         [
             InlineKeyboardButton("👥 ᴀᴅᴍɪɴs", callback_data=f"admins_{bot_id}"),
-            InlineKeyboardButton("📩 sᴛᴀʀᴛ ᴄꜰɢ", callback_data=f"startcfg_{bot_id}"),
+            InlineKeyboardButton("📝 sᴛᴀʀᴛ ᴍᴇssᴀɢᴇ", callback_data=f"startcfg_{bot_id}"),
         ],
         [
             InlineKeyboardButton("📝 ᴄᴀᴘᴛɪᴏɴ", callback_data=f"captioncfg_{bot_id}"),
@@ -192,8 +310,9 @@ async def dashboard_callback(client: Client, query: CallbackQuery):
         ],
         [
             InlineKeyboardButton("🛡️ ᴘʀᴏᴛᴇᴄᴛɪᴏɴ", callback_data=f"toggle_protect_{bot_id}"),
-            InlineKeyboardButton("📦 ᴛʀᴀɴsꜰᴇʀ", callback_data=f"transfer_{bot_id}"),
+            InlineKeyboardButton("📦 ɪᴍᴘᴏʀᴛ ᴅᴀᴛᴀ", callback_data=f"transfer_{bot_id}"),
         ],
+        [InlineKeyboardButton("👑 ᴛʀᴀɴsꜰᴇʀ ᴏᴡɴᴇʀ", callback_data=f"xown_{bot_id}")],
         [
             InlineKeyboardButton("🔄 ʀᴇsᴛᴀʀᴛ", callback_data=f"restart_bot_{bot_id}"),
             InlineKeyboardButton("🚫 ʙᴀɴɴᴇᴅ", callback_data=f"banned_list_{bot_id}"),
@@ -223,8 +342,7 @@ async def dashboard_callback(client: Client, query: CallbackQuery):
         [InlineKeyboardButton("🔙 ʙᴀᴄᴋ ᴛᴏ ᴍʏ ʙᴏᴛs", callback_data="my_bots")],
     ])
 
-    from core.ui import smart_edit   # coloured buttons through the Bot API when available
-    await smart_edit(query.message, text, keyboard)
+    await rich.edit(query.message, dashboard_doc, keyboard)
 
     try:
         await query.answer()
@@ -249,13 +367,25 @@ async def toggle_bot_callback(client: Client, query: CallbackQuery):
         await query.answer("❌ Access denied!", show_alert=True)
         return
 
+    if bot.get("clone_profile", "filestore") not in {"filestore", "nobara"}:
+        return await query.answer("This legacy clone mode is unsupported and was not changed.", show_alert=True)
+
     from filestore.worker_bot.engine import worker_engine
-    is_live = worker_engine.get_worker(bot_id) is not None
+    expected_profile = bot.get("clone_profile", "filestore")
+    actual_profile = _observed_profile(worker_engine, bot_id, expected_profile)
+    is_live = actual_profile == expected_profile
 
     if is_live:
         # Answer immediately before slow stop
         await query.answer("🔴 sᴛᴏᴘᴘɪɴɢ...", show_alert=False)
-        await worker_engine.stop_worker(bot_id)
+        stopped = await worker_engine.stop_worker(bot_id)
+        if stopped is False:
+            from core.ui import smart_edit
+            return await smart_edit(query.message,
+                                    "<b>⚠️ Stop could not be confirmed.</b>\n\n"
+                                    "The bot may still be running. Profile changes are blocked; "
+                                    "contact the operator before taking further action.",
+                                    InlineKeyboardMarkup([[InlineKeyboardButton("🔙 Dashboard", callback_data=f"dashboard_{bot_id}")]]))
         await main_db.set_bot_active(bot_id, False)
         await _clone_log(client, "CloneStopped", query.from_user, bot)
     else:
@@ -266,10 +396,14 @@ async def toggle_bot_callback(client: Client, query: CallbackQuery):
             await worker_engine.start_worker(bot_doc)
             await main_db.set_bot_active(bot_id, True)
             await _clone_log(client, "CloneStarted", query.from_user, bot)
-        except Exception as e:
-            import html
-            log.error(f"Failed to start bot {bot_id}: {e}")
-            await _clone_log(client, "CloneFailed", query.from_user, bot, f"<b>❌ Error:</b> <code>{html.escape(str(e))[:200]}</code>")
+        except Exception:
+            # Client/Telegram errors may contain credentials; do not echo them.
+            log.error("Failed to start clone %s.", bot_id)
+            from core.ui import smart_edit
+            return await smart_edit(query.message,
+                                    "<b>⚠️ Start could not be confirmed.</b>\n\n"
+                                    "Check the dashboard and contact the operator before retrying.",
+                                    InlineKeyboardMarkup([[InlineKeyboardButton("🔙 Dashboard", callback_data=f"dashboard_{bot_id}")]]))
 
     # Refresh dashboard
     await dashboard_callback(client, query)
@@ -800,15 +934,11 @@ async def backup_bot_callback(client: Client, query: CallbackQuery):
     from filestore.database.worker_db import WorkerDB
     wdb = WorkerDB(bot_id)
     try:
-        admins = await wdb.get_all_admins()
-        channels = await wdb.show_channels()
-        users = await wdb.total_users()
-        banned = await wdb.get_ban_users()
         backup["counts"] = {
-            "admins": len(admins),
-            "fsub_channels": len(channels),
-            "users": users,
-            "banned": len(banned),
+            "admins": await wdb.total_admins(),
+            "fsub_channels": await wdb.total_channels(),
+            "users": await wdb.total_users(),
+            "banned": await wdb.total_banned(),
         }
     except Exception:
         backup["counts"] = {}

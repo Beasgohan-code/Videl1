@@ -7,6 +7,7 @@ from pyrogram.types import CallbackQuery, InlineKeyboardButton as Btn, InlineKey
 
 from filestore.database.main_db import MainDB
 from filestore.fs_config import LOGGER, OWNERS
+from filestore.utils.registry_ids import valid_registry_id
 from core.ui import smart_edit
 from filestore.worker_bot.extras import TOGGLE_KEYS, analytics_text, setting, settings_panel
 
@@ -16,7 +17,8 @@ main_db = MainDB()
 
 async def _owned(query: CallbackQuery, bot_id: int):
     bot = await main_db.get_bot(bot_id)
-    if not bot or bot.get("owner_id") != query.from_user.id:
+    if (not bot or bot.get("owner_id") != query.from_user.id
+            or bot.get("clone_profile", "filestore") != "filestore"):
         await query.answer("❌ Bot not found or access denied!", show_alert=True)
         return None
     return bot
@@ -114,9 +116,25 @@ async def extras_guide_cb(client: Client, query: CallbackQuery):
 
 
 # ─────────────────────────── 👑 ownership transfer ───────────────────────────
+def _transfer_back_keyboard(bot_id: int):
+    return Kb([[Btn("🔙 ʙᴏᴛ ᴅᴀsʜʙᴏᴀʀᴅ", callback_data=f"dashboard_{bot_id}")]])
+
+
+async def _owned_for_transfer(query: CallbackQuery, bot_id: int):
+    """Verify the live owner for any supported clone profile before transfer."""
+    bot = await main_db.get_bot(bot_id)
+    profile = bot.get("clone_profile", "filestore") if bot else None
+    if (not bot or bot.get("owner_id") != query.from_user.id
+            or profile not in {"filestore", "nobara"}
+            or bot.get("is_deleted", False) is not False):
+        await query.answer("❌ Bot not found or access denied!", show_alert=True)
+        return None
+    return bot
+
+
 @Client.on_callback_query(filters.regex(r"^xown_(\d+)$"))
 async def transfer_owner_cb(client: Client, query: CallbackQuery):
-    bot = await _owned(query, int(query.matches[0].group(1)))
+    bot = await _owned_for_transfer(query, int(query.matches[0].group(1)))
     if not bot:
         return
     from filestore.main_bot.plugins.bot_settings import _get_state
@@ -128,7 +146,7 @@ async def transfer_owner_cb(client: Client, query: CallbackQuery):
         "• they must have started Videl once\n• they get full control, you lose access\n"
         "• users, files, links and settings stay as they are</blockquote>\n"
         "<i>They can see their ID with /id.</i>",
-        reply_markup=Kb([[Btn("❌ ᴄᴀɴᴄᴇʟ", callback_data=f"xtr_{bot['_id']}")]]))
+        reply_markup=_transfer_back_keyboard(bot["_id"]))
     await query.answer()
 
 
@@ -137,11 +155,16 @@ async def handle_new_owner_input(client: Client, message: Message, state: dict):
     from filestore.main_bot.plugins.bot_settings import _get_state
     bot_id = state["data"]["bot_id"]
     text = (message.text or "").strip()
-    target = message.forward_from.id if getattr(message, "forward_from", None) else (
-        int(text) if text.isdigit() else None)
-    back = Kb([[Btn("🔙 ᴇxᴛʀᴀs", callback_data=f"xtr_{bot_id}")]])
-    if target is None:
-        return await message.reply("<b>❌ Send a numeric user ID.</b>", reply_markup=back)
+    forwarded_user = getattr(message, "forward_from", None)
+    target = getattr(forwarded_user, "id", None)
+    if target is None and text.isascii() and text.isdecimal() and len(text) <= 19:
+        target = int(text)
+    back = _transfer_back_keyboard(bot_id)
+    if not valid_registry_id(target):
+        return await message.reply(
+            "<b>❌ Send a numeric user ID (a valid positive Telegram user ID), or forward a message from the new owner.</b>",
+            reply_markup=back,
+        )
     if target == message.from_user.id:
         return await message.reply("<b>❌ You already own this bot.</b>", reply_markup=back)
     from database.db import db as saver_db
@@ -157,13 +180,13 @@ async def handle_new_owner_input(client: Client, message: Message, state: dict):
         f"<b>👑 Transfer @{bot.get('bot_username', 'unknown')} to</b> <code>{target}</code>?\n\n"
         "<i>This can't be undone by you – only the new owner can transfer it back.</i>",
         reply_markup=Kb([[Btn("✅ ʏᴇs, ᴛʀᴀɴsꜰᴇʀ", callback_data=f"xownok_{bot_id}_{target}"),
-                          Btn("❌ ᴄᴀɴᴄᴇʟ", callback_data=f"xtr_{bot_id}")]]))
+                          Btn("❌ ᴄᴀɴᴄᴇʟ", callback_data=f"dashboard_{bot_id}")]]))
 
 
 @Client.on_callback_query(filters.regex(r"^xownok_(\d+)_(\d+)$"))
 async def transfer_owner_confirm_cb(client: Client, query: CallbackQuery):
     bot_id, target = int(query.matches[0].group(1)), int(query.matches[0].group(2))
-    bot = await _owned(query, bot_id)
+    bot = await _owned_for_transfer(query, bot_id)
     if not bot:
         return
     from core.plans import clone_limit
@@ -171,17 +194,35 @@ async def transfer_owner_confirm_cb(client: Client, query: CallbackQuery):
     if target not in OWNERS and await main_db.count_user_bots(target) >= target_limit:
         return await query.answer(f"❌ That user already has {target_limit} bot(s) – their maximum.",
                                   show_alert=True)
-    await main_db.transfer_owner(bot_id, target)
+    transferred = await main_db.transfer_owner(
+        bot_id, target, expected_owner=query.from_user.id)
+    if not transferred:
+        return await query.answer(
+            "Ownership changed before confirmation. Refresh the dashboard and try again.",
+            show_alert=True,
+        )
     bot["owner_id"] = target
+    await query.answer("Ownership transferred")
 
-    # the running clone captured the old owner → restart it with the new document
+    runtime_note = "No local worker was active; the new owner can start the clone from My Bots."
+    # A live local worker captured the old owner, so restart it with the new record.
     try:
         from filestore.worker_bot.engine import worker_engine
         if worker_engine.get_worker(bot_id):
             await worker_engine.stop_worker(bot_id)
             await worker_engine.start_worker(await main_db.get_bot(bot_id))
-    except Exception as e:
-        log.warning(f"restart after ownership transfer failed: {e}")
+            runtime_note = (
+                "The worker restart was observed."
+                if worker_engine.get_worker(bot_id)
+                else "Ownership changed, but this controller did not confirm the worker restart. "
+                     "Check My Bots before relying on the clone."
+            )
+    except Exception:
+        log.exception("Worker restart after ownership transfer failed for bot %s", bot_id)
+        runtime_note = (
+            "Ownership changed, but this controller could not confirm the worker restart. "
+            "Check My Bots before relying on the clone."
+        )
 
     try:
         from filestore.main_bot.plugins.my_bots import _clone_log
@@ -193,6 +234,9 @@ async def transfer_owner_confirm_cb(client: Client, query: CallbackQuery):
                                           "Manage it from 🤖 My Bots.")
     except Exception:
         pass
-    await smart_edit(query.message, f"<b>✅ @{bot.get('bot_username', 'unknown')} now belongs to</b> <code>{target}</code>.",
-                                  reply_markup=Kb([[Btn("🔙 ᴍʏ ʙᴏᴛs", callback_data="my_bots")]]))
-    await query.answer("Transferred")
+    await smart_edit(
+        query.message,
+        f"<b>✅ @{bot.get('bot_username', 'unknown')} now belongs to</b> <code>{target}</code>.\n\n"
+        f"<blockquote>{runtime_note}</blockquote>",
+        reply_markup=Kb([[Btn("🔙 ᴍʏ ʙᴏᴛs", callback_data="my_bots")]]),
+    )

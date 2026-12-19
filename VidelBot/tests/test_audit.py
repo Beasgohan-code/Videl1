@@ -69,6 +69,9 @@ def _start_worker(monkeypatch):
     import filestore.worker_bot.engine as eng
 
     async def noop(self, *a, **k):
+        # Model the lifecycle flags set by a successful Pyrogram start().
+        self.is_connected = True
+        self.is_initialized = True
         return None
 
     async def get_me(self):
@@ -266,7 +269,7 @@ def test_dockerfiles_run_videl():
     assert not os.path.exists(inner_df)          # single canonical Dockerfile lives outside VidelBot/
     root = open(root_df).read()
     assert "python:3.11" in root and "ffmpeg" in root and 'CMD ["python3", "run.py"]' in root
-    assert "wzgram==3.1.6" in root and "kurigram" in root
+    assert "wzgram==3.1.7" in root and "kurigram" in root
     assert "COPY VidelBot/" not in root          # supports both root and VidelBot/ build contexts
 
 
@@ -481,7 +484,6 @@ def test_encode_keeps_audio_when_probe_fails(monkeypatch, tmp_path):
         captured["cmd"] = cmd
         raise Stop
 
-    monkeypatch.setattr(encoding, "get_codec", lambda *a, **k: [])   # ffprobe unavailable / failed
     monkeypatch.setattr(encoding.asyncio, "create_subprocess_exec", fake_exec)
     with pytest.raises(Stop):
         run(encoding.encode(str(src), Msg("/dl", uid=5), Msg("s", uid=5)))

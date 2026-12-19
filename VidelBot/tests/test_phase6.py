@@ -509,6 +509,25 @@ def test_menus_register_rename_commands_within_limit():
     assert len(owner) <= 100
 
 
+def test_renameset_command_reports_access_and_opens_admin_panel(monkeypatch):
+    import config
+    from renamer import handlers
+
+    monkeypatch.setattr(config, "ADMINS", [111])
+    denied = FakeMsg("/renameset", uid=5, client=FakeClient())
+    run(handlers.renameset_cmd(denied._client, denied))
+    assert denied.replies == ["👮 Admins only."]
+
+    async def panel():
+        return "Auto-Rename settings", None
+
+    monkeypatch.setattr(handlers, "admin_view", panel)
+    allowed = FakeMsg("/renameset", uid=111, client=FakeClient())
+    run(handlers.renameset_cmd(allowed._client, allowed))
+    sent = allowed._client.called("send_message")
+    assert sent and "Auto-Rename settings" in sent[-1][1][1]
+
+
 def test_no_upstream_credits_in_new_code():
     banned = ("cantarella", "rexbots", "seishiro", "clutch008", "abhinai", "madflix", "jishudeveloper",
               "botskingdom", "adityaabhinav", "made by abhi")

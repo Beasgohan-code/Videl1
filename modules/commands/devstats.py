@@ -20,13 +20,6 @@ from Videl.utils import metrics
 _COLLECTIONS = [
     ("Users", "users"),
     ("Chats", "chats"),
-    ("Notes", "notes"),
-    ("Filters", "filters"),
-    ("Feds", "feds"),
-    ("Fbans", "fbans"),
-    ("Warns", "user_warnings"),
-    ("Blocklists", "blocklists"),
-    ("Welcome", "welcome"),
     ("AFK", "afk"),
 ]
 
