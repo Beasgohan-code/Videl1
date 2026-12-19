@@ -61,7 +61,7 @@ async def _verify_start_ownership(query: CallbackQuery, bot_id: int):
             or bot.get("is_deleted", False) is not False
             or getattr(chat, "type", None) != enums.ChatType.PRIVATE
             or getattr(chat, "id", None) != query.from_user.id):
-        await query.answer("❌ This start-message setting is unavailable here.", show_alert=True)
+        await query.answer("❌ Access denied: this start-message setting is unavailable here.", show_alert=True)
         return None
     return bot
 

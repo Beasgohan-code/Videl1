@@ -33,6 +33,14 @@ async def _clone_log(client, tag: str, user, bot: dict, extra: str = ""):
 main_db = MainDB()
 
 
+def _observed_profile(worker_engine, bot_id: int, expected_profile: str) -> str | None:
+    """Read a runtime profile while retaining compatibility with test/alternate engines."""
+    get_profile = getattr(worker_engine, "get_worker_profile", None)
+    if callable(get_profile):
+        return get_profile(bot_id)
+    return expected_profile if worker_engine.get_worker(bot_id) is not None else None
+
+
 def _rotate_row(bot: dict):
     try:
         from filestore.main_bot.plugins.managed_bots import rotate_row
@@ -91,7 +99,7 @@ async def my_bots_callback(client: Client, query: CallbackQuery):
     for bot in bots:
         bot_id = bot["_id"]
         expected_profile = bot.get("clone_profile", "filestore")
-        actual_profile = worker_engine.get_worker_profile(bot_id)
+        actual_profile = _observed_profile(worker_engine, bot_id, expected_profile)
         if actual_profile and actual_profile != expected_profile:
             emoji = "⚠️"
         else:
@@ -167,7 +175,7 @@ async def _manager_dashboard(query, bot):
     from filestore.worker_bot.engine import worker_engine
 
     bot_id = bot["_id"]
-    actual_profile = worker_engine.get_worker_profile(bot_id)
+    actual_profile = _observed_profile(worker_engine, bot_id, "nobara")
     running = actual_profile == "nobara"
     status = (
         "🟢 Running · Manager" if running else
@@ -231,7 +239,7 @@ async def dashboard_callback(client: Client, query: CallbackQuery):
         return await _unsupported_legacy_dashboard(query, bot)
 
     from filestore.worker_bot.engine import worker_engine
-    actual_profile = worker_engine.get_worker_profile(bot_id)
+    actual_profile = _observed_profile(worker_engine, bot_id, mode)
     is_live = actual_profile == "filestore"
     from datetime import datetime, timezone
     from filestore.main_bot.plugins.clone_lifecycle import ago, last_activity, period, status_of
@@ -364,7 +372,7 @@ async def toggle_bot_callback(client: Client, query: CallbackQuery):
 
     from filestore.worker_bot.engine import worker_engine
     expected_profile = bot.get("clone_profile", "filestore")
-    actual_profile = worker_engine.get_worker_profile(bot_id)
+    actual_profile = _observed_profile(worker_engine, bot_id, expected_profile)
     is_live = actual_profile == expected_profile
 
     if is_live:

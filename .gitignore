@@ -1,0 +1,18 @@
+# Python environments and bytecode
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+
+# Node dependencies and build outputs
+node_modules/
+dist/
+.next/
+.astro/
+coverage/
+
+# Local runtime data and logs
+*.log
+.env
+.env.*
+!.env.example

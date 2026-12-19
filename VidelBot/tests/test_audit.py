@@ -69,6 +69,9 @@ def _start_worker(monkeypatch):
     import filestore.worker_bot.engine as eng
 
     async def noop(self, *a, **k):
+        # Model the lifecycle flags set by a successful Pyrogram start().
+        self.is_connected = True
+        self.is_initialized = True
         return None
 
     async def get_me(self):

@@ -162,7 +162,7 @@ async def handle_new_owner_input(client: Client, message: Message, state: dict):
     back = _transfer_back_keyboard(bot_id)
     if not valid_registry_id(target):
         return await message.reply(
-            "<b>❌ Send a valid positive Telegram user ID, or forward a message from the new owner.</b>",
+            "<b>❌ Send a numeric user ID (a valid positive Telegram user ID), or forward a message from the new owner.</b>",
             reply_markup=back,
         )
     if target == message.from_user.id:

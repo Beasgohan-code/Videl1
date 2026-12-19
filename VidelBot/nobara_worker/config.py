@@ -45,6 +45,7 @@ class config:
 
     # Optional upstream integrations remain unset unless explicitly supported.
     ARQ_API_KEY = os.environ.get("NOBARA_ARQ_API_KEY", "")
+    BRAINSHOP_API_KEY = os.environ.get("NOBARA_BRAINSHOP_KEY", "")
     ARQ_API_URL = "https://arq.hamker.dev"
     CRICKET_API_URL = ""
     FOOTBALL_API_URL = ""

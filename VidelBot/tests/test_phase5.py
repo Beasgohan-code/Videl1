@@ -498,7 +498,6 @@ def test_zippyshare_fails_cleanly():
 def test_no_handler_swallows_new_callbacks():
     """Run every registered callback filter (group ≥ 0; negative groups are pass-through
     gates such as ban / force-sub) against the new callback data."""
-    import asyncio
     import inspect
     from pyrogram.handlers import CallbackQueryHandler
     owners = {}
@@ -515,7 +514,7 @@ def test_no_handler_swallows_new_callbacks():
             q = FakeQuery(data, uid=111)
             try:
                 r = h.filters(None, q) if h.filters else True      # sync custom filters return a bool
-                ok = asyncio.get_event_loop().run_until_complete(r) if inspect.isawaitable(r) else bool(r)
+                ok = run(r) if inspect.isawaitable(r) else bool(r)
             except Exception:
                 ok = False
             if ok:

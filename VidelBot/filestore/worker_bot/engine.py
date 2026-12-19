@@ -226,7 +226,7 @@ class WorkerEngine:
             secrets.extend([str(getattr(host_config, "MONGO_URI", "")), str(API_HASH)])
         except Exception:
             pass
-        for env_key in ("NOBARA_ARQ_API_KEY", "NOBARA_OPENAI_KEY", "NOBARA_LYRICS_GENIUS_TOKEN"):
+        for env_key in ("NOBARA_ARQ_API_KEY", "NOBARA_BRAINSHOP_KEY", "NOBARA_OPENAI_KEY", "NOBARA_LYRICS_GENIUS_TOKEN"):
             if os.environ.get(env_key):
                 secrets.append(os.environ[env_key])
         for secret in secrets:
@@ -991,8 +991,8 @@ class WorkerEngine:
         }
         # Optional operator-managed upstream API credentials are allow-listed;
         # arbitrary host environment variables are never inherited by a clone.
-        for optional_key in ("NOBARA_ARQ_API_KEY", "NOBARA_OPENAI_KEY",
-                             "NOBARA_LYRICS_GENIUS_TOKEN"):
+        for optional_key in ("NOBARA_ARQ_API_KEY", "NOBARA_BRAINSHOP_KEY",
+                             "NOBARA_OPENAI_KEY", "NOBARA_LYRICS_GENIUS_TOKEN"):
             if os.environ.get(optional_key):
                 environment[optional_key] = os.environ[optional_key]
 
@@ -1011,7 +1011,8 @@ class WorkerEngine:
             pass
         redacted_values = [token, str(host_config.MONGO_URI), str(API_HASH)]
         redacted_values.extend(environment[key] for key in (
-            "NOBARA_ARQ_API_KEY", "NOBARA_OPENAI_KEY", "NOBARA_LYRICS_GENIUS_TOKEN"
+            "NOBARA_ARQ_API_KEY", "NOBARA_BRAINSHOP_KEY", "NOBARA_OPENAI_KEY",
+            "NOBARA_LYRICS_GENIUS_TOKEN"
         ) if key in environment)
 
         def close_worker_log():
@@ -1141,7 +1142,11 @@ class WorkerEngine:
                     self.workers.pop(bot_id, None)
             return None
         if worker is not None and not isinstance(worker, _ManagerWorkerProcess):
-            if not _client_still_running(worker):
+            # Only reap a Pyrogram client when its lifecycle state explicitly
+            # confirms disconnection. Test doubles and alternate client types
+            # may not expose these properties; absence is not proof of death.
+            if (getattr(worker, "is_connected", None) is False
+                    and getattr(worker, "is_initialized", None) is False):
                 if self.workers.get(bot_id) is worker:
                     self.workers.pop(bot_id, None)
                 return None

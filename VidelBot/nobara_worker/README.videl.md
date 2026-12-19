@@ -23,8 +23,10 @@ clone owner. The upstream `admin/eval.py` and `admin/git.py` entry points are
 not loaded: arbitrary Python execution and self-updating a shared checkout are
 unsafe in a multi-user host. All other upstream modules are loaded by the clone
 runtime. Optional ARQ, OpenAI and Genius integrations remain unconfigured unless
-the host operator explicitly supplies `NOBARA_ARQ_API_KEY`, `NOBARA_OPENAI_KEY`
-or `NOBARA_LYRICS_GENIUS_TOKEN`. No separate `pyrofork` is installed; Nobara
+the host operator explicitly supplies `NOBARA_ARQ_API_KEY`, `NOBARA_BRAINSHOP_KEY`,
+`NOBARA_OPENAI_KEY` or `NOBARA_LYRICS_GENIUS_TOKEN`. The chatbot feature stays
+inactive with a clear reply when its BrainShop key is not configured; its API key
+is never embedded in the source. No separate `pyrofork` is installed; Nobara
 runs in `/app/nobara_venv`, which exposes Videl's existing WzGram-compatible
 Pyrogram API through system site packages while keeping
 Nobara's additional dependency versions separate. `Python-ARQ` is installed

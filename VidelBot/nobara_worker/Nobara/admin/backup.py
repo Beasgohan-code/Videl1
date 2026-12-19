@@ -20,6 +20,8 @@ def backup_db(db_name: str, path: str):
         )
         shutil.make_archive(path, 'zip', path)
         return f"{path}.zip"
+    except FileNotFoundError:
+        return "Backup unavailable: MongoDB Database Tools (mongodump) are not installed."
     except subprocess.CalledProcessError as e:
         return f"Backup failed: {str(e)}"
 
@@ -32,6 +34,8 @@ def restore_db(zip_path: str):
             check=True
         )
         return "Restore successful!"
+    except FileNotFoundError:
+        return "Restore unavailable: MongoDB Database Tools (mongorestore) are not installed."
     except (subprocess.CalledProcessError, shutil.ReadError) as e:
         return f"Restore failed: {str(e)}"
 

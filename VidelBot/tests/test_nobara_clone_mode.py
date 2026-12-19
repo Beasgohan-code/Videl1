@@ -109,6 +109,62 @@ def test_manager_pyrogram_root_imports_exist_in_installed_runtime():
     assert not missing, "Unavailable Pyrogram root imports:\n" + "\n".join(missing)
 
 
+def test_manager_chatbot_ignores_non_reply_messages_without_error():
+    import ast
+    from pathlib import Path
+    from types import SimpleNamespace
+    from tests.harness import run
+
+    source = Path(__file__).resolve().parents[1] / "nobara_worker" / "Nobara" / "modules" / "chatbot.py"
+    tree = ast.parse(source.read_text(encoding="utf-8"), filename=str(source))
+    handler = next(node for node in tree.body
+                   if isinstance(node, ast.AsyncFunctionDef) and node.name == "handle_chatbot")
+    decorator = handler.decorator_list[0]
+    message_filter = decorator.args[0]
+    expected_filter = ast.parse("filters.group & filters.reply", mode="eval").body
+    assert ast.dump(message_filter) == ast.dump(expected_filter)
+
+    handler.decorator_list = []
+    calls = []
+
+    async def chatbot_enabled(_chat_id):
+        calls.append(_chat_id)
+        return True
+
+    namespace = {
+        "Client": object,
+        "Message": object,
+        "config": SimpleNamespace(BOT_ID=777, BRAINSHOP_API_KEY=""),
+        "is_chatbot_enabled": chatbot_enabled,
+    }
+    exec(compile(ast.Module(body=[handler], type_ignores=[]), str(source), "exec"), namespace)
+
+    class ClientStub:
+        async def send_chat_action(self, *_args, **_kwargs):
+            raise AssertionError("non-reply message must not trigger chatbot work")
+
+    class MessageStub:
+        from_user = SimpleNamespace(id=123)
+        chat = SimpleNamespace(id=-100)
+        reply_to_message = None
+        replies = []
+
+        async def reply_text(self, text):
+            self.replies.append(text)
+
+    run(namespace["handle_chatbot"](ClientStub(), MessageStub()))
+    MessageStub.reply_to_message = SimpleNamespace(from_user=None)
+    run(namespace["handle_chatbot"](ClientStub(), MessageStub()))
+    MessageStub.reply_to_message = SimpleNamespace(from_user=SimpleNamespace(id=456))
+    run(namespace["handle_chatbot"](ClientStub(), MessageStub()))
+    assert calls == []
+
+    MessageStub.reply_to_message = SimpleNamespace(from_user=SimpleNamespace(id=777))
+    run(namespace["handle_chatbot"](ClientStub(), MessageStub()))
+    assert calls == [-100]
+    assert "API key is not configured" in MessageStub.replies[-1]
+
+
 def test_manager_sticker_emoji_matcher_does_not_depend_on_pyrogram_emoji_module():
     import ast
     import re
