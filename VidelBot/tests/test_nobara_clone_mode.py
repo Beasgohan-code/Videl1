@@ -165,6 +165,57 @@ def test_manager_chatbot_ignores_non_reply_messages_without_error():
     assert "API key is not configured" in MessageStub.replies[-1]
 
 
+def test_nobara_dm_commands_and_bot_replies_show_typing_safely():
+    import ast
+    import re
+    from pathlib import Path
+    from types import SimpleNamespace
+    from tests.harness import run
+
+    source = Path(__file__).resolve().parents[1] / "nobara_worker" / "Nobara" / "modules" / "dm_activity.py"
+    tree = ast.parse(source.read_text(encoding="utf-8"), filename=str(source))
+    handler = next(node for node in tree.body
+                   if isinstance(node, ast.AsyncFunctionDef) and node.name == "dm_activity")
+    assert ast.dump(handler.decorator_list[0].args[0]) == ast.dump(
+        ast.parse("filters.private & filters.text", mode="eval").body)
+    handler.decorator_list = []
+    helper = next(node for node in tree.body
+                  if isinstance(node, ast.FunctionDef) and node.name == "_needs_typing")
+    pattern = next(node for node in tree.body
+                   if isinstance(node, ast.Assign) and any(
+                       isinstance(target, ast.Name) and target.id == "_COMMAND_PATTERN"
+                       for target in node.targets))
+    actions = []
+
+    async def show_typing(_client, chat_id):
+        actions.append((chat_id, "typing"))
+
+    namespace = {
+        "re": re,
+        "Client": object,
+        "Message": object,
+        "config": SimpleNamespace(BOT_ID=777, CMD_STARTERS="/!."),
+        "show_typing": show_typing,
+        "app": object(),
+        "filters": SimpleNamespace(private=object(), text=object()),
+    }
+    exec(compile(ast.Module(body=[pattern, helper, handler], type_ignores=[]), str(source), "exec"), namespace)
+
+    class ClientStub:
+        async def send_chat_action(self, chat_id, action):
+            actions.append((chat_id, action))
+
+    def message(text=None, reply_user=None):
+        reply = SimpleNamespace(from_user=SimpleNamespace(id=reply_user)) if reply_user else None
+        return SimpleNamespace(text=text, reply_to_message=reply, chat=SimpleNamespace(id=123))
+
+    run(namespace["dm_activity"](ClientStub(), message("/help")))
+    run(namespace["dm_activity"](ClientStub(), message("hi", reply_user=777)))
+    run(namespace["dm_activity"](ClientStub(), message("just chatting")))
+    run(namespace["dm_activity"](ClientStub(), message("hi", reply_user=456)))
+    assert actions == [(123, "typing"), (123, "typing")]
+
+
 def test_manager_chatbot_upstream_failure_is_temporary_and_secret_free():
     import ast
     from pathlib import Path

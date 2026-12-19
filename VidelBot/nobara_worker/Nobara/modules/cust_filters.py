@@ -8,6 +8,7 @@ from Nobara.decorator.chatadmin import chatadmin , chatowner
 from config import config
 from Nobara.decorator.save import save
 from Nobara.decorator.errors import error
+from Nobara.helper.chat_actions import show_sticker_sending
 
 
 # /filter command
@@ -196,6 +197,7 @@ async def filter_response(client: Client, message: Message):
             elif response["type"] == "audio":
                 await message.reply_audio(response["file_id"])
             elif response["type"] == "sticker":
+                await show_sticker_sending(client, message.chat.id)
                 await message.reply_sticker(response["file_id"])
             elif response["type"] == "animation":
                 await message.reply_animation(response["file_id"])

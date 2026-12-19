@@ -6,6 +6,7 @@ import tempfile
 import uuid
 from PIL import Image
 from pyrogram import Client, enums, filters
+from Nobara.helper.chat_actions import show_sticker_sending
 from pyrogram.errors import BadRequest, PeerIdInvalid, StickersetInvalid
 from pyrogram.file_id import FileId
 from pyrogram.raw.functions.messages import GetStickerSet, SendMedia
@@ -641,7 +642,8 @@ async def handler(client: Client, message: Message):
     meme = memify.draw_text(file, text, bg_color)
 
     if meme.endswith(".webm"):
-        await client.send_sticker(message.chat.id, sticker=meme , emoji="🌐")
+        await show_sticker_sending(client, message.chat.id)
+        await client.send_sticker(message.chat.id, sticker=meme, emoji="🌐")
     else:
         await client.send_document(message.chat.id, document=meme)
 
