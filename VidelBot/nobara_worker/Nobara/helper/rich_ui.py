@@ -174,7 +174,14 @@ def _hide_upstream_brand(markup):
 
 def format_start_message(template, user, bot):
     """Expand supported owner-authored /start placeholders as safe Telegram HTML."""
-    bot_mention = bot.mention(style="html") if getattr(bot, "mention", None) else "Videl Manager"
+    mention_bot = getattr(bot, "mention", None)
+    bot_mention = mention_bot(style="html") if callable(mention_bot) else html.escape(
+        " ".join(
+            str(getattr(bot, field, "") or "").strip()
+            for field in ("first_name", "last_name")
+            if str(getattr(bot, field, "") or "").strip()
+        ) or str(getattr(bot, "username", "") or "this bot")
+    )
     values = {
         "mention": user.mention(style="html"),
         "first": html.escape(getattr(user, "first_name", "") or ""),

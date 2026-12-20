@@ -247,7 +247,10 @@ async def start_cmd(_, message : Message):
     user_mention = message.from_user.mention(style="html")
     bot_mention = app.me.mention(style="html")
     if start_message:
-        body = rich_image(start_picture) + format_start_message(
+        picture = rich_image(start_picture)
+        if picture:
+            picture += "<br><br>"
+        body = picture + format_start_message(
             start_message, message.from_user, app.me)
     else:
         body = default_start_body(

@@ -179,6 +179,10 @@ def test_clone_start_template_escapes_user_values_and_preserves_owner_html():
         "A &lt; B Last &amp; 987 @name&lt;&amp; "
         '<a href="https://t.me/clone">@clone</a> {unknown}'
     )
+    fallback = _RICH_UI.format_start_message(
+        "{bot_mention}", user, SimpleNamespace(first_name="Beast", last_name="Gohan")
+    )
+    assert fallback == "Beast Gohan"
 
 
 def _load_main_menu_buttons(support_link="https://example.com", owner_id=123, username="example_bot"):
