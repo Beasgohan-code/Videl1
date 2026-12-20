@@ -55,7 +55,7 @@ _rooms = {}
 _DOWNLOAD_SEMAPHORE = asyncio.Semaphore(2)
 
 __module__ = "Music"
-__help__ = """**Videl Music Studio** — search, queue, and control voice-chat music.
+__help__ = """**Music Studio** — search, queue, and control voice-chat music.
 
 **Playback**
 • `/play query or link` — queue audio
@@ -172,7 +172,7 @@ def _track_card(track, room):
         f"<p>Requested by <b>{requester}</b> · {'🔇 Muted' if room.get('muted') else '🔊 ' + str(room.get('volume', 100)) + '%'}"
         f" · 🔁 {track.get('repeat', 0)} repeat(s)</p>"
     )
-    return _music_screen("Now Playing", body, note="Videl Music Studio")
+    return _music_screen("Now Playing", body, note="Music Studio")
 
 
 def _track(title, url, duration, kind, requester, thumbnail=None):

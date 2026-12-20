@@ -1,8 +1,11 @@
+import html
 import os
 import subprocess
 import sys
 from pyrogram import filters
+from pyrogram.enums import ParseMode
 from Nobara import app
+from Nobara.helper.rich_ui import bot_display_name
 from config import config
 from Nobara.helper.on_start import save_restart_data
 from Nobara.decorator.errors import error
@@ -42,7 +45,10 @@ async def restart_bot():
 @save
 async def restart_command(client, message):
     try:
-        restart_message = await message.reply("**Videl Manager is restarting…**")
+        restart_message = await message.reply_text(
+            f"<b>{html.escape(bot_display_name(app))} is restarting…</b>",
+            parse_mode=ParseMode.HTML,
+        )
         save_restart_data(restart_message.chat.id, restart_message.id)
         os.execvp(sys.executable, [sys.executable, "-m", "Nobara"])
     except Exception as e:

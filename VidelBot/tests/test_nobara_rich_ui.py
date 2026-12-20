@@ -114,7 +114,7 @@ def test_manager_welcome_is_compact_spaced_and_uses_live_details():
     assert "Nobara" not in body and "ExampleBot" not in body
 
 
-def test_user_visible_music_and_version_copy_uses_videl_brand_only():
+def test_user_visible_music_and_version_copy_avoids_upstream_brand():
     music_source = (_WORKER_ROOT / "modules" / "music.py").read_text(encoding="utf-8")
     music_tree = ast.parse(music_source)
     help_assignment = next(
@@ -125,7 +125,8 @@ def test_user_visible_music_and_version_copy_uses_videl_brand_only():
     help_copy = ast.literal_eval(help_assignment.value)
     alive_source = (_WORKER_ROOT / "modules" / "alive.py").read_text(encoding="utf-8")
     assert "Nobara" not in help_copy
-    assert "Videl Music Studio" in help_copy
+    assert "Music Studio" in help_copy
+    assert "Videl" not in help_copy
     assert "Worker build" in alive_source
     assert 'f"🧬 Nobara' not in alive_source
 
@@ -148,6 +149,15 @@ def test_start_handler_skips_fake_spinner_and_keeps_owner_custom_message():
         for node in ast.walk(start)
     )
     assert "start_picture = str(start_settings.get(\"start_pic\")" in source
+    assert 'picture += "<br><br>"' in source
+    assert "small_caps=bool(start_message)" in source
+
+
+def test_restart_notice_uses_the_clone_profile_name():
+    source = (_WORKER_ROOT / "admin" / "git.py").read_text(encoding="utf-8")
+    assert "bot_display_name(app)" in source
+    assert "is restarting" in source
+    assert "Videl Manager is restarting" not in source
 
 
 def test_worker_screens_use_clone_profile_name_with_safe_fallbacks():
