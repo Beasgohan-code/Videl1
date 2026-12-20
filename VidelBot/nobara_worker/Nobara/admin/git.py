@@ -42,7 +42,7 @@ async def restart_bot():
 @save
 async def restart_command(client, message):
     try:
-        restart_message = await message.reply("**ᴏɴɪɪ-ᴄʜᴀɴ Nobara ɪꜱ ʙᴇɪɴɢ ʀᴇꜱᴛᴀʀᴛᴇᴅ !!**")
+        restart_message = await message.reply("**Videl Manager is restarting…**")
         save_restart_data(restart_message.chat.id, restart_message.id)
         os.execvp(sys.executable, [sys.executable, "-m", "Nobara"])
     except Exception as e:

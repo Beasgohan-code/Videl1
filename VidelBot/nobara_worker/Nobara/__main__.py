@@ -197,12 +197,12 @@ def format_uptime(seconds):
     return " ".join(parts[:2])
 
 
-def default_start_body(user_mention, bot_mention, start_picture, uptime, module_count):
+def default_start_body(user_mention, start_picture, uptime, module_count):
     """Build a friendly, useful home screen; owner-customized copy remains untouched."""
     return (
         rich_image(start_picture)
         + f"<p><b>Hey, {user_mention}! 👋</b></p>"
-        + f"<p>I'm {bot_mention}. I help keep your group tidy, welcoming, and fun—without getting in the way.</p>"
+        + "<p>I'm your group's helper for moderation, welcoming new people, and adding a little fun—without getting in the way.</p>"
         + "<blockquote><b>WHAT I CAN HELP WITH</b><br>"
         + "🛡️ Keep spam down and manage members<br>"
         + "👋 Welcome new people automatically<br>"
@@ -238,14 +238,12 @@ async def start_cmd(_, message : Message):
     start_message = str(start_settings.get("start_message") or "").strip()
     start_picture = str(start_settings.get("start_pic") or "").strip() or config.START_IMG_URL
     user_mention = message.from_user.mention(style="html")
-    bot_mention = app.me.mention(style="html")
     if start_message:
         body = rich_image(start_picture) + format_start_message(
             start_message, message.from_user, app.me)
     else:
         body = default_start_body(
             user_mention,
-            bot_mention,
             start_picture,
             format_uptime(time.time() - start_time),
             len(LOADED_MODULES),

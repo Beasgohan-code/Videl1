@@ -1,4 +1,4 @@
-"""Nobara's Aoi-inspired music player, adapted for the clone worker.
+"""Videl's Aoi-inspired music player, adapted for the isolated clone worker.
 
 The player is clone-scoped and uses one explicitly provisioned assistant
 session. It does not bundle Aoi's bot, services, or database wholesale.
@@ -45,7 +45,7 @@ _rooms = {}
 _DOWNLOAD_SEMAPHORE = asyncio.Semaphore(2)
 
 __module__ = "Music"
-__help__ = """**Nobara Music Studio** — search, queue, and control voice-chat music.
+__help__ = """**Videl Music Studio** — search, queue, and control voice-chat music.
 
 **Playback**
 • `/play query or link` — queue audio
@@ -162,7 +162,7 @@ def _track_card(track, room):
         f"<p>Requested by <b>{requester}</b> · {'🔇 Muted' if room.get('muted') else '🔊 ' + str(room.get('volume', 100)) + '%'}"
         f" · 🔁 {track.get('repeat', 0)} repeat(s)</p>"
     )
-    return rich_screen("Now Playing", body, note="Nobara Music Studio")
+    return rich_screen("Now Playing", body, note="Videl Music Studio")
 
 
 def _track(title, url, duration, kind, requester, thumbnail=None):
@@ -875,7 +875,7 @@ async def music_download(_, message: Message):
     status = await message.reply_text("🔎 Searching…")
     folder = None
     try:
-        tracks = await _search_tracks(query, kind, message.from_user.first_name if message.from_user else "Nobara")
+        tracks = await _search_tracks(query, kind, message.from_user.first_name if message.from_user else "Guest")
         if not tracks:
             return await status.edit_text("No matching media found.")
         async with _DOWNLOAD_SEMAPHORE:

@@ -96,7 +96,7 @@ async def callback_query_handler(client: Client, callback_query):
             f"📦 Telethon {telethon_version}\n"
             f"📦 PTB {ptb_version}\n"
             f"📦 Motor {motor_version}\n"
-            f"🧬 Nobara {str(config.UPSTREAM_COMMIT)[:7]}\n"
+            f"🧬 Worker build {str(config.UPSTREAM_COMMIT)[:7]}\n"
             f"🐍 Python {python_version}"
         )
         await callback_query.answer(small_caps(version_info), show_alert=True)

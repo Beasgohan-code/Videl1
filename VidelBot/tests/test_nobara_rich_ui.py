@@ -85,7 +85,6 @@ def test_nobara_welcome_card_has_main_bot_style_status_features_and_fast_uptime(
 
     body = helpers["default_start_body"](
         '<a href="tg://user?id=42">Ari</a>',
-        '<a href="https://t.me/ExampleBot">ExampleBot</a>',
         "https://example.com/welcome.jpg",
         "1d 1h",
         57,
@@ -93,10 +92,27 @@ def test_nobara_welcome_card_has_main_bot_style_status_features_and_fast_uptime(
     assert '<img src="https://example.com/welcome.jpg" />' in body
     assert "Hey, <a href=\"tg://user?id=42\">Ari</a>! 👋" in body
     assert "1d 1h" in body and "57 modules" in body
-    assert "tidy, welcoming, and fun" in body
+    assert "helper for moderation, welcoming new people" in body
     assert "Keep spam down and manage members" in body
     assert "Welcome new people automatically" in body
     assert "Choose <b>Commands</b>" in body and "/help music" in body
+    assert "Nobara" not in body and "ExampleBot" not in body
+
+
+def test_user_visible_music_and_version_copy_uses_videl_brand_only():
+    music_source = (_WORKER_ROOT / "modules" / "music.py").read_text(encoding="utf-8")
+    music_tree = ast.parse(music_source)
+    help_assignment = next(
+        node for node in music_tree.body
+        if isinstance(node, ast.Assign)
+        and any(isinstance(target, ast.Name) and target.id == "__help__" for target in node.targets)
+    )
+    help_copy = ast.literal_eval(help_assignment.value)
+    alive_source = (_WORKER_ROOT / "modules" / "alive.py").read_text(encoding="utf-8")
+    assert "Nobara" not in help_copy
+    assert "Videl Music Studio" in help_copy
+    assert "Worker build" in alive_source
+    assert 'f"🧬 Nobara' not in alive_source
 
 
 def test_start_handler_skips_fake_spinner_and_keeps_owner_custom_message():
@@ -119,14 +135,11 @@ def test_start_handler_skips_fake_spinner_and_keeps_owner_custom_message():
     assert "start_picture = str(start_settings.get(\"start_pic\")" in source
 
 
-def test_bot_display_name_prefers_clone_identity_and_has_fallbacks():
+def test_worker_screens_use_videl_brand_not_the_upstream_project_or_bot_profile():
     assert _RICH_UI.bot_display_name(SimpleNamespace(
-        me=SimpleNamespace(first_name="Summon Character", username="summonbot")
-    )) == "Summon Character"
-    assert _RICH_UI.bot_display_name(SimpleNamespace(
-        me=SimpleNamespace(first_name="", username="summonbot")
-    )) == "summonbot"
-    assert _RICH_UI.bot_display_name(SimpleNamespace(me=None), fallback="My Bot") == "My Bot"
+        me=SimpleNamespace(first_name="Nobara", username="nobarabot")
+    )) == "Videl Manager"
+    assert _RICH_UI.bot_display_name(SimpleNamespace(me=None), fallback="Videl Worker") == "Videl Worker"
 
 
 def test_clone_start_template_escapes_user_values_and_preserves_owner_html():
@@ -136,14 +149,14 @@ def test_clone_start_template_escapes_user_values_and_preserves_owner_html():
     )
     bot = SimpleNamespace(mention=lambda style: '<a href="https://t.me/clone">@clone</a>')
     rendered = _RICH_UI.format_start_message(
-        "<b>Hi {mention}</b> · {first} {last} {id} @{username} {bot_mention} {unknown}",
+        "<b>Nobara says hi {mention}</b> · {first} {last} {id} @{username} {bot_mention} {unknown}",
         user,
         bot,
     )
     assert rendered == (
-        '<b>Hi <a href="tg://user?id=987">A &lt; B</a></b> · '
+        '<b>Videl Manager says hi <a href="tg://user?id=987">A &lt; B</a></b> · '
         "A &lt; B Last &amp; 987 @name&lt;&amp; "
-        '<a href="https://t.me/clone">@clone</a> {unknown}'
+        "Videl Manager {unknown}"
     )
 
 
@@ -435,6 +448,14 @@ def test_rich_screen_has_rich_and_classic_quote_callouts():
     )
 
     assert "<h1>Manager · Help</h1>" in rich_html
+    default_title, _ = _RICH_UI.rich_screen(None, "")
+    assert "<h1>Videl Manager</h1>" in default_title
+    assert "Nobara" not in default_title
+    branded, branded_fallback = _RICH_UI.rich_screen(
+        "Nobara Help", "<p>Nobara is ready.</p>", note="Using Nobara", quote="Nobara tools"
+    )
+    assert "Nobara" not in branded + branded_fallback
+    assert "Videl Manager" in branded
     escaped_rich, _ = _RICH_UI.rich_screen("Manager & Friends", "")
     assert "<h1>Manager &amp; Friends</h1>" in escaped_rich
     assert "✨" not in rich_html and "✨" not in fallback_html

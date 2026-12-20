@@ -146,13 +146,18 @@ def small_caps(text):
     return unicodedata.normalize("NFKC", str(text)).translate(_SMALL_CAPS)
 
 
-def bot_display_name(client, fallback="Bot"):
-    """Return this bot's Telegram display name for branded UI screens."""
-    me = getattr(client, "me", None)
-    return (
-        getattr(me, "first_name", None)
-        or getattr(me, "username", None)
-        or fallback
+def bot_display_name(client=None, fallback="Videl Manager"):
+    """Return the deployment brand, never the upstream project's name."""
+    return str(fallback or "Videl Manager")
+
+
+def _hide_upstream_brand(markup):
+    """Keep internal upstream branding out of user-visible worker screens."""
+    parts = _HTML_PARTS.split(str(markup or ""))
+    return "".join(
+        part if part.startswith("<") and part.endswith(">")
+        else re.sub(r"(?i)\bnobara\b", "Videl Manager", part)
+        for part in parts
     )
 
 
@@ -164,13 +169,14 @@ def format_start_message(template, user, bot):
         "last": html.escape(getattr(user, "last_name", "") or ""),
         "id": str(getattr(user, "id", "")),
         "username": html.escape(getattr(user, "username", "") or ""),
-        "bot_mention": bot.mention(style="html"),
+        "bot_mention": "Videl Manager",
     }
-    return re.sub(
+    rendered = re.sub(
         r"\{([A-Za-z_][A-Za-z0-9_]*)\}",
         lambda match: values.get(match.group(1), match.group(0)),
         str(template or ""),
     )
+    return _hide_upstream_brand(rendered)
 
 
 def premium_emoji_markup(markup):
@@ -843,7 +849,10 @@ def _classic_body(body):
 
 def rich_screen(title, body, *, note=None, quote=None):
     """Compose a concise rich screen and an HTML-only fallback for older clients."""
-    title = str(title or "Nobara")
+    title = _hide_upstream_brand(str(title or "Videl Manager"))
+    body = _hide_upstream_brand(body or "")
+    note = _hide_upstream_brand(note) if note else note
+    quote = _hide_upstream_brand(quote) if quote else quote
     rich_parts = [rg.rich_heading(html.escape(title, quote=False), level=1)]
     classic_parts = [f"<b>{html.escape(title)}</b>"]
     if note:
