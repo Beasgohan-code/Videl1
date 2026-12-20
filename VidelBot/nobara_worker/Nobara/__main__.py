@@ -201,18 +201,21 @@ def format_uptime(seconds):
     return " ".join(parts[:2])
 
 
-def default_start_body(user_mention, start_picture, uptime, module_count):
-    """Build a friendly, useful home screen; owner-customized copy remains untouched."""
+def default_start_body(user_mention, bot_mention, start_picture, uptime, module_count):
+    """Build a compact, readable default welcome; owner-customized copy remains untouched."""
+    picture = rich_image(start_picture)
+    if picture:
+        picture += "<br><br>"
     return (
-        rich_image(start_picture)
-        + f"<p><b>Hey, {user_mention}! 👋</b></p>"
-        + "<p>I'm your group's helper for moderation, welcoming new people, and adding a little fun—without getting in the way.</p>"
-        + "<blockquote><b>WHAT I CAN HELP WITH</b><br>"
-        + "🛡️ Keep spam down and manage members<br>"
-        + "👋 Welcome new people automatically<br>"
-        + "🎵 Find music, media, games, and more</blockquote>"
-        + f"<p><b>{int(module_count)} modules</b> ready · online for <code>{html.escape(uptime)}</code></p>"
-        + "<p>Choose <b>Commands</b> to explore, or try <code>/help music</code> to jump straight in.</p>"
+        picture
+        + f"<b>Welcome, {user_mention}</b><br>"
+        + f"{bot_mention} is ready to help manage your group.<br><br>"
+        + f"<b>Online</b> · <code>{html.escape(uptime)}</code> · {int(module_count)} tools ready<br><br>"
+        + "<b>Quick start</b><br>"
+        + "• Moderation and spam control<br>"
+        + "• Member welcomes and group tools<br>"
+        + "• Music, media, and more<br><br>"
+        + "Use the Commands button below to browse."
     )
 
 
@@ -242,24 +245,26 @@ async def start_cmd(_, message : Message):
     start_message = str(start_settings.get("start_message") or "").strip()
     start_picture = str(start_settings.get("start_pic") or "").strip() or config.START_IMG_URL
     user_mention = message.from_user.mention(style="html")
+    bot_mention = app.me.mention(style="html")
     if start_message:
         body = rich_image(start_picture) + format_start_message(
             start_message, message.from_user, app.me)
     else:
         body = default_start_body(
             user_mention,
+            bot_mention,
             start_picture,
             format_uptime(time.time() - start_time),
             len(LOADED_MODULES),
         )
+    bot_name = bot_display_name(app)
     rich_html, fallback_html = rich_screen(
-        f"{bot_display_name(app)} · Home", body,
-        note="Your group toolkit is ready.",
-        quote="Tap Commands to explore, or send /help to find a tool.",
+        f"{bot_name} · Home", body, footer=f"{bot_name} · /help",
     )
     await reply_rich(
         message, rich_html, fallback_html,
         reply_markup=get_main_menu_buttons(),
+        small_caps=bool(start_message),
     )
 
 
@@ -275,6 +280,7 @@ def module_library_screen(prefixes):
         f"{bot_display_name(app)} · Commands", body,
         note=f"{module_count} guides · choose a tool to get started.",
         quote="Need a shortcut? Send /help followed by a word, like /help music.",
+        footer=f"{bot_display_name(app)} · /help",
     )
 
 
@@ -299,6 +305,7 @@ def module_search_screen(query, results):
         f"{bot_display_name(app)} · Search", body,
         note="Search modules by name or by what you want to do.",
         quote="Try /help followed by a task, for example /help welcome.",
+        footer=f"{bot_display_name(app)} · /help",
     )
 
 
@@ -335,6 +342,7 @@ async def about_callback(_, clb: CallbackQuery):
     rich_html, fallback_html = rich_screen(
         f"{bot_display_name(app)} · About", body,
         quote="Thanks for using this bot.",
+        footer=f"{bot_display_name(app)} · /help",
     )
     await edit_rich(
         clb.message, rich_html, fallback_html,
@@ -367,6 +375,7 @@ async def show_module_search_help(client, query: CallbackQuery):
         f"{bot_display_name(app)} · Command search", body,
         note=f"{len(LOADED_MODULES)} tools available.",
         quote="Use /help welcome text for a focused search.",
+        footer=f"{bot_display_name(app)} · /help",
     )
     await edit_rich(
         query.message, rich_html, fallback_html,
@@ -395,6 +404,7 @@ async def handle_help_callback(client, query: CallbackQuery):
     rich_html, fallback_html = rich_screen(
         f"{bot_display_name(app)} · {module_name}", body,
         quote="Use Back to return to the command list.",
+        footer=f"{bot_display_name(app)} · /help",
     )
     await edit_rich(
         query.message, rich_html, fallback_html,
@@ -443,6 +453,7 @@ async def handle_home_callback(client, query: CallbackQuery):
         f"{bot_display_name(app)} · Home", body,
         note="Group tools, all in one place.",
         quote="Tap Commands to browse the command list.",
+        footer=f"{bot_display_name(app)} · /help",
     )
     await edit_rich(
         query.message, rich_html, fallback_html,
@@ -469,6 +480,7 @@ async def start_command(client, message: Message):
     rich_html, fallback_html = rich_screen(
         f"{bot_display_name(app)} · Group help", body,
         quote="Use the button to browse commands.",
+        footer=f"{bot_display_name(app)} · /help",
     )
     button = InlineKeyboardMarkup([[
         help_button(

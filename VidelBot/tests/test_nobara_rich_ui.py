@@ -2,6 +2,7 @@ import ast
 import asyncio
 import html
 import importlib.util
+import re
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -91,24 +92,25 @@ def test_telegram_button_url_validator_rejects_malformed_configured_links():
         assert not valid(value), value
 
 
-def test_nobara_welcome_card_has_main_bot_style_status_features_and_fast_uptime():
+def test_manager_welcome_is_compact_spaced_and_uses_live_details():
     helpers = _load_start_copy_helpers()
     assert helpers["format_uptime"](90061) == "1d 1h"
     assert helpers["format_uptime"](-2) == "0s"
 
     body = helpers["default_start_body"](
         '<a href="tg://user?id=42">Ari</a>',
+        '<a href="tg://user?id=99">Videl</a>',
         "https://example.com/welcome.jpg",
-        "1d 1h",
+        "1d 1h&<",
         57,
     )
-    assert '<img src="https://example.com/welcome.jpg" />' in body
-    assert "Hey, <a href=\"tg://user?id=42\">Ari</a>! 👋" in body
-    assert "1d 1h" in body and "57 modules" in body
-    assert "helper for moderation, welcoming new people" in body
-    assert "Keep spam down and manage members" in body
-    assert "Welcome new people automatically" in body
-    assert "Choose <b>Commands</b>" in body and "/help music" in body
+    assert '<img src="https://example.com/welcome.jpg" /><br><br>' in body
+    assert "<b>Welcome, <a href=\"tg://user?id=42\">Ari</a></b><br>" in body
+    assert "<a href=\"tg://user?id=99\">Videl</a> is ready to help manage your group." in body
+    assert "<b>Online</b> · <code>1d 1h&amp;&lt;</code> · 57 tools ready" in body
+    assert "• Moderation and spam control<br>" in body
+    assert "• Member welcomes and group tools<br>" in body
+    assert "Use the Commands button below to browse." in body
     assert "Nobara" not in body and "ExampleBot" not in body
 
 
@@ -148,10 +150,16 @@ def test_start_handler_skips_fake_spinner_and_keeps_owner_custom_message():
     assert "start_picture = str(start_settings.get(\"start_pic\")" in source
 
 
-def test_worker_screens_use_videl_brand_not_the_upstream_project_or_bot_profile():
+def test_worker_screens_use_clone_profile_name_with_safe_fallbacks():
     assert _RICH_UI.bot_display_name(SimpleNamespace(
-        me=SimpleNamespace(first_name="Nobara", username="nobarabot")
-    )) == "Videl Manager"
+        me=SimpleNamespace(first_name="BEAST.GOHAN 𖤍", username="beastgohanbot")
+    )) == "BEAST.GOHAN 𖤍"
+    assert _RICH_UI.bot_display_name(SimpleNamespace(
+        me=SimpleNamespace(first_name="Beast", last_name="Gohan 𖤍", username="beastgohanbot")
+    )) == "Beast Gohan 𖤍"
+    assert _RICH_UI.bot_display_name(SimpleNamespace(
+        me=SimpleNamespace(first_name="", username="beastgohanbot")
+    )) == "beastgohanbot"
     assert _RICH_UI.bot_display_name(SimpleNamespace(me=None), fallback="Videl Worker") == "Videl Worker"
 
 
@@ -169,7 +177,7 @@ def test_clone_start_template_escapes_user_values_and_preserves_owner_html():
     assert rendered == (
         '<b>Videl Manager says hi <a href="tg://user?id=987">A &lt; B</a></b> · '
         "A &lt; B Last &amp; 987 @name&lt;&amp; "
-        "Videl Manager {unknown}"
+        '<a href="https://t.me/clone">@clone</a> {unknown}'
     )
 
 
@@ -187,6 +195,9 @@ def _load_main_menu_buttons(support_link="https://example.com", owner_id=123, us
     namespace = {
         "InlineKeyboardMarkup": InlineKeyboardMarkup,
         "colored_button": _RICH_UI.colored_button,
+        "is_valid_button_url": _RICH_UI.is_valid_button_url,
+        "re": re,
+        "log": SimpleNamespace(warning=lambda *_args, **_kwargs: None),
         "config": SimpleNamespace(SUPPORT_CHAT_LINK=support_link, OWNER_ID=owner_id),
         "app": SimpleNamespace(me=SimpleNamespace(username=username)),
     }
@@ -205,8 +216,15 @@ def test_help_and_main_menu_button_labels_are_all_small_caps():
                 assert button.text == _RICH_UI.small_caps(button.text)
 
 
+def test_main_menu_omits_malformed_support_urls_and_invalid_usernames():
+    buttons = _load_main_menu_buttons(support_link="javascript:alert(1)", owner_id=0, username="bad username")()
+    labels = [button.text for row in buttons.inline_keyboard for button in row]
+    assert not any("sᴜᴘᴘᴏʀᴛ" in label for label in labels)
+    assert not any("ᴀᴅᴅ ᴍᴇ" in label for label in labels)
+
+
 def test_main_menu_hides_unconfigured_support_and_owner_links():
-    buttons = _load_main_menu_buttons(support_link="https://t.me/", owner_id=0, username="bot")()
+    buttons = _load_main_menu_buttons(support_link="https://t.me/", owner_id=0, username="examplebot")()
     labels = [button.text for row in buttons.inline_keyboard for button in row]
 
     assert "ᴀᴅᴅ ᴍᴇ ᴛᴏ ʏᴏᴜʀ ɢʀᴏᴜᴘ" in labels
@@ -361,7 +379,9 @@ def test_main_menu_uses_commands_and_removes_explore_and_find_buttons():
     assert 'colored_button("ℹ️ About", callback_data="about"' in source
     assert 'colored_button("✨ Explore tools"' not in source
     assert 'colored_button("🔎 Find a tool"' not in source
-    assert 'f"{bot_display_name(app)} · Home"' in source
+    assert "bot_name = bot_display_name(app)" in source
+    assert 'f"{bot_name} · Home"' in source
+    assert 'footer=f"{bot_name} · /help"' in source
     assert "Tap Commands to browse the command list." in source
     assert "Manager ·" not in source
     assert "your clone" not in source
@@ -471,6 +491,11 @@ def test_rich_screen_has_rich_and_classic_quote_callouts():
     assert "Videl Manager" in branded
     escaped_rich, _ = _RICH_UI.rich_screen("Manager & Friends", "")
     assert "<h1>Manager &amp; Friends</h1>" in escaped_rich
+    clone_screen, clone_fallback = _RICH_UI.rich_screen(
+        "BEAST.GOHAN · Home", "Welcome.", footer="BEAST.GOHAN · /help"
+    )
+    assert "<h1>BEAST.GOHAN · Home</h1>" in clone_screen
+    assert "BEAST.GOHAN · /help" in clone_screen + clone_fallback
     assert "✨" not in rich_html and "✨" not in fallback_html
     assert "<blockquote>Need a hand?</blockquote>" in rich_html
     assert "<blockquote>Browse your tools.</blockquote>" in rich_html
@@ -530,6 +555,31 @@ def test_premium_ui_falls_back_to_unicode_for_bots_that_reject_custom_emoji():
         assert message.calls[-1][1]["reply_markup"].inline_keyboard[0][0].text == "✨ ᴇxᴘʟᴏʀᴇ"
     finally:
         _RICH_UI._UNSUPPORTED_PREMIUM_BOTS.discard(787878)
+
+
+def test_reply_rich_can_preserve_normal_case_for_readability():
+    class Message:
+        _client = SimpleNamespace(me=SimpleNamespace(id=787879))
+
+        def __init__(self):
+            self.calls = []
+
+        async def reply_text(self, *args, **kwargs):
+            self.calls.append((args, kwargs))
+            if kwargs.get("rich_text"):
+                raise RuntimeError("RICH_MESSAGE_INVALID")
+            return args[0]
+
+    message = Message()
+    rich_html, fallback_html = _RICH_UI.rich_screen("Videl Manager · Home", "Welcome, Ari.<br>Ready.")
+    result = asyncio.run(_RICH_UI.reply_rich(
+        message, rich_html, fallback_html, small_caps=False
+    ))
+
+    assert result == fallback_html
+    assert "Videl Manager · Home" in result
+    assert "ᴠɪᴅᴇʟ ᴍᴀɴᴀɢᴇʀ" not in result
+    assert "Welcome, Ari." in result
 
 
 def test_small_caps_markup_styles_labels_and_leaves_prose_and_code_readable():

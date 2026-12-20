@@ -23,10 +23,20 @@ from pyrogram.types import CallbackQuery, InlineKeyboardMarkup, Message
 from youtubesearchpython.__future__ import VideosSearch
 
 from Nobara import app
-from Nobara.helper.rich_ui import colored_button, edit_rich, reply_rich, rich_image, rich_screen
+from Nobara.helper.rich_ui import (
+    bot_display_name, colored_button, edit_rich, reply_rich, rich_image,
+    rich_screen as _rich_screen,
+)
 from config import config
 
 log = logging.getLogger(__name__)
+
+
+def _music_screen(title, body, **kwargs):
+    kwargs.setdefault("footer", f"{bot_display_name(app)} · /help")
+    return _rich_screen(title, body, **kwargs)
+
+
 MAX_QUEUE = 25
 MAX_PLAYLIST = 10
 MAX_TRACK_SECONDS = 60 * 60
@@ -162,7 +172,7 @@ def _track_card(track, room):
         f"<p>Requested by <b>{requester}</b> · {'🔇 Muted' if room.get('muted') else '🔊 ' + str(room.get('volume', 100)) + '%'}"
         f" · 🔁 {track.get('repeat', 0)} repeat(s)</p>"
     )
-    return rich_screen("Now Playing", body, note="Videl Music Studio")
+    return _music_screen("Now Playing", body, note="Videl Music Studio")
 
 
 def _track(title, url, duration, kind, requester, thumbnail=None):
@@ -497,7 +507,7 @@ async def _finish_panel(chat_id, title, text):
     panel = room.get("panel")
     if not panel:
         return False
-    rich_html, fallback_html = rich_screen(title, f"<p>{html.escape(text)}</p>")
+    rich_html, fallback_html = _music_screen(title, f"<p>{html.escape(text)}</p>")
     try:
         async with room["panel_lock"]:
             await edit_rich(panel, rich_html, fallback_html, reply_markup=_menu_controls())
@@ -740,7 +750,7 @@ async def _playlist_screen(message, playlists, title="Your Playlists"):
     else:
         body = "<p>Save tracks from the player card, or create a playlist with <code>/playlist create name</code>.</p>"
         note = "Your personal music library"
-    rich_html, fallback_html = rich_screen(title, body, note=note)
+    rich_html, fallback_html = _music_screen(title, body, note=note)
     return await reply_rich(message, rich_html, fallback_html, reply_markup=_playlist_markup(playlists))
 
 
@@ -854,7 +864,7 @@ async def music_menu(_, message: Message):
         "<p>Playback needs an active group voice chat and a host-provisioned session for this clone. Never send a session string in chat.</p>"
         "<p>Chat downloads work without voice setup.</p>"
     )
-    rich_html, fallback_html = rich_screen("Music Studio", body, note="Search · Listen · Control")
+    rich_html, fallback_html = _music_screen("Music Studio", body, note="Search · Listen · Control")
     await reply_rich(message, rich_html, fallback_html, reply_markup=_menu_controls())
 
 
@@ -921,7 +931,7 @@ def _queue_card(room, page=0):
     if len(queue_items) > page_size:
         parts.append(f"<p>Page {page + 1} of {pages} · {len(queue_items)} queued</p>")
     body = (rich_image(now.get("thumbnail")) if now and now.get("thumbnail") else "") + "".join(parts)
-    rich_html, fallback_html = rich_screen(
+    rich_html, fallback_html = _music_screen(
         "Up Next", body,
         note=f"{len(queue_items)} queued · {('Paused' if room['paused'] else 'Playing') if now else 'Idle'}",
     )
@@ -1098,7 +1108,7 @@ async def music_button(_, query: CallbackQuery):
         if action == "pllist":
             playlists = await _playlist_list(user_id)
             body = "".join(f"<p><b>{html.escape(item['name'])}</b> · {len(item.get('tracks', []))} tracks</p>" for item in playlists)
-            rich_html, fallback_html = rich_screen("Your Playlists", body or "<p>Create a playlist with /playlist create name.</p>")
+            rich_html, fallback_html = _music_screen("Your Playlists", body or "<p>Create a playlist with /playlist create name.</p>")
             await edit_rich(query.message, rich_html, fallback_html, reply_markup=_playlist_markup(playlists))
             return await query.answer("Playlist library")
         if action == "save":
@@ -1113,7 +1123,7 @@ async def music_button(_, query: CallbackQuery):
                 callback_data=f"nobara_music:pladd:{item['_id']}:{current['queue_id']}",
                 style="primary",
             )] for item in playlists]
-            rich_html, fallback_html = rich_screen(
+            rich_html, fallback_html = _music_screen(
                 "Save Track", f"<p><b>{html.escape(current['title'])}</b></p><p>Choose a playlist:</p>"
             )
             await reply_rich(query.message, rich_html, fallback_html, reply_markup=InlineKeyboardMarkup(rows))
@@ -1139,7 +1149,7 @@ async def music_button(_, query: CallbackQuery):
             ) or "<p>This playlist is empty. Use /playlist add name title to add tracks.</p>"
             if len(tracks) > 12:
                 body += f"<p>… and {len(tracks) - 12} more tracks</p>"
-            rich_html, fallback_html = rich_screen(
+            rich_html, fallback_html = _music_screen(
                 f"Playlist · {playlist['name']}", body, note=f"{len(tracks)} / {MAX_PLAYLIST_TRACKS} tracks"
             )
             await edit_rich(query.message, rich_html, fallback_html,
@@ -1163,7 +1173,7 @@ async def music_button(_, query: CallbackQuery):
                 await status.edit_text(f"Could not start that playlist ({type(exc).__name__}).")
             return await query.answer("Playlist queued")
         if action == "pldelete":
-            rich_html, fallback_html = rich_screen(
+            rich_html, fallback_html = _music_screen(
                 "Delete Playlist?", f"<p>Delete <b>{html.escape(playlist['name'])}</b> and its {len(playlist.get('tracks', []))} saved tracks?</p>"
             )
             markup = InlineKeyboardMarkup([[
@@ -1175,7 +1185,7 @@ async def music_button(_, query: CallbackQuery):
         if action == "plcancel":
             tracks = playlist.get("tracks", [])
             body = "".join(f"<p>{index:02} · {html.escape(track.get('title', 'Untitled'))}</p>" for index, track in enumerate(tracks[:12], start=1))
-            rich_html, fallback_html = rich_screen(f"Playlist · {playlist['name']}", body or "<p>Playlist is empty.</p>")
+            rich_html, fallback_html = _music_screen(f"Playlist · {playlist['name']}", body or "<p>Playlist is empty.</p>")
             await edit_rich(query.message, rich_html, fallback_html,
                             reply_markup=_playlist_detail_markup(playlist))
             return await query.answer("Cancelled")
@@ -1183,7 +1193,7 @@ async def music_button(_, query: CallbackQuery):
             await collection.delete_one({"_id": playlist_id, "owner_id": user_id})
             playlists = await _playlist_list(user_id)
             body = "".join(f"<p><b>{html.escape(item['name'])}</b> · {len(item.get('tracks', []))} tracks</p>" for item in playlists)
-            rich_html, fallback_html = rich_screen("Playlist Deleted", body or "<p>Your library is empty.</p>")
+            rich_html, fallback_html = _music_screen("Playlist Deleted", body or "<p>Your library is empty.</p>")
             await edit_rich(query.message, rich_html, fallback_html, reply_markup=_playlist_markup(playlists))
             return await query.answer("Playlist deleted")
 

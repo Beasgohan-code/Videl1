@@ -148,8 +148,18 @@ def small_caps(text):
 
 
 def bot_display_name(client=None, fallback="Videl Manager"):
-    """Return the deployment brand, never the upstream project's name."""
-    return str(fallback or "Videl Manager")
+    """Use this clone's Telegram profile name, with safe fallbacks before bot info loads."""
+    me = getattr(client, "me", None)
+    name = " ".join(
+        str(getattr(me, field, "") or "").strip()
+        for field in ("first_name", "last_name")
+        if str(getattr(me, field, "") or "").strip()
+    )
+    if not name:
+        name = str(getattr(me, "username", "") or "").strip().lstrip("@")
+    if not name:
+        name = str(fallback or "Videl Manager").strip()
+    return name[:64] or "Videl Manager"
 
 
 def _hide_upstream_brand(markup):
@@ -164,13 +174,14 @@ def _hide_upstream_brand(markup):
 
 def format_start_message(template, user, bot):
     """Expand supported owner-authored /start placeholders as safe Telegram HTML."""
+    bot_mention = bot.mention(style="html") if getattr(bot, "mention", None) else "Videl Manager"
     values = {
         "mention": user.mention(style="html"),
         "first": html.escape(getattr(user, "first_name", "") or ""),
         "last": html.escape(getattr(user, "last_name", "") or ""),
         "id": str(getattr(user, "id", "")),
         "username": html.escape(getattr(user, "username", "") or ""),
-        "bot_mention": "Videl Manager",
+        "bot_mention": bot_mention,
     }
     rendered = re.sub(
         r"\{([A-Za-z_][A-Za-z0-9_]*)\}",
@@ -921,12 +932,13 @@ def _classic_body(body):
     return value
 
 
-def rich_screen(title, body, *, note=None, quote=None):
+def rich_screen(title, body, *, note=None, quote=None, footer="Videl Manager · /help"):
     """Compose a concise rich screen and an HTML-only fallback for older clients."""
     title = _hide_upstream_brand(str(title or "Videl Manager"))
     body = _hide_upstream_brand(body or "")
     note = _hide_upstream_brand(note) if note else note
     quote = _hide_upstream_brand(quote) if quote else quote
+    footer = _hide_upstream_brand(str(footer or "Videl Manager · /help"))
     rich_parts = [
         rg.rich_heading(html.escape(title, quote=False), level=1),
         rg.rich_hr(),
@@ -943,15 +955,15 @@ def rich_screen(title, body, *, note=None, quote=None):
         quote_card = f"<blockquote>{html.escape(quote)}</blockquote>"
         rich_parts.append(quote_card)
         classic_parts.append(quote_card)
-    footer = "Videl Manager · /help"
-    rich_parts.append(rg.rich_footer(footer))
-    classic_parts.append(f"<i>{html.escape(footer)}</i>")
+    rich_footer = html.escape(footer, quote=False)
+    rich_parts.append(rg.rich_footer(rich_footer))
+    classic_parts.append(f"<i>{rich_footer}</i>")
     return "\n".join(rich_parts), "\n".join(classic_parts)
 
 
-async def _deliver_screen(message, operation, rich_html, fallback_html, *, reply_markup=None, **kwargs):
-    plain_rich = small_caps_markup(rich_html)
-    plain_fallback = small_caps_markup(fallback_html)
+async def _deliver_screen(message, operation, rich_html, fallback_html, *, reply_markup=None, small_caps=True, **kwargs):
+    plain_rich = small_caps_markup(rich_html) if small_caps else rich_html
+    plain_fallback = small_caps_markup(fallback_html) if small_caps else fallback_html
     bot_id = _message_bot_id(message)
     premium_enabled = bot_id not in _UNSUPPORTED_PREMIUM_BOTS
     rich_content = premium_emoji_markup(plain_rich) if premium_enabled else plain_rich
@@ -969,7 +981,9 @@ async def _deliver_screen(message, operation, rich_html, fallback_html, *, reply
         )
     except Exception as rich_error:
         if premium_used:
-            premium_fallback = small_caps_markup(premium_emoji_markup(plain_fallback))
+            premium_fallback = premium_emoji_markup(plain_fallback)
+            if small_caps:
+                premium_fallback = small_caps_markup(premium_fallback)
             if premium_fallback != plain_fallback:
                 try:
                     return await operation(

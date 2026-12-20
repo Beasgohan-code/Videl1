@@ -63,6 +63,7 @@ async def alive_command(client: Client, message: Message):
         rich_image(config.ALIVE_IMG_URL) + rich_table,
         note="Everything is humming along.",
         quote="Your community tools are ready when you are.",
+        footer=f"{bot_name} · /help",
     )
     fallback_html = (
         f"<b>{html.escape(title)}</b><br>"

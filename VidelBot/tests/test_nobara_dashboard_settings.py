@@ -55,7 +55,7 @@ def test_dashboard_exposes_manager_settings_without_rendering_session_secret():
     assert '"Session stored · encrypted"' in dashboard
     assert '"nobara_music_session_encrypted") else "Not configured"' in dashboard
     assert '"Manager control room"' in dashboard
-    assert 'rich.details("Technical & security details", technical)' in dashboard
+    assert '.details("Technical & security details", technical)' in dashboard
     assert 'styled_button("↗ Open clone"' in dashboard
     assert 'styled_button("📋 Copy @username"' in dashboard
 

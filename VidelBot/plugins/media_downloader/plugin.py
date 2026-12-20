@@ -26,7 +26,7 @@ import zipfile
 from urllib.parse import parse_qs, parse_qsl, urlencode, urlsplit, urlunsplit
 
 import aiohttp
-from pyrogram import Client, filters
+from pyrogram import Client, enums, filters
 from pyrogram.types import CallbackQuery, InlineKeyboardButton as Btn, InlineKeyboardMarkup, Message
 
 import config
@@ -919,11 +919,27 @@ async def _inspect(url: str, uid: int) -> dict:
     }
 
 
+def _is_private_chat(message: Message) -> bool:
+    chat_type = getattr(getattr(message, "chat", None), "type", None)
+    # Pyrogram exposes ChatType as an enum; accept its string value too for
+    # lightweight test doubles and alternate compatible message objects.
+    return getattr(chat_type, "value", chat_type) == enums.ChatType.PRIVATE.value
+
+
+def _preview_failure_message(url: str) -> str:
+    if _host_matches(_domain(url), {"instagram.com"}):
+        return (
+            "Instagram couldn't expose public media for this link. Try a direct link to a public post or Reel. "
+            "Private, login-required, or removed content isn't supported; access restrictions aren't bypassed."
+        )
+    return "❌ Could not inspect that media link. Check that it is public and try again."
+
+
 async def _preview(client, message: Message, url: str):
     uid = message.from_user.id if message.from_user else 0
     if not uid:
         return await message.reply_text("Please open a private chat with me to preview media links.")
-    if getattr(getattr(message, "chat", None), "type", None) != "private":
+    if not _is_private_chat(message):
         return await message.reply_text("For privacy, send media links in my private chat.")
     try:
         status = await message.reply_text("🔎 <i>Checking this public media link…</i>")
@@ -1000,9 +1016,10 @@ async def _preview(client, message: Message, url: str):
         return await status.edit_text("⏱️ Metadata lookup timed out. Try a direct public file link.")
     except Exception as exc:
         log.info("media preview failed (%s)", type(exc).__name__)
+        failure = _preview_failure_message(url)
         if "status" in locals():
-            return await status.edit_text("❌ Could not inspect that media link. Check that it is public and try again.")
-        return await message.reply_text("❌ Could not inspect that media link.")
+            return await status.edit_text(failure)
+        return await message.reply_text(failure)
 
 
 @Client.on_message(filters.private & filters.incoming & filters.text & plugin_filter("media_downloader"))

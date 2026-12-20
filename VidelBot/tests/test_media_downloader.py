@@ -68,6 +68,25 @@ def test_private_telegram_link_parser_returns_channel_and_message_ids():
     assert media._parse_telegram_message_link("https://example.com/c/2194103865/121358") is None
 
 
+def test_media_preview_recognizes_pyrogram_private_chat_enum():
+    private_enum = SimpleNamespace(chat=SimpleNamespace(type=media.enums.ChatType.PRIVATE))
+    private_value = SimpleNamespace(chat=SimpleNamespace(type=media.enums.ChatType.PRIVATE.value))
+    group = SimpleNamespace(chat=SimpleNamespace(type=media.enums.ChatType.GROUP))
+
+    assert media._is_private_chat(private_enum)
+    assert media._is_private_chat(private_value)
+    assert not media._is_private_chat(group)
+    assert not media._is_private_chat(SimpleNamespace(chat=None))
+
+
+def test_instagram_preview_errors_offer_public_link_guidance_without_access_bypass():
+    copy = media._preview_failure_message("https://www.instagram.com/share/JX7as50qC")
+
+    assert "direct link to a public post or Reel" in copy
+    assert "Private, login-required, or removed content isn't supported" in copy
+    assert "access restrictions aren't bypassed" in copy
+
+
 def test_private_telegram_post_requires_membership_and_rejects_protected_media():
     async def run_case(protected=False, member_status="member"):
         source = SimpleNamespace(
