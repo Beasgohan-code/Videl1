@@ -232,6 +232,10 @@ SUPPORT_ENABLED = _bool("SUPPORT_ENABLED", True)  # /support inbox → owners re
 # Encoder: folders & drive
 # ==============================
 DOWNLOAD_DIR = os.environ.get("DOWNLOAD_DIR", "VideoEncoder/utils/extras/downloads/")
+QBITTORRENT_URL = os.environ.get("QBITTORRENT_URL", "").strip().rstrip("/")
+QBITTORRENT_USERNAME = os.environ.get("QBITTORRENT_USERNAME", "").strip()
+QBITTORRENT_PASSWORD = os.environ.get("QBITTORRENT_PASSWORD", "")
+QBITTORRENT_DOWNLOAD_DIR = os.environ.get("QBITTORRENT_DOWNLOAD_DIR", "").strip()
 ENCODE_DIR = os.environ.get("ENCODE_DIR", "VideoEncoder/utils/extras/encodes/")
 DRIVE_DIR = os.environ.get("DRIVE_DIR", "")
 INDEX_URL = os.environ.get("INDEX_URL", "")

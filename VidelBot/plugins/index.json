@@ -18,6 +18,16 @@
       "author": "Videl",
       "description": "Outgoing Telegram dashboard and detail snapshots",
       "commands": []
+    },
+    {
+      "name": "media_downloader",
+      "version": "1.0.0",
+      "author": "Videl",
+      "description": "Metadata-first media downloads using aria2, qBittorrent, Telegram post links, yt-dlp, Streamlink and gallery-dl",
+      "commands": [
+        "download",
+        "media"
+      ]
     }
   ]
 }

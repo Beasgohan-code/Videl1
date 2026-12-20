@@ -36,6 +36,9 @@ psutil==7.2.2
 js2py==0.74
 cloudscraper==1.2.71
 lk21==1.6.0
+gallery-dl==1.32.22             # Public gallery metadata and image extractor
+streamlink==8.6.3               # Public live/video stream quality discovery and capture
+yt-dlp==2026.10.26              # Public video/audio metadata and format extraction
 speedtest-cli==2.1.3
 
 # ── Encoder: Google Drive upload (optional feature) ──

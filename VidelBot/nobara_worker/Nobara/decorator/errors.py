@@ -17,7 +17,7 @@ def error(func):
             # Retry the function after the wait
             return await func(client, update, *args, **kwargs)
         except BadRequest as e:
-            log.error(f"Bad request error: {e}")
+            log.exception("Bad request in clone handler %s.%s", func.__module__, func.__name__)
             await log_error(client, f"Bad request error: {str(e)}", update)
         except Forbidden as e:
             log.error(f"Forbidden error: {e}")

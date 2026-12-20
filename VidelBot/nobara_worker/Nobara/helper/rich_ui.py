@@ -377,6 +377,8 @@ def is_valid_button_url(value):
         return False
     if any(char.isspace() or ord(char) < 32 or ord(char) == 127 for char in value):
         return False
+    if re.search(r"%(?![0-9A-Fa-f]{2})", value) or any(char in value for char in '<>"\\^`{}|'):
+        return False
     try:
         parsed = urlsplit(value)
         host = parsed.hostname
@@ -390,6 +392,45 @@ def is_valid_button_url(value):
     except UnicodeError:
         return False
     return True
+
+
+def _keyboard_without_url_buttons(markup):
+    """Return an inline keyboard without URL buttons, preserving all other actions."""
+    keyboard = getattr(markup, "inline_keyboard", None)
+    if not isinstance(keyboard, (list, tuple)):
+        return markup
+    cleaned = [[button for button in row if getattr(button, "url", None) is None]
+               for row in keyboard]
+    cleaned = [row for row in cleaned if row]
+    return InlineKeyboardMarkup(cleaned) if cleaned else None
+
+
+def _button_url_rejected(error):
+    return "BUTTON_URL_INVALID" in str(error).upper()
+
+
+def sanitize_button_urls(markup):
+    """Drop malformed HTTP(S) URL buttons before they reach Telegram's API."""
+    keyboard = getattr(markup, "inline_keyboard", None)
+    if not isinstance(keyboard, (list, tuple)):
+        return markup
+    cleaned = []
+    removed = 0
+    for row in keyboard:
+        kept = []
+        for button in row:
+            url = getattr(button, "url", None)
+            if url is not None and not is_valid_button_url(url):
+                removed += 1
+                continue
+            kept.append(button)
+        if kept:
+            cleaned.append(kept)
+    if not removed:
+        return markup
+    if removed:
+        _PREMIUM_BUTTON_LOG.warning("Removed %d invalid URL button(s) from an outgoing keyboard", removed)
+    return InlineKeyboardMarkup(cleaned) if cleaned else None
 
 
 def colored_button(text, *, callback_data=None, url=None, user_id=None, style="primary"):
@@ -693,25 +734,30 @@ def install_premium_button_transport():
         @functools.wraps(method)
         async def wrapped(self, *args, __method=method, __method_name=method_name,
                           __position=markup_position, __replace=replace_markup, **kwargs):
+            if __position is not None and len(args) > __position:
+                original_markup = args[__position]
+            else:
+                original_markup = kwargs.get("reply_markup")
+            safe_markup = sanitize_button_urls(original_markup) if original_markup is not None else None
+            base_args, base_kwargs = args, kwargs
+            if safe_markup is not original_markup:
+                base_args, base_kwargs = __replace(args, kwargs, safe_markup)
+
             me = getattr(self, "me", None)
             bot_id = getattr(me, "id", None)
             if (not me or getattr(me, "is_bot", False) is not True
                     or type(bot_id) is not int):
-                return await __method(self, *args, **kwargs)
+                return await __method(self, *base_args, **base_kwargs)
 
             premium_allowed = bot_id not in _UNSUPPORTED_PREMIUM_BOTS
             token = _ACTIVE_PREMIUM_BOT.set(None)
-            call_args, call_kwargs = args, kwargs
+            call_args, call_kwargs = base_args, base_kwargs
             decorated = None
             fallback = None
             generated_rich = False
             try:
-                if __position is not None and len(args) > __position:
-                    original_markup = args[__position]
-                else:
-                    original_markup = kwargs.get("reply_markup")
-                if original_markup is not None and premium_allowed:
-                    decorated = premium_button_markup(original_markup)
+                if safe_markup is not None and premium_allowed:
+                    decorated = premium_button_markup(safe_markup)
                     if _keyboard_has_premium_icons(decorated):
                         fallback = _keyboard_without_premium_icons(decorated)
                         call_args, call_kwargs = __replace(call_args, call_kwargs, decorated)
@@ -746,19 +792,25 @@ def install_premium_button_transport():
                 try:
                     return await __method(self, *call_args, **call_kwargs)
                 except Exception as error:
+                    if safe_markup is not None and _button_url_rejected(error):
+                        no_url_markup = _keyboard_without_url_buttons(safe_markup)
+                        retry_args, retry_kwargs = __replace(base_args, base_kwargs, no_url_markup)
+                        _PREMIUM_BUTTON_LOG.warning(
+                            "Telegram rejected an inline-button URL; retrying without URL buttons")
+                        return await __method(self, *retry_args, **retry_kwargs)
                     active_bot = _ACTIVE_PREMIUM_BOT.get()
                     if active_bot and _custom_emoji_rejected(error):
                         _UNSUPPORTED_PREMIUM_BOTS.add(active_bot)
-                        retry_args, retry_kwargs = args, kwargs
+                        retry_args, retry_kwargs = base_args, base_kwargs
                         if decorated is not None:
-                            retry_args, retry_kwargs = __replace(args, kwargs, fallback)
+                            retry_args, retry_kwargs = __replace(base_args, base_kwargs, fallback)
                         _PREMIUM_BUTTON_LOG.info(
                             "Telegram rejected premium emoji for bot %s; retrying with Unicode", active_bot)
                         return await __method(self, *retry_args, **retry_kwargs)
                     if generated_rich and _rich_message_rejected(error):
                         _PREMIUM_BUTTON_LOG.debug(
                             "Rich message format rejected; retrying with the original command text")
-                        return await __method(self, *args, **kwargs)
+                        return await __method(self, *base_args, **base_kwargs)
                     raise
             finally:
                 _ACTIVE_PREMIUM_BOT.reset(token)

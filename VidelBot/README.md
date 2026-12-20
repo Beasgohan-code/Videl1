@@ -97,6 +97,20 @@ Switches also live in Videl → 🤖 My Bots → your bot → **✨ Extras**.
 
 Clones get their own command menus: a short one for users and the full admin menu for the owner + admins.
 
+## 📥 Media Downloader plugin
+
+The main bot's `media_downloader` plugin auto-detects links shared in private chat; `/download <link>` starts the same metadata-first flow and `/media` is an alias. It offers direct HTTP downloads (aria2 acceleration when installed), yt-dlp public formats, Streamlink streams, gallery-dl galleries, accessible Telegram post links, and optional qBittorrent magnets. Users choose a quality/file and size cap before media payloads download. Manager clones also expose `/ytdl <link>` with a metadata-first quality/size picker, bounded public yt-dlp downloads, and no browser cookies or local yt-dlp config; age-restricted media is refused in clones. Encoder `/leech <link>` handles public direct files, supported Mega single-file links, and public Google Drive links with SSRF-guarded redirects, size limits, cancellation, and aria2 acceleration when safely available.
+
+For torrents, run a **separate qBittorrent 5.1.4+ Web UI/API** on a private network and set:
+
+| Variable | Purpose |
+|---|---|
+| `QBITTORRENT_URL` | Base URL of the qBittorrent Web UI/API, e.g. `http://qbittorrent:8080` on a private Docker network |
+| `QBITTORRENT_USERNAME`, `QBITTORRENT_PASSWORD` | qBittorrent Web UI credentials (keep private; never post them in chat) |
+| `QBITTORRENT_DOWNLOAD_DIR` | Absolute path shared by both containers so Videl can upload the selected completed file |
+
+The plugin adds magnets only after a rights acknowledgement, stops at metadata, lets the user select a file, and removes the qBittorrent task after transfer (no seeding). Do not expose an unauthenticated Web UI or send its credentials over a public plain-HTTP connection. Telegram private-post links work only when Videl can read the post and verifies the requester is a channel member; protected-content posts are refused. Login-only, paywalled, DRM-protected, or otherwise inaccessible material is not bypassed.
+
 ## 🚀 Deploy
 
 ### 1 · Collect the variables

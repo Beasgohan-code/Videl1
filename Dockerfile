@@ -23,7 +23,7 @@ ENV DEBIAN_FRONTEND=noninteractive \
 # ffmpeg/mediainfo → encoder, auto-rename, mediainfo · mkvtoolnix/fontconfig → hardsub
 # git → /update · 7z/unrar → archive extract · tini → proper PID 1 (clean SIGTERM)
 RUN apt-get update && apt-get install -y --no-install-recommends \
-        ffmpeg mediainfo mkvtoolnix fontconfig git wget ca-certificates tzdata tini \
+        ffmpeg mediainfo mkvtoolnix fontconfig git wget ca-certificates tzdata tini aria2 \
         gcc python3-dev \
         p7zip-full unzip unrar-free \
     && rm -rf /var/lib/apt/lists/*
