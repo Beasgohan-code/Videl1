@@ -18,6 +18,7 @@ class config:
     API_HASH = os.environ.get("NOBARA_API_HASH", "")
     BOT_TOKEN = os.environ.get("NOBARA_BOT_TOKEN", "")
     MUSIC_SESSION = os.environ.get("NOBARA_MUSIC_SESSION", "").strip()
+    SUPPORT_CHAT_LINK = os.environ.get("NOBARA_SUPPORT_CHAT_LINK", "").strip()
     BOT_NAME = os.environ.get("NOBARA_BOT_NAME", "NobaraClone")
     BOT_USERNAME = os.environ.get("NOBARA_BOT_USERNAME", "")
     BOT_ID = _int("NOBARA_BOT_ID")
@@ -25,12 +26,12 @@ class config:
     MAX_MESSAGE_CACHE_SIZE = 100
     MAX_CONCURRENT_TRANSMISSIONS = 4
 
-    BOT_VERSION = "Clone"
+    BOT_VERSION = "Videl Manager"
+    UPSTREAM_COMMIT = "e711418700d34ef7ea651b483f9f76ac5345853c"
     OWNER_ID = _int("NOBARA_OWNER_ID")
     OWNER_USERNAME = ""
     SUPPORT_CHAT = 0
     SUPPORT_CHAT_USERNAME = ""
-    SUPPORT_CHAT_LINK = "https://t.me/"
     LOG_CHANNEL = _int("NOBARA_LOG_CHANNEL")
     ERROR_LOG_CHANNEL = _int("NOBARA_LOG_CHANNEL")
     DOWNLOAD_LOCATION = "downloads"

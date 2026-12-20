@@ -1,5 +1,6 @@
 import ast
 import asyncio
+import html
 import importlib.util
 from pathlib import Path
 from types import SimpleNamespace
@@ -26,6 +27,24 @@ def _load_pagination_function(module_names):
         node for node in tree.body
         if isinstance(node, ast.FunctionDef) and node.name == "module_button_label"
     )
+    help_button_function = next(
+        node for node in tree.body
+        if isinstance(node, ast.FunctionDef) and node.name == "help_button"
+    )
+    module_icon_function = next(
+        node for node in tree.body
+        if isinstance(node, ast.FunctionDef) and node.name == "module_button_icon"
+    )
+    icon_rules = next(
+        node for node in tree.body
+        if isinstance(node, ast.Assign)
+        and any(isinstance(target, ast.Name) and target.id == "_HELP_MODULE_ICON_RULES" for target in node.targets)
+    )
+    default_icons = next(
+        node for node in tree.body
+        if isinstance(node, ast.Assign)
+        and any(isinstance(target, ast.Name) and target.id == "_HELP_DEFAULT_ICONS" for target in node.targets)
+    )
     label_map = next(
         node for node in tree.body
         if isinstance(node, ast.Assign)
@@ -34,12 +53,69 @@ def _load_pagination_function(module_names):
     namespace = {
         "LOADED_MODULES": {name: "" for name in module_names},
         "_MODULE_BUTTON_LABELS": ast.literal_eval(label_map.value),
+        "_HELP_MODULE_ICON_RULES": ast.literal_eval(icon_rules.value),
+        "_HELP_DEFAULT_ICONS": ast.literal_eval(default_icons.value),
         "InlineKeyboardMarkup": InlineKeyboardMarkup,
         "colored_button": _RICH_UI.colored_button,
     }
-    isolated = ast.Module(body=[label_function, function], type_ignores=[])
+    isolated = ast.Module(
+        body=[label_function, icon_rules, default_icons, module_icon_function, help_button_function, function],
+        type_ignores=[],
+    )
     exec(compile(isolated, "Manager pagination test", "exec"), namespace)
     return namespace["get_paginated_buttons"]
+
+
+def _load_start_copy_helpers():
+    source = (_WORKER_ROOT / "__main__.py").read_text(encoding="utf-8")
+    tree = ast.parse(source)
+    helpers = [
+        node for node in tree.body
+        if isinstance(node, ast.FunctionDef) and node.name in {"format_uptime", "default_start_body"}
+    ]
+    namespace = {"html": html, "rich_image": lambda url: f"<img src=\"{url}\" />" if url else ""}
+    exec(compile(ast.Module(body=helpers, type_ignores=[]), "Manager start copy tests", "exec"), namespace)
+    return namespace
+
+
+def test_nobara_welcome_card_has_main_bot_style_status_features_and_fast_uptime():
+    helpers = _load_start_copy_helpers()
+    assert helpers["format_uptime"](90061) == "1d 1h"
+    assert helpers["format_uptime"](-2) == "0s"
+
+    body = helpers["default_start_body"](
+        '<a href="tg://user?id=42">Ari</a>',
+        '<a href="https://t.me/ExampleBot">ExampleBot</a>',
+        "https://example.com/welcome.jpg",
+        "1d 1h",
+        57,
+    )
+    assert '<img src="https://example.com/welcome.jpg" />' in body
+    assert "Welcome, <a href=\"tg://user?id=42\">Ari</a>" in body
+    assert "Online" in body and "1d 1h" in body and "57 ready" in body
+    assert "Moderate chats and curb spam" in body
+    assert "Welcome members and automate everyday tasks" in body
+    assert "Tap <b>Commands</b>" in body and "/help" in body
+
+
+def test_start_handler_skips_fake_spinner_and_keeps_owner_custom_message():
+    source = (_WORKER_ROOT / "__main__.py").read_text(encoding="utf-8")
+    tree = ast.parse(source)
+    start = next(
+        node for node in tree.body
+        if isinstance(node, ast.AsyncFunctionDef) and node.name == "start_cmd"
+    )
+    assert not any(
+        isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr == "sleep"
+        for node in ast.walk(start)
+    )
+    assert any(
+        isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Name)
+        and node.func.id == "format_start_message"
+        for node in ast.walk(start)
+    )
+    assert "start_picture = str(start_settings.get(\"start_pic\")" in source
 
 
 def test_bot_display_name_prefers_clone_identity_and_has_fallbacks():
@@ -70,20 +146,24 @@ def test_clone_start_template_escapes_user_values_and_preserves_owner_html():
     )
 
 
-def _load_main_menu_buttons():
+def _load_main_menu_buttons(support_link="https://example.com", owner_id=123, username="example_bot"):
     source = (_WORKER_ROOT / "__main__.py").read_text(encoding="utf-8")
     tree = ast.parse(source)
     function = next(
         node for node in tree.body
         if isinstance(node, ast.FunctionDef) and node.name == "get_main_menu_buttons"
     )
+    help_button_function = next(
+        node for node in tree.body
+        if isinstance(node, ast.FunctionDef) and node.name == "help_button"
+    )
     namespace = {
         "InlineKeyboardMarkup": InlineKeyboardMarkup,
         "colored_button": _RICH_UI.colored_button,
-        "config": SimpleNamespace(SUPPORT_CHAT_LINK="https://example.com", OWNER_ID=123),
-        "app": SimpleNamespace(me=SimpleNamespace(username="example_bot")),
+        "config": SimpleNamespace(SUPPORT_CHAT_LINK=support_link, OWNER_ID=owner_id),
+        "app": SimpleNamespace(me=SimpleNamespace(username=username)),
     }
-    exec(compile(ast.Module(body=[function], type_ignores=[]), "Manager main menu test", "exec"), namespace)
+    exec(compile(ast.Module(body=[help_button_function, function], type_ignores=[]), "Manager main menu test", "exec"), namespace)
     return namespace["get_main_menu_buttons"]
 
 
@@ -96,6 +176,16 @@ def test_help_and_main_menu_button_labels_are_all_small_caps():
         for row in keyboard.inline_keyboard:
             for button in row:
                 assert button.text == _RICH_UI.small_caps(button.text)
+
+
+def test_main_menu_hides_unconfigured_support_and_owner_links():
+    buttons = _load_main_menu_buttons(support_link="https://t.me/", owner_id=0, username="bot")()
+    labels = [button.text for row in buttons.inline_keyboard for button in row]
+
+    assert "ᴀᴅᴅ ᴍᴇ ᴛᴏ ʏᴏᴜʀ ɢʀᴏᴜᴘ" in labels
+    assert "ᴄᴏᴍᴍᴀɴᴅꜱ" in labels
+    assert not any("sᴜᴘᴘᴏʀᴛ" in label for label in labels)
+    assert not any("ᴏᴡɴᴇʀ" in label for label in labels)
 
 
 def test_clone_worker_buttons_use_small_caps_and_explicit_colors():
@@ -161,8 +251,12 @@ def test_buttons_use_custom_emoji_icons_with_unicode_fallback():
     assert fallback.inline_keyboard[0][0].icon_custom_emoji_id is None
     assert fallback.inline_keyboard[0][0].text == "✨ ᴇxᴘʟᴏʀᴇ"
 
+    info = _RICH_UI.colored_button("ℹ️ About", callback_data="about")
+    assert info.icon_custom_emoji_id == _RICH_UI._PREMIUM_EMOJI_IDS["ℹ"]
+    assert info.text == "ᴀʙᴏᴜᴛ"
 
-def test_start_handler_keeps_the_welcome_animation_without_cross_bot_cached_media():
+
+def test_start_handler_sends_one_polished_screen_without_fake_animation_or_cached_media():
     source = (_WORKER_ROOT / "__main__.py").read_text(encoding="utf-8")
     tree = ast.parse(source)
     start_handler = next(
@@ -174,22 +268,16 @@ def test_start_handler_keeps_the_welcome_animation_without_cross_bot_cached_medi
         isinstance(node.func, ast.Attribute) and node.func.attr == "reply_cached_media"
         for node in calls
     )
-    assert sum(isinstance(node.func, ast.Attribute) and node.func.attr == "edit_text" for node in calls) == 3
-    assert sum(isinstance(node.func, ast.Attribute) and node.func.attr == "delete" for node in calls) == 1
-    assert sum(
+    assert not any(
+        isinstance(node.func, ast.Attribute) and node.func.attr in {"edit_text", "delete"}
+        for node in calls
+    )
+    assert not any(
         isinstance(node.func, ast.Attribute)
         and isinstance(node.func.value, ast.Name)
         and node.func.value.id == "asyncio"
         and node.func.attr == "sleep"
         for node in calls
-    ) == 4
-    assert all(
-        isinstance(node.args[0], ast.Constant) and node.args[0].value in {0.3, 0.8}
-        for node in calls
-        if isinstance(node.func, ast.Attribute)
-        and isinstance(node.func.value, ast.Name)
-        and node.func.value.id == "asyncio"
-        and node.func.attr == "sleep"
     )
     assert sum(isinstance(node.func, ast.Name) and node.func.id == "reply_rich" for node in calls) == 1
 
@@ -220,7 +308,7 @@ def test_help_callback_navigation_acknowledges_queries_and_handles_stale_buttons
 def test_main_menu_uses_commands_and_removes_explore_and_find_buttons():
     source = (_WORKER_ROOT / "__main__.py").read_text(encoding="utf-8")
 
-    assert 'colored_button("Commands", callback_data="yumeko_help"' in source
+    assert 'help_button("Commands", icon="📄", callback_data="yumeko_help"' in source
     assert 'colored_button("ℹ️ About", callback_data="about"' in source
     assert 'colored_button("✨ Explore tools"' not in source
     assert 'colored_button("🔎 Find a tool"' not in source
@@ -276,6 +364,17 @@ def test_module_pagination_has_colored_search_close_and_correct_global_indexes()
     assert first_page.inline_keyboard[-1][0].callback_data == "search_help"
     assert first_page.inline_keyboard[-1][0].style == ButtonStyle.PRIMARY
     assert first_page.inline_keyboard[-1][1].style == ButtonStyle.DANGER
+    icon_ids = {
+        button.icon_custom_emoji_id
+        for row in first_page.inline_keyboard for button in row
+    }
+    assert len(icon_ids) >= 5
+    assert all(icon_id for icon_id in icon_ids)
+    fallback = _RICH_UI._keyboard_without_premium_icons(first_page)
+    for decorated_row, fallback_row in zip(first_page.inline_keyboard, fallback.inline_keyboard):
+        for decorated, plain in zip(decorated_row, fallback_row):
+            glyph = _RICH_UI._PREMIUM_EMOJI_BY_ID[str(decorated.icon_custom_emoji_id)]
+            assert plain.text.startswith(f"{glyph} ")
     assert last_page.inline_keyboard[0][0].callback_data == "help_15_2"
     assert last_page.inline_keyboard[-2][0].callback_data == "area_1"
     assert last_page.inline_keyboard[-2][0].style == ButtonStyle.DEFAULT

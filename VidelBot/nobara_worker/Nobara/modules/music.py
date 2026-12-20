@@ -60,7 +60,7 @@ __help__ = """**Nobara Music Studio** — search, queue, and control voice-chat 
 • `/shuffle`, `/loop 0-10`, `/seek seconds`, `/volume 1-200`
 • `/auth`, `/unauth`, `/authusers`
 
-Voice playback needs a group voice chat and a clone-specific assistant session configured by the host operator. Chat `/song` and `/video` do not need voice-chat setup. Track and playlist downloads are bounded; playlists add at most 10 tracks."""
+Voice playback needs a group voice chat and a clone-specific assistant session configured by the clone owner in the main-bot dashboard. Chat `/song` and `/video` do not need voice-chat setup. Track and playlist downloads are bounded; playlists add at most 10 tracks."""
 
 
 def _room(chat_id):
@@ -289,6 +289,15 @@ def _download_chat_media(url, kind):
         shutil.rmtree(folder, ignore_errors=True)
         raise ValueError("Chat uploads are limited to 45 MB. Try another result.")
     return folder, path, info
+
+
+def get_voice_status():
+    """Return safe, non-secret health details for the /alive status card."""
+    return {
+        "session_configured": bool(config.MUSIC_SESSION),
+        "assistant_ready": _assistant is not None and _calls is not None,
+        "error": _voice_error,
+    }
 
 
 async def start_music_services():

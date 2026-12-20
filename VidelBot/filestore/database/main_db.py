@@ -118,6 +118,8 @@ class MainDB:
                 "start_message": "",
                 "force_pic": "",
                 "permanent_link": False,
+                "nobara_support_link": "",
+                "nobara_music_session_encrypted": "",
             },
             "shortener": {
                 "enabled": False,

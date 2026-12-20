@@ -89,6 +89,42 @@ def _extract_bot_id(pattern: str, data: str) -> int | None:
     return int(match.group(1)) if match else None
 
 
+def validate_nobara_support_link(value: str) -> str:
+    """Accept a blank/clear value or a public HTTPS link for a Manager clone."""
+    value = str(value or "").strip()
+    if value == "0":
+        return ""
+    if (not value or len(value) > 512 or any(ord(char) < 32 or char.isspace() for char in value)
+            or not value.startswith("https://")):
+        raise ValueError("Send one public HTTPS support link, or 0 to clear it.")
+    from urllib.parse import urlsplit
+    import ipaddress
+    try:
+        parsed = urlsplit(value)
+        _ = parsed.port
+        host = (parsed.hostname or "").rstrip(".").lower()
+        try:
+            ip = ipaddress.ip_address(host)
+        except ValueError:
+            ip = None
+    except ValueError:
+        raise ValueError("That support URL is invalid. Use a public HTTPS link.") from None
+    if (parsed.scheme != "https" or not host or parsed.username or parsed.password
+            or host == "localhost" or host.endswith((".localhost", ".local", ".internal"))
+            or (ip is not None and not ip.is_global)):
+        raise ValueError("That support URL is invalid. Use a public HTTPS link.")
+    return value
+
+
+def valid_nobara_session_string(value: str) -> bool:
+    """Perform basic format/size checks before a private Pyrogram session is encrypted."""
+    return (
+        isinstance(value, str)
+        and 40 <= len(value) <= 4096
+        and re.fullmatch(r"[A-Za-z0-9_+/=-]+", value) is not None
+    )
+
+
 # =============================================================================
 # SET LOG CHANNEL
 # =============================================================================
@@ -917,6 +953,80 @@ async def startcfg_callback(client: Client, query: CallbackQuery):
     await rich.edit(query.message, doc, reply_markup=markup)
     await query.answer()
 
+
+async def _verify_nobara_settings_query(query, bot_id):
+    bot = await _verify_start_ownership(query, bot_id)
+    if bot and bot.get("clone_profile") != "nobara":
+        await query.answer("This setting is only available for Manager clones.", show_alert=True)
+        return None
+    return bot
+
+
+@Client.on_callback_query(filters.regex(r"^nobara_settings_cancel_(\d+)$"))
+async def nobara_settings_cancel_callback(client: Client, query: CallbackQuery):
+    bot_id = _extract_bot_id(r"^nobara_settings_cancel_(\d+)$", query.data)
+    bot = await _verify_nobara_settings_query(query, bot_id)
+    if not bot:
+        return
+    _get_state().pop(query.from_user.id, None)
+    from filestore.main_bot.plugins.my_bots import dashboard_callback
+    await dashboard_callback(client, query)
+
+
+@Client.on_callback_query(filters.regex(r"^nobara_music_session_(\d+)$"))
+async def nobara_music_session_callback(client: Client, query: CallbackQuery):
+    bot_id = _extract_bot_id(r"^nobara_music_session_(\d+)$", query.data)
+    bot = await _verify_nobara_settings_query(query, bot_id)
+    if not bot:
+        return
+    from filestore.utils.security import is_encryption_enabled
+    if not is_encryption_enabled():
+        return await query.answer(
+            "Session storage is disabled until the operator configures ENCRYPTION_KEY.", show_alert=True
+        )
+    settings = bot.get("settings") if isinstance(bot.get("settings"), dict) else {}
+    configured = bool(settings.get("nobara_music_session_encrypted"))
+    _get_state()[query.from_user.id] = {
+        "step": "settings", "action": "nobara_music_session", "data": {"bot_id": bot_id}
+    }
+    from core import rich
+    from core.ui import styled_button
+    doc = (rich.Doc("🎵", "Music assistant session", "Private, per-clone configuration")
+           .status("success" if configured else "info", "Session string",
+                   "Stored encrypted · never displayed" if configured else "Not configured")
+           .text("Send a <b>Pyrogram StringSession</b> in this private dashboard chat. "
+                 "Use <code>0</code> to clear the owner-configured session.")
+           .h("🔐", "Security")
+           .text("The value is encrypted before it is saved and never shown in dashboards; the submitted message is deleted when Telegram allows. "
+                 "Never paste a session string in a group or share it with anyone."))
+    await rich.edit(query.message, doc, reply_markup=InlineKeyboardMarkup([[
+        styled_button("❌ Cancel", style="danger", callback_data=f"nobara_settings_cancel_{bot_id}")]]))
+    await query.answer()
+
+
+@Client.on_callback_query(filters.regex(r"^nobara_support_link_(\d+)$"))
+async def nobara_support_link_callback(client: Client, query: CallbackQuery):
+    bot_id = _extract_bot_id(r"^nobara_support_link_(\d+)$", query.data)
+    bot = await _verify_nobara_settings_query(query, bot_id)
+    if not bot:
+        return
+    settings = bot.get("settings") if isinstance(bot.get("settings"), dict) else {}
+    current = str(settings.get("nobara_support_link") or "").strip()
+    _get_state()[query.from_user.id] = {
+        "step": "settings", "action": "nobara_support_link", "data": {"bot_id": bot_id}
+    }
+    from core import rich
+    from core.ui import styled_button
+    doc = (rich.Doc("🔗", "Support link", "Shown on the clone's home and status screens")
+           .status("success" if current else "info", "Current value", "Configured" if current else "Not configured")
+           .text("Send a public <code>https://</code> link, such as a Telegram support group or community page. "
+                 "Send <code>0</code> to remove it.")
+           .footer("Only safe public HTTPS links are accepted."))
+    await rich.edit(query.message, doc, reply_markup=InlineKeyboardMarkup([[
+        styled_button("❌ Cancel", style="danger", callback_data=f"nobara_settings_cancel_{bot_id}")]]))
+    await query.answer()
+
+
 @Client.on_callback_query(filters.regex(r"^set_startmsg_(\d+)$"))
 async def set_startmsg_callback(client: Client, query: CallbackQuery):
     bot_id = _extract_bot_id(r"^set_startmsg_(\d+)$", query.data)
@@ -1056,12 +1166,33 @@ async def handle_startcfg_input(client: Client, message: Message, state: dict):
     user_id = message.from_user.id
     bot_id = state["data"]["bot_id"]
     action = state["action"]
-    if action in {"set_startmsg", "set_startpic", "set_botphoto", "set_clone_startmsg"}:
+    if (action == "nobara_music_session"
+            and getattr(getattr(message, "chat", None), "type", None) != enums.ChatType.PRIVATE):
+        # The user may have pasted a secret into a group; remove it before any
+        # authorization response to minimize exposure.
+        try:
+            await message.delete()
+        except Exception:
+            pass
+    if action in {"nobara_music_session", "nobara_support_link"}:
+        verified = await _verify_start_message_ownership(message, bot_id)
+    elif action in {"set_startmsg", "set_startpic", "set_botphoto", "set_clone_startmsg"}:
         verified = await _verify_start_message_ownership(message, bot_id)
     else:
         verified = await _verify_message_ownership(message, bot_id)
     if not verified:
         return
+    if action in {"nobara_music_session", "nobara_support_link"}:
+        if (getattr(getattr(message, "chat", None), "type", None) != enums.ChatType.PRIVATE
+                or getattr(message.chat, "id", None) != user_id):
+            # A session string must not be processed from a group, even if the
+            # framework supplied an apparently valid owner state.
+            if action == "nobara_music_session" and message.text:
+                try:
+                    await message.delete()
+                except Exception:
+                    pass
+            return await message.reply("<b>❌ Send this setting in your private dashboard chat.</b>")
 
     if action == "set_clone_startmsg":
         if (getattr(getattr(message, "chat", None), "type", None) != enums.ChatType.PRIVATE
@@ -1130,6 +1261,63 @@ async def handle_startcfg_input(client: Client, message: Message, state: dict):
         doc = rich.Doc("✅", "Start image saved", "The new welcome image is ready")
         await rich.reply(message, doc, reply_markup=InlineKeyboardMarkup([[
             styled_button("🔙 Welcome settings", style="primary", callback_data=f"startcfg_{bot_id}")]]))
+
+    elif action in {"nobara_music_session", "nobara_support_link"}:
+        if verified.get("clone_profile") != "nobara":
+            _get_state().pop(user_id, None)
+            return await message.reply("<b>❌ This setting is only available for Manager clones.</b>")
+        if not message.text:
+            return await message.reply("<b>❌ Please send text, or <code>0</code> to clear the setting.</b>")
+        value = message.text.strip()
+        if action == "nobara_music_session":
+            from core import rich
+            from core.ui import styled_button
+
+            async def session_notice(title, text):
+                doc = rich.Doc("🔐", title, text)
+                return await rich.send(client, message.chat.id, doc, reply_markup=InlineKeyboardMarkup([[
+                    styled_button("🔙 Bot dashboard", style="primary", callback_data=f"dashboard_{bot_id}")]]))
+
+            # Remove sensitive input immediately; never include its value in a reply or log.
+            try:
+                await message.delete()
+            except Exception:
+                pass
+            if value == "0":
+                await main_db.update_setting(bot_id, "nobara_music_session_encrypted", "")
+                confirmation = "Owner-configured session removed. A host-managed fallback may still be active."
+            else:
+                if not valid_nobara_session_string(value):
+                    return await session_notice(
+                        "Invalid session string",
+                        "That does not look like a Pyrogram StringSession. Generate one and try again.",
+                    )
+                from filestore.utils.security import encrypt_token, is_encryption_enabled
+                if not is_encryption_enabled():
+                    return await session_notice(
+                        "Session not saved", "The operator must configure ENCRYPTION_KEY before storing session strings."
+                    )
+                encrypted = encrypt_token(value)
+                if not encrypted.startswith("enc:"):
+                    return await session_notice(
+                        "Session not saved", "Secure encryption is unavailable; your value was not stored."
+                    )
+                await main_db.update_setting(bot_id, "nobara_music_session_encrypted", encrypted)
+                confirmation = "Session saved encrypted. It will be used by this clone's music assistant after restart."
+            _get_state().pop(user_id, None)
+            await session_notice("Music session updated", confirmation)
+        else:
+            try:
+                value = validate_nobara_support_link(value)
+            except ValueError as exc:
+                return await message.reply(f"<b>❌ {html.escape(str(exc))}</b>")
+            await main_db.update_setting(bot_id, "nobara_support_link", value)
+            _get_state().pop(user_id, None)
+            from core import rich
+            from core.ui import styled_button
+            doc = rich.Doc("🔗", "Support link saved", "The clone's start and /alive screens will use the updated link.")
+            await rich.reply(message, doc, reply_markup=InlineKeyboardMarkup([[
+                styled_button("🔙 Bot dashboard", style="primary", callback_data=f"dashboard_{bot_id}")]]))
 
     elif action == "set_custom_caption":
         new_text = message.text.html if message.text else ""

@@ -175,6 +175,7 @@ async def _manager_dashboard(query, bot):
     from filestore.worker_bot.engine import worker_engine
 
     bot_id = bot["_id"]
+    settings = bot.get("settings") if isinstance(bot.get("settings"), dict) else {}
     actual_profile = _observed_profile(worker_engine, bot_id, "nobara")
     running = actual_profile == "nobara"
     status = (
@@ -188,13 +189,18 @@ async def _manager_dashboard(query, bot):
                ("Bot", rich.code("@" + str(bot.get("bot_username", "unknown")))),
                ("Owner", rich.code(bot.get("owner_id"))),
                ("Log channel", rich.code(bot.get("log_channel_id", "Not set"))),
+               ("Support link", "Configured" if settings.get("nobara_support_link") else "Not set"),
+               ("Music session", "Configured · encrypted" if settings.get("nobara_music_session_encrypted") else "Not set"),
                ("Mongo database", rich.code("Isolated per clone")),
            ])
-           .footer("This clone runs as an isolated worker; this panel controls its lifecycle only."))
+           .footer("Set a private music assistant session and support link here; session strings are never shown after saving."))
     keyboard = InlineKeyboardMarkup([
+        [InlineKeyboardButton("🎵 Music session", callback_data=f"nobara_music_session_{bot_id}"),
+         InlineKeyboardButton("🔗 Support link", callback_data=f"nobara_support_link_{bot_id}")],
         [InlineKeyboardButton("📝 Start message", callback_data=f"startcfg_{bot_id}"),
          InlineKeyboardButton("👑 Transfer owner", callback_data=f"xown_{bot_id}")],
         [InlineKeyboardButton("🔴 Stop" if running else "🟢 Start", callback_data=f"toggle_bot_{bot_id}")],
+        [InlineKeyboardButton("♻ Restart / apply settings", callback_data=f"restart_nobara_{bot_id}")],
         [InlineKeyboardButton("🗑 Delete clone", callback_data=f"confirm_delete_{bot_id}")],
         [InlineKeyboardButton("🔙 Back to My Bots", callback_data="my_bots")],
     ])
@@ -406,6 +412,44 @@ async def toggle_bot_callback(client: Client, query: CallbackQuery):
                                     InlineKeyboardMarkup([[InlineKeyboardButton("🔙 Dashboard", callback_data=f"dashboard_{bot_id}")]]))
 
     # Refresh dashboard
+    await dashboard_callback(client, query)
+
+
+@Client.on_callback_query(filters.regex(r"^restart_nobara_(\d+)$"))
+async def restart_nobara_callback(client: Client, query: CallbackQuery):
+    """Restart only the requesting owner's running Nobara clone."""
+    if not _dashboard_identity(query):
+        return await query.answer("❌ Open this control from your private bot dashboard.", show_alert=True)
+    match = re.match(r"^restart_nobara_(\d+)$", query.data)
+    if not match:
+        return await query.answer("❌ Invalid clone.", show_alert=True)
+    bot_id = int(match.group(1))
+    if not 0 < bot_id < 2**63:
+        return await query.answer("❌ Invalid clone.", show_alert=True)
+    if _navigation_blocked(query.from_user.id):
+        return await _busy_notice(query)
+    bot = await main_db.get_bot(bot_id)
+    if (not bot or bot.get("owner_id") != query.from_user.id
+            or bot.get("clone_profile") != "nobara"
+            or bot.get("is_deleted", False) is not False):
+        return await query.answer("❌ Clone not found or access denied.", show_alert=True)
+
+    from filestore.worker_bot.engine import worker_engine
+    if _observed_profile(worker_engine, bot_id, "nobara") != "nobara":
+        return await query.answer("Start the worker first; there is no running process to restart.", show_alert=True)
+    try:
+        await query.answer("♻ Restarting the isolated worker…")
+        await worker_engine.restart_worker(bot_id)
+        await main_db.set_bot_active(bot_id, True)
+        await _clone_log(client, "CloneRestarted", query.from_user, bot)
+    except Exception:
+        log.error("Nobara worker restart failed for clone %s.", bot_id)
+        from core.ui import smart_edit
+        return await smart_edit(
+            query.message,
+            "<b>⚠️ Restart could not be confirmed.</b><br>Check the dashboard before retrying; contact the operator if the worker remains unavailable.",
+            InlineKeyboardMarkup([[InlineKeyboardButton("🔙 Dashboard", callback_data=f"dashboard_{bot_id}")]]),
+        )
     await dashboard_callback(client, query)
 
 

@@ -102,7 +102,7 @@ def _emoji_pattern(glyph):
         if char == "\ufe0f":
             continue
         parts.append(re.escape(char))
-        if ord(char) >= 0x2300 and char != "\u200d":
+        if ord(char) >= 0x2000 and char != "\u200d":
             parts.append(r"\ufe0f?")
     return "".join(parts)
 

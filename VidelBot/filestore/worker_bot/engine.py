@@ -965,6 +965,22 @@ class WorkerEngine:
             if not target.exists() and source.is_file():
                 shutil.copy2(source, target)
         clone_db_name = f"VidelNobaraClone_{bot_id}"
+        worker_settings = bot_doc.get("settings")
+        worker_settings = worker_settings if isinstance(worker_settings, dict) else {}
+        encrypted_music_session = str(worker_settings.get("nobara_music_session_encrypted") or "").strip()
+        music_session = ""
+        if encrypted_music_session:
+            if not encrypted_music_session.startswith("enc:"):
+                raise RuntimeError("Manager music session is not stored encrypted")
+            try:
+                music_session = decrypt_token(encrypted_music_session)
+            except Exception:
+                raise RuntimeError("Manager music session cannot be decrypted; verify ENCRYPTION_KEY") from None
+        else:
+            # Backward-compatible operator secret for existing deployments only.
+            music_session_key = f"NOBARA_MUSIC_SESSION_{bot_id}"
+            music_session = os.environ.get(music_session_key, "").strip()
+        support_link = str(worker_settings.get("nobara_support_link") or "").strip()
         environment = {
             "PATH": os.environ.get("PATH", "/usr/local/bin:/usr/bin:/bin"),
             "HOME": str(workdir),
@@ -989,12 +1005,17 @@ class WorkerEngine:
             "NOBARA_REGISTRY_DATABASE": str(getattr(host_config, "FS_DB_NAME", "")),
             "NOBARA_RUNTIME_ID": str(bot_id),
         }
-        # Music assistant sessions are provisioned per clone. Never forward a
+        # Per-clone private dashboard settings are preferred. Never forward a
         # shared session to every worker or inherit arbitrary host environment.
-        music_session_key = f"NOBARA_MUSIC_SESSION_{bot_id}"
-        music_session = os.environ.get(music_session_key, "").strip()
         if music_session:
             environment["NOBARA_MUSIC_SESSION"] = music_session
+        if support_link:
+            environment["NOBARA_SUPPORT_CHAT_LINK"] = support_link
+        redacted_values = [token, str(host_config.MONGO_URI), str(API_HASH)]
+        if music_session:
+            redacted_values.append(music_session)
+        if support_link:
+            redacted_values.append(support_link)
 
         # Optional operator-managed upstream API credentials are allow-listed;
         # arbitrary host environment variables are never inherited by a clone.
@@ -1016,9 +1037,6 @@ class WorkerEngine:
             (workdir / "supervisor.log").chmod(0o600)
         except OSError:
             pass
-        redacted_values = [token, str(host_config.MONGO_URI), str(API_HASH)]
-        if music_session:
-            redacted_values.append(music_session)
         redacted_values.extend(environment[key] for key in (
             "NOBARA_ARQ_API_KEY", "NOBARA_BRAINSHOP_KEY", "NOBARA_OPENAI_KEY",
             "NOBARA_LYRICS_GENIUS_TOKEN"
@@ -1127,6 +1145,33 @@ class WorkerEngine:
         """Stop a worker; block profile changes when stopping is uncertain."""
         async with self._operation_lock(bot_id):
             return await self._stop_worker_locked(bot_id)
+
+    async def restart_worker(self, bot_id: int):
+        """Atomically restart one running clone from its latest saved registry settings."""
+        bot_doc = None
+        try:
+            async with self._operation_lock(bot_id):
+                bot_doc = await main_db.get_bot(bot_id)
+                if not bot_doc or bot_doc.get("is_deleted"):
+                    raise RuntimeError("Clone record is unavailable")
+                if bot_doc.get("clone_profile", "filestore") not in {"filestore", "nobara"}:
+                    raise RuntimeError("Unsupported clone profile")
+                if self.get_worker(bot_id) is None:
+                    raise RuntimeError("Clone is not running")
+                if not await self._stop_worker_locked(bot_id):
+                    raise RuntimeError("Previous clone stop could not be confirmed")
+                # Re-read after shutdown so settings changed during the stop are
+                # applied, while rejecting deletion/profile changes mid-restart.
+                fresh = await main_db.get_bot(bot_id)
+                if (not fresh or fresh.get("is_deleted")
+                        or fresh.get("clone_profile", "filestore") != bot_doc.get("clone_profile", "filestore")):
+                    raise RuntimeError("Clone record changed during restart")
+                bot_doc = fresh
+                await self._start_worker_locked(bot_doc)
+        except Exception as exc:
+            if bot_doc:
+                await self._report_start_failure(bot_doc, exc)
+            raise
 
     async def stop_all_workers(self):
         """Stop all running worker bots."""

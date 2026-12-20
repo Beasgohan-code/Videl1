@@ -30,10 +30,23 @@ async def alive_command(client: Client, message: Message):
     status_message = await message.reply_text(small_caps(f"⏳ Checking {bot_name} status…"))
     ping = round((time.time() - start_ping) * 1000, 2)
 
+    try:
+        from Nobara.modules.music import get_voice_status
+        voice = get_voice_status()
+        if voice["assistant_ready"]:
+            voice_status = "Ready for voice chats"
+        elif not voice["session_configured"]:
+            voice_status = "Session not configured · /song still works"
+        else:
+            voice_status = f"Unavailable ({voice['error'] or 'startup pending'})"
+    except Exception:
+        voice_status = "Status unavailable"
+
     stats = [
         ("Bot", bot_name),
         ("Uptime", uptime_str),
         ("Version", config.BOT_VERSION),
+        ("Music assistant", voice_status),
         ("CPU usage", f"{cpu_usage}%"),
         ("Memory", f"{memory_usage}%"),
         ("Ping", f"{ping} ms"),
@@ -58,13 +71,14 @@ async def alive_command(client: Client, message: Message):
         f"{fallback_table}<br><blockquote>Your community tools are ready when you are.</blockquote>"
     )
 
-    keyboard = InlineKeyboardMarkup([
-        [
-            colored_button("🤝 Support", url=config.SUPPORT_CHAT_LINK, style="primary"),
-            colored_button("⚙️ Versions", callback_data="version_info", style="primary"),
-        ],
-        [colored_button("👤 Owner", user_id=config.OWNER_ID, style="success")],
-    ])
+    contact_row = []
+    if config.SUPPORT_CHAT_LINK:
+        contact_row.append(colored_button("🤝 Support", url=config.SUPPORT_CHAT_LINK, style="primary"))
+    contact_row.append(colored_button("⚙️ Versions", callback_data="version_info", style="primary"))
+    keyboard_rows = [contact_row]
+    if config.OWNER_ID > 0:
+        keyboard_rows.append([colored_button("👤 Owner", user_id=config.OWNER_ID, style="success")])
+    keyboard = InlineKeyboardMarkup(keyboard_rows)
     await edit_rich(status_message, rich_html, fallback_html, reply_markup=keyboard)
 
 
@@ -82,6 +96,7 @@ async def callback_query_handler(client: Client, callback_query):
             f"📦 Telethon {telethon_version}\n"
             f"📦 PTB {ptb_version}\n"
             f"📦 Motor {motor_version}\n"
+            f"🧬 Nobara {str(config.UPSTREAM_COMMIT)[:7]}\n"
             f"🐍 Python {python_version}"
         )
         await callback_query.answer(small_caps(version_info), show_alert=True)

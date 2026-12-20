@@ -48,10 +48,17 @@ This is a focused clone-worker implementation rather than a wholesale copy of
 Aoi's bot, services, or database.
 
 Voice playback requires a group call and one assistant user session per clone.
-Configure the session as a host secret named `NOBARA_MUSIC_SESSION_<bot_id>`;
-the worker supervisor passes only the matching clone's secret into its process
-and redacts it from captured logs. Do not set a single shared assistant session
-for all clones. Chat-based `/song` and `/video` remain available without it.
+Clone owners can set a Pyrogram StringSession and public support link from their
+Manager clone dashboard in the main Videl bot. Session strings are encrypted with
+the host's `ENCRYPTION_KEY`, never shown again in the dashboard, deleted from the
+submission chat when possible, passed only to that clone's worker, and redacted
+from captured logs. Session setup is disabled until encryption is configured.
+Owners can generate a Pyrogram StringSession with `/sgen` (choose the Pyrogram
+user-session option); enter it only in the private main-bot dashboard. An existing operator-managed host secret named
+`NOBARA_MUSIC_SESSION_<bot_id>` remains a fallback when no dashboard session is
+saved; never share one assistant session across clones. The per-clone support link
+is used on the start and `/alive` screens. Chat-based `/song` and `/video` remain
+available without a session.
 PyTgCalls/ntgcalls are installed through `requirements-voice.txt` with transitive
 dependency resolution disabled so the runtime keeps Videl's WzGram Pyrogram API.
 
@@ -59,3 +66,20 @@ The Python Aoi project is the best integration fit because its Pyrogram/PyTgCall
 stack can run inside the existing Python clone worker. The Rust project is
 well-suited to a standalone bot, but would add a second runtime and session
 lifecycle here without improving integration.
+
+## Upstream maintenance and controlled restarts
+
+The vendored upstream source is pinned at `e711418700d34ef7ea651b483f9f76ac5345853c`.
+The upstream `master` ref was checked on 2026-11-02 and still pointed to this
+same commit, so there was no newer upstream source revision to merge at that
+check. Videl-specific isolation, Rich UI, music, and dashboard adaptations are
+kept as local changes rather than allowing a running clone to rewrite shared
+source files.
+
+An owner can use **Restart / apply settings** on their private Manager dashboard
+to atomically stop and relaunch their own running clone against the currently
+deployed worker build and latest saved settings. This is intentionally a
+controlled restart, not a self-updater: arbitrary code download or `git pull`
+from a tenant-facing bot could affect every clone sharing the deployment.
+The `/alive` screen now reports voice-assistant readiness without revealing the
+session, and the version panel shows the pinned upstream revision.
