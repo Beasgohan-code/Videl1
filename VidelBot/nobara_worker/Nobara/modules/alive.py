@@ -6,7 +6,7 @@ from pyrogram.types import InlineKeyboardMarkup, Message
 from config import config
 from Nobara import app, start_time, start_time_str
 from Nobara.helper.rich_ui import (
-    bot_display_name, colored_button, edit_rich, rich_image, rich_screen, small_caps,
+    bot_display_name, colored_button, edit_rich, is_valid_button_url, rich_image, rich_screen, small_caps,
 )
 import richgram as rg
 import pyrogram
@@ -72,7 +72,7 @@ async def alive_command(client: Client, message: Message):
     )
 
     contact_row = []
-    if config.SUPPORT_CHAT_LINK:
+    if config.SUPPORT_CHAT_LINK and is_valid_button_url(config.SUPPORT_CHAT_LINK):
         contact_row.append(colored_button("🤝 Support", url=config.SUPPORT_CHAT_LINK, style="primary"))
     contact_row.append(colored_button("⚙️ Versions", callback_data="version_info", style="primary"))
     keyboard_rows = [contact_row]

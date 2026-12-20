@@ -80,8 +80,9 @@ async def my_bots_callback(client: Client, query: CallbackQuery):
     if not bots:
         from core import rich
         from core.ui import styled_button
-        doc = (rich.Doc("📋", "My bots", "Your clone workspace")
-               .status("empty", "No bots yet", "Create your first clone to get started"))
+        doc = (rich.Doc("🤖", "My bots", "Your clone workspace")
+               .status("empty", "No bots yet", "Create your first clone to get started")
+               .quote(rich.esc("Your bots and settings are managed here. Create a clone to get started.")))
         markup = InlineKeyboardMarkup([
             [styled_button("⚡ Create a bot", style="success", callback_data="create_bot")],
             [styled_button("🔙 Back to menu", style="primary", callback_data="back_menu")],
@@ -126,9 +127,17 @@ async def my_bots_callback(client: Client, query: CallbackQuery):
     note = (f"Clones unused for {limit.days} days switch off automatically; open a clone to reactivate it."
             if limit else "")
     from core import rich
-    doc = (rich.Doc("📋", "My bots", f"{len(bots)} / {max_bots if max_bots < 999 else '∞'} clones")
+    lifecycle = (rich.Doc()
+                 .items([
+                     "🟢 Running · observed in this process",
+                     "💤 Paused · inactive or stopped",
+                     "⚠️ Mode mismatch · Start reconciles the local worker",
+                 ])
+                 .quote(rich.esc(note) if note else "Status is a local runtime observation."))
+    doc = (rich.Doc("🤖", "My bots", f"{len(bots)} / {max_bots if max_bots < 999 else '∞'} clones")
            .status("success" if counts["🟢"] else "info", "Live snapshot", summary)
-           .text("Choose a bot to open its dashboard. ⚠️ means this process has a worker in a different mode than the saved clone profile; Start will reconcile it."))
+           .quote(rich.esc("Choose a clone to open its control room. Use the actions below to create or manage bots."))
+           .details("Status & lifecycle", lifecycle))
     if note:
         doc.footer(note)
     await rich.edit(query.message, doc, InlineKeyboardMarkup(buttons))
@@ -152,17 +161,19 @@ def _dashboard_identity(query):
 
 async def _unsupported_legacy_dashboard(query, bot):
     """Expose retained legacy records without offering an unsafe conversion."""
-    from core.ui import smart_edit
+    from core import rich
+    from core.ui import styled_button
     bot_id = bot["_id"]
     saved_profile = bot.get("clone_profile")
     label = str(saved_profile)[:64] if isinstance(saved_profile, str) else "unknown / malformed"
-    text = ("<b>⚠️ Unsupported legacy clone</b>\n\n"
-            f"<b>Bot ID:</b> <code>{bot_id}</code>\n"
-            f"<b>Saved mode:</b> <code>{html.escape(label)}</code>\n\n"
-            "This version runs File Store and Manager clones only. The historical record and its data were left unchanged; "
-            "this clone will not be started or migrated automatically. Contact the operator for a deliberate recovery.")
-    buttons = [[InlineKeyboardButton("🔙 Back to My Bots", callback_data="my_bots")]]
-    await smart_edit(query.message, text, InlineKeyboardMarkup(buttons))
+    doc = (rich.Doc("⚠️", "Legacy clone not supported", "This record has been kept safe")
+           .kv_table([("Clone ID", rich.code(bot_id)), ("Saved mode", rich.code(label))])
+           .quote(rich.esc(
+               "This deployment runs File Store and Manager clones only. The record and data were left unchanged; "
+               "this clone will not be started or migrated automatically. Contact the operator for a deliberate recovery."
+           )))
+    buttons = [[styled_button("↩ Back to My Bots", style="primary", callback_data="my_bots")]]
+    await rich.edit(query.message, doc, InlineKeyboardMarkup(buttons))
     try:
         await query.answer()
     except Exception:
@@ -171,7 +182,7 @@ async def _unsupported_legacy_dashboard(query, bot):
 
 async def _manager_dashboard(query, bot):
     from core import rich
-    from core.ui import smart_edit
+    from core.ui import styled_button
     from filestore.worker_bot.engine import worker_engine
 
     bot_id = bot["_id"]
@@ -179,31 +190,54 @@ async def _manager_dashboard(query, bot):
     actual_profile = _observed_profile(worker_engine, bot_id, "nobara")
     running = actual_profile == "nobara"
     status = (
-        "🟢 Running · Manager" if running else
-        "⚠️ File Store worker observed; tap Start to reconcile" if actual_profile == "filestore" else
-        "🔴 Stopped"
+        "Running · isolated Manager worker" if running else
+        "Wrong worker mode · Start will reconcile it" if actual_profile == "filestore" else
+        "Stopped"
     )
-    doc = (rich.Doc("🤖", f"@{bot.get('bot_username') or 'clone'}", "Group management · isolated runtime")
-           .status("success" if running else "warning", "Runtime", status)
+    raw_username = bot.get("bot_username")
+    username = raw_username if isinstance(raw_username, str) and re.fullmatch(
+        r"[A-Za-z][A-Za-z0-9_]{4,31}", raw_username, flags=re.ASCII
+    ) else ""
+    clone_url = f"https://t.me/{username}" if username else ""
+    technical = (rich.Doc()
+                 .kv_table([
+                     ("Clone ID", rich.code(bot_id)),
+                     ("Owner ID", rich.code(bot.get("owner_id"))),
+                     ("Log destination", rich.code(bot.get("log_channel_id", "Not set"))),
+                     ("Database scope", "Private to this clone"),
+                 ])
+                 .quote(rich.esc(
+                     "Session values are encrypted at rest and never displayed. Configuration changes take effect on restart."
+                 )))
+    doc = (rich.Doc("🤖", "Manager control room", f"@{username}" if username else "Owner controls · isolated runtime")
+           .status("success" if running else "warning" if actual_profile == "filestore" else "info", "Worker", status)
            .kv_table([
-               ("Bot", rich.code("@" + str(bot.get("bot_username", "unknown")))),
-               ("Owner", rich.code(bot.get("owner_id"))),
-               ("Log channel", rich.code(bot.get("log_channel_id", "Not set"))),
                ("Support link", "Configured" if settings.get("nobara_support_link") else "Not set"),
-               ("Music session", "Configured · encrypted" if settings.get("nobara_music_session_encrypted") else "Not set"),
-               ("Mongo database", rich.code("Isolated per clone")),
+               ("Music assistant", "Session stored · encrypted" if settings.get("nobara_music_session_encrypted") else "Not configured"),
+               ("Runtime data", "Separate process and database"),
            ])
-           .footer("Set a private music assistant session and support link here; session strings are never shown after saving."))
-    keyboard = InlineKeyboardMarkup([
-        [InlineKeyboardButton("🎵 Music session", callback_data=f"nobara_music_session_{bot_id}"),
-         InlineKeyboardButton("🔗 Support link", callback_data=f"nobara_support_link_{bot_id}")],
-        [InlineKeyboardButton("📝 Start message", callback_data=f"startcfg_{bot_id}"),
-         InlineKeyboardButton("👑 Transfer owner", callback_data=f"xown_{bot_id}")],
-        [InlineKeyboardButton("🔴 Stop" if running else "🟢 Start", callback_data=f"toggle_bot_{bot_id}")],
-        [InlineKeyboardButton("♻ Restart / apply settings", callback_data=f"restart_nobara_{bot_id}")],
-        [InlineKeyboardButton("🗑 Delete clone", callback_data=f"confirm_delete_{bot_id}")],
-        [InlineKeyboardButton("🔙 Back to My Bots", callback_data="my_bots")],
+           .quote(rich.esc("Manage this clone without exposing its credentials. Open a settings card below; restart to apply changes."))
+           .details("Technical & security details", technical)
+           .footer("Runtime status is observed locally; it is not an external health check."))
+
+    keyboard_rows = []
+    if clone_url:
+        keyboard_rows.append([
+            styled_button("↗ Open clone", url=clone_url, style="success"),
+            styled_button("📋 Copy @username", copy_text=f"@{username}", style="default"),
+        ])
+    keyboard_rows.extend([
+        [styled_button("🎵 Music session", style="primary", callback_data=f"nobara_music_session_{bot_id}"),
+         styled_button("🔗 Support link", style="primary", callback_data=f"nobara_support_link_{bot_id}")],
+        [styled_button("📝 Start experience", style="primary", callback_data=f"startcfg_{bot_id}"),
+         styled_button("👑 Transfer owner", style="default", callback_data=f"xown_{bot_id}")],
+        [styled_button("🔴 Stop worker" if running else "🟢 Start worker",
+                       style="danger" if running else "success", callback_data=f"toggle_bot_{bot_id}")],
+        [styled_button("♻ Restart & apply", style="primary", callback_data=f"restart_nobara_{bot_id}")],
+        [styled_button("🗑 Delete clone", style="danger", callback_data=f"confirm_delete_{bot_id}")],
+        [styled_button("↩ My bots", style="default", callback_data="my_bots")],
     ])
+    keyboard = InlineKeyboardMarkup(keyboard_rows)
     await rich.edit(query.message, doc, reply_markup=keyboard)
     try:
         await query.answer()
@@ -263,7 +297,10 @@ async def dashboard_callback(client: Client, query: CallbackQuery):
         activity_line = f"◈ <b>ʟᴀsᴛ ᴜsᴇᴅ:</b> {ago(idle)} · <i>ᴀᴜᴛᴏ-ᴏꜰꜰ {auto_off}</i>\n"
     else:
         activity_line = f"◈ <b>ʟᴀsᴛ ᴜsᴇᴅ:</b> {ago(idle)}\n"
-    username = bot.get("bot_username", "unknown")
+    raw_username = bot.get("bot_username")
+    username = (raw_username if isinstance(raw_username, str) and re.fullmatch(
+        r"[A-Za-z][A-Za-z0-9_]{4,31}", raw_username, flags=re.ASCII
+    ) else "unknown")
     channel = bot.get("log_channel_id", "Not set")
 
     # Render registry details as structured, escaped Richgram values. Stored
@@ -280,9 +317,17 @@ async def dashboard_callback(client: Client, query: CallbackQuery):
     maint_status = "On" if settings.get("maintenance_mode") is True else "Off"
 
     from core import rich
-    dashboard_doc = (rich.Doc("⚙️", "Bot dashboard", "File Store clone · owner controls")
-                     .status("success" if is_live else "warning", "Runtime", status)
-                     .text(activity_line.strip())
+    from core.ui import styled_button
+    technical = (rich.Doc()
+                 .kv_table([
+                     ("Clone ID", rich.code(bot_id)),
+                     ("Owner ID", rich.code(bot.get("owner_id"))),
+                     ("Saved mode", "File Store"),
+                 ])
+                 .quote(rich.esc("Registry details are read-only here; sensitive credentials are never displayed.")))
+    dashboard_doc = (rich.Doc("⚙️", "Bot control room", "File Store · owner controls")
+                     .status("success" if is_live else "warning", "Worker", status)
+                     .quote(activity_line.strip())
                      .kv_table([
                          ("Bot", rich.code("@" + str(username))),
                          ("Log channel", rich.code(channel)),
@@ -292,9 +337,17 @@ async def dashboard_callback(client: Client, query: CallbackQuery):
                          ("Permanent links", perm_link_status),
                          ("Maintenance", maint_status),
                      ])
-                     .footer("Local client status is an observation, not a health check or guarantee."))
+                     .quote(rich.esc("Choose a control below. Settings requiring a restart will be applied on the next worker start."))
+                     .details("Clone details", technical)
+                     .footer("Worker status is a local observation, not a remote health guarantee."))
 
-    keyboard = InlineKeyboardMarkup([
+    open_clone_rows = []
+    if username != "unknown":
+        open_clone_rows = [[
+            styled_button("↗ Open clone", url=f"https://t.me/{username}", style="success"),
+            styled_button("📋 Copy @username", copy_text=f"@{username}", style="default"),
+        ]]
+    keyboard = InlineKeyboardMarkup(open_clone_rows + [
         [
             InlineKeyboardButton("📢 ʟᴏɢ ᴄʜᴀɴɴᴇʟ", callback_data=f"set_channel_{bot_id}"),
             InlineKeyboardButton("⏱ ᴀᴜᴛᴏ-ᴅᴇʟ", callback_data=f"auto_delete_{bot_id}"),

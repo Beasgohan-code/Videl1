@@ -4,11 +4,12 @@ import asyncio
 import json
 import html
 import time
+import re
 from pyrogram import idle, filters , Client
 from pyrogram.types import InlineKeyboardMarkup, CallbackQuery, Message
 from Nobara.helper.rich_ui import (
     bot_display_name, colored_button, edit_rich, filter_module_names, format_start_message,
-    help_html, parse_help_query, reply_rich, rich_image, rich_screen, small_caps,
+    help_html, is_valid_button_url, parse_help_query, reply_rich, rich_image, rich_screen, small_caps,
 )
 from Nobara import app, log, telebot, BACKUP_FILE_JSON, ptb, scheduler, start_time
 from config import config
@@ -153,7 +154,7 @@ def get_paginated_buttons(page=1, items_per_page=15, modules=None):
 def get_main_menu_buttons():
     buttons = []
     bot_username = getattr(getattr(app, "me", None), "username", None)
-    if bot_username:
+    if isinstance(bot_username, str) and re.fullmatch(r"[A-Za-z][A-Za-z0-9_]{4,31}", bot_username, flags=re.ASCII):
         buttons.append([
             colored_button(
                 "➕ ᴀᴅᴅ ᴍᴇ ᴛᴏ ʏᴏᴜʀ ɢʀᴏᴜᴘ",
@@ -165,7 +166,10 @@ def get_main_menu_buttons():
     contacts = []
     support_link = str(getattr(config, "SUPPORT_CHAT_LINK", "") or "").strip()
     if support_link.rstrip("/") not in {"", "https://t.me", "http://t.me"}:
-        contacts.append(colored_button("🤝 Sᴜᴘᴘᴏʀᴛ", url=support_link, style="primary"))
+        if is_valid_button_url(support_link):
+            contacts.append(colored_button("🤝 Sᴜᴘᴘᴏʀᴛ", url=support_link, style="primary"))
+        else:
+            log.warning("Ignoring invalid clone support button URL")
     owner_id = int(getattr(config, "OWNER_ID", 0) or 0)
     if owner_id > 0:
         contacts.append(colored_button("👤 ᴏᴡɴᴇʀ", user_id=owner_id, style="primary"))

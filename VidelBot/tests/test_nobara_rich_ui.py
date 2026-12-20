@@ -78,6 +78,19 @@ def _load_start_copy_helpers():
     return namespace
 
 
+def test_telegram_button_url_validator_rejects_malformed_configured_links():
+    valid = _RICH_UI.is_valid_button_url
+    for value in (
+        "https://t.me/example_support", "https://t.me/+invite_code", "http://example.com/help",
+    ):
+        assert valid(value), value
+    for value in (
+        "", "@example_support", "https://", "https://t.me/with spaces",
+        "https://user:pass@example.com", "javascript:alert(1)", "https://example.com:99999",
+    ):
+        assert not valid(value), value
+
+
 def test_nobara_welcome_card_has_main_bot_style_status_features_and_fast_uptime():
     helpers = _load_start_copy_helpers()
     assert helpers["format_uptime"](90061) == "1d 1h"
@@ -459,8 +472,12 @@ def test_rich_screen_has_rich_and_classic_quote_callouts():
     escaped_rich, _ = _RICH_UI.rich_screen("Manager & Friends", "")
     assert "<h1>Manager &amp; Friends</h1>" in escaped_rich
     assert "✨" not in rich_html and "✨" not in fallback_html
-    assert "<aside>Need a hand?</aside>" in rich_html
+    assert "<blockquote>Need a hand?</blockquote>" in rich_html
+    assert "<blockquote>Browse your tools.</blockquote>" in rich_html
+    assert "<aside>" not in rich_html
     assert "<blockquote>Browse your tools.</blockquote>" in fallback_html
+    assert "Videl Manager · /help" in rich_html + fallback_html
+    assert "<hr/>" in rich_html
     assert "• Moderation" in fallback_html
     assert '<a href="https://example.com/help.png">View image</a>' in fallback_html
     assert "<ul>" not in fallback_html

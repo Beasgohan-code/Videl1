@@ -8,6 +8,7 @@ import logging
 import re
 import unicodedata
 from pathlib import Path
+from urllib.parse import urlsplit
 
 import richgram as rg
 from pyrogram import Client
@@ -368,6 +369,27 @@ def _button_premium_icon(text):
     label = text[:leading] + text[leading + len(glyph):]
     label = label.lstrip()
     return (emoji_id, label) if emoji_id and label else (None, text)
+
+
+def is_valid_button_url(value):
+    """Return whether a URL is syntactically safe for Telegram inline buttons."""
+    if not isinstance(value, str) or not value or len(value) > 2048:
+        return False
+    if any(char.isspace() or ord(char) < 32 or ord(char) == 127 for char in value):
+        return False
+    try:
+        parsed = urlsplit(value)
+        host = parsed.hostname
+        _ = parsed.port  # Validate malformed/out-of-range ports.
+    except (TypeError, ValueError):
+        return False
+    if parsed.scheme.lower() not in {"http", "https"} or not host or parsed.username or parsed.password:
+        return False
+    try:
+        host.encode("idna")
+    except UnicodeError:
+        return False
+    return True
 
 
 def colored_button(text, *, callback_data=None, url=None, user_id=None, style="primary"):
@@ -853,17 +875,25 @@ def rich_screen(title, body, *, note=None, quote=None):
     body = _hide_upstream_brand(body or "")
     note = _hide_upstream_brand(note) if note else note
     quote = _hide_upstream_brand(quote) if quote else quote
-    rich_parts = [rg.rich_heading(html.escape(title, quote=False), level=1)]
-    classic_parts = [f"<b>{html.escape(title)}</b>"]
+    rich_parts = [
+        rg.rich_heading(html.escape(title, quote=False), level=1),
+        rg.rich_hr(),
+    ]
+    classic_parts = [f"<b>{html.escape(title)}</b>", "━━━━━━━━━━━━━━━━━━━━"]
     if note:
-        rich_parts.append(rg.rich_note(html.escape(note)))
-        classic_parts.append(f"<blockquote>{html.escape(note)}</blockquote>")
+        note_card = f"<blockquote>{html.escape(note)}</blockquote>"
+        rich_parts.append(note_card)
+        classic_parts.append(note_card)
     if body:
         rich_parts.append(body)
         classic_parts.append(_classic_body(body))
     if quote:
-        rich_parts.append(rg.rich_pull_quote(html.escape(quote)))
-        classic_parts.append(f"<blockquote>{html.escape(quote)}</blockquote>")
+        quote_card = f"<blockquote>{html.escape(quote)}</blockquote>"
+        rich_parts.append(quote_card)
+        classic_parts.append(quote_card)
+    footer = "Videl Manager · /help"
+    rich_parts.append(rg.rich_footer(footer))
+    classic_parts.append(f"<i>{html.escape(footer)}</i>")
     return "\n".join(rich_parts), "\n".join(classic_parts)
 
 

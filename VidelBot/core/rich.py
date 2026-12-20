@@ -62,10 +62,11 @@ SAFE_CALLBACKS = re.compile(
     r"plg_sess:(export|cancel)|chk_(tog|all|del):[\w:_-]+|spd_rerun|"
     r"adm_st:(main|runtime|health)|bkr:(dedupe_ok|encrypt_ok)|"
     r"clone_setup_[A-Za-z0-9_-]{11}_(cancel|telegram|manual)|"
+    r"nobara_(music_session|support_link|settings_cancel)_[0-9]+|restart_nobara_[0-9]+|"
     r"(startcfg|set_startmsg|set_startpic|set_botphoto|dashboard|"
     r"set_channel|auto_delete|toggle_permanent_link|fsub|shortener|admins|captioncfg|stats|"
     r"toggle_protect|transfer|restart_bot|banned_list|clone_settings|backup_bot|restore_bot|"
-    r"toggle_maint|xtr|xan|confirm_delete|toggle_bot|rotate_tok)_[0-9]+)$"
+    r"toggle_maint|xtr|xan|xown|confirm_delete|toggle_bot|rotate_tok)_[0-9]+)$"
 )
 
 

@@ -52,14 +52,44 @@ def test_dashboard_exposes_manager_settings_without_rendering_session_secret():
     dashboard = DASHBOARD.read_text(encoding="utf-8")
     for callback in ("nobara_music_session_", "nobara_support_link_"):
         assert callback in dashboard
-    assert '"Configured · encrypted"' in dashboard
-    assert '"nobara_music_session_encrypted") else "Not set"' in dashboard
+    assert '"Session stored · encrypted"' in dashboard
+    assert '"nobara_music_session_encrypted") else "Not configured"' in dashboard
+    assert '"Manager control room"' in dashboard
+    assert 'rich.details("Technical & security details", technical)' in dashboard
+    assert 'styled_button("↗ Open clone"' in dashboard
+    assert 'styled_button("📋 Copy @username"' in dashboard
 
     settings = BOT_SETTINGS.read_text(encoding="utf-8")
     assert "is_encryption_enabled()" in settings
     assert "encrypted = encrypt_token(value)" in settings
     assert "await message.delete()" in settings
     assert 'update_setting(bot_id, "nobara_support_link", value)' in settings
+
+
+def test_dashboard_uses_safe_rich_callbacks_for_native_message_edits():
+    rich_source = (ROOT / "core" / "rich.py").read_text(encoding="utf-8")
+    tree = ast.parse(rich_source)
+    assignment = next(
+        node for node in tree.body
+        if isinstance(node, ast.Assign)
+        and any(isinstance(target, ast.Name) and target.id == "SAFE_CALLBACKS" for target in node.targets)
+    )
+    callbacks = re.compile(ast.literal_eval(assignment.value.args[0]))
+    for callback in (
+        "nobara_music_session_123", "nobara_support_link_123", "restart_nobara_123",
+        "startcfg_123", "xown_123", "toggle_bot_123",
+    ):
+        assert callbacks.match(callback), callback
+
+
+def test_manager_dashboard_quotes_user_facing_cards_and_keeps_worker_controls():
+    dashboard = DASHBOARD.read_text(encoding="utf-8")
+    assert '.quote(rich.esc("Choose a control below.' in dashboard
+    assert '.details("Technical & security details"' in dashboard
+    assert 'callback_data=f"nobara_music_session_{bot_id}"' in dashboard
+    assert 'callback_data=f"nobara_support_link_{bot_id}"' in dashboard
+    assert 'callback_data=f"restart_nobara_{bot_id}"' in dashboard
+    assert 'callback_data=f"toggle_bot_{bot_id}"' in dashboard
 
 
 def test_worker_decrypts_only_the_clone_session_and_passes_support_link():
