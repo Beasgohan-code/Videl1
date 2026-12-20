@@ -198,19 +198,17 @@ def format_uptime(seconds):
 
 
 def default_start_body(user_mention, bot_mention, start_picture, uptime, module_count):
-    """Build the polished default home copy; owner-customized text remains untouched."""
+    """Build a friendly, useful home screen; owner-customized copy remains untouched."""
     return (
         rich_image(start_picture)
-        + f"<p><b>👋 Welcome, {user_mention}</b></p>"
-        + f"<p>I'm {bot_mention}, your all-in-one group companion — built to keep chats safer, smoother, and more fun.</p>"
-        + "<blockquote><b>🟢 Status</b> Online<br>"
-        + f"<b>⏱ Uptime</b> {html.escape(uptime)}<br>"
-        + f"<b>🧩 Tools</b> {int(module_count)} ready</blockquote>"
-        + "<b>✦ Made for your community</b>"
-        + "<ul><li>🛡️ Moderate chats and curb spam</li>"
-        + "<li>👋 Welcome members and automate everyday tasks</li>"
-        + "<li>🎮 Explore music, media, games, and social tools</li></ul>"
-        + "<p>Tap <b>Commands</b> to browse the tool library, or send <code>/help</code> to search.</p>"
+        + f"<p><b>Hey, {user_mention}! 👋</b></p>"
+        + f"<p>I'm {bot_mention}. I help keep your group tidy, welcoming, and fun—without getting in the way.</p>"
+        + "<blockquote><b>WHAT I CAN HELP WITH</b><br>"
+        + "🛡️ Keep spam down and manage members<br>"
+        + "👋 Welcome new people automatically<br>"
+        + "🎵 Find music, media, games, and more</blockquote>"
+        + f"<p><b>{int(module_count)} modules</b> ready · online for <code>{html.escape(uptime)}</code></p>"
+        + "<p>Choose <b>Commands</b> to explore, or try <code>/help music</code> to jump straight in.</p>"
     )
 
 

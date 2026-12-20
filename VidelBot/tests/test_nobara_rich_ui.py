@@ -91,11 +91,12 @@ def test_nobara_welcome_card_has_main_bot_style_status_features_and_fast_uptime(
         57,
     )
     assert '<img src="https://example.com/welcome.jpg" />' in body
-    assert "Welcome, <a href=\"tg://user?id=42\">Ari</a>" in body
-    assert "Online" in body and "1d 1h" in body and "57 ready" in body
-    assert "Moderate chats and curb spam" in body
-    assert "Welcome members and automate everyday tasks" in body
-    assert "Tap <b>Commands</b>" in body and "/help" in body
+    assert "Hey, <a href=\"tg://user?id=42\">Ari</a>! 👋" in body
+    assert "1d 1h" in body and "57 modules" in body
+    assert "tidy, welcoming, and fun" in body
+    assert "Keep spam down and manage members" in body
+    assert "Welcome new people automatically" in body
+    assert "Choose <b>Commands</b>" in body and "/help music" in body
 
 
 def test_start_handler_skips_fake_spinner_and_keeps_owner_custom_message():
@@ -256,6 +257,28 @@ def test_buttons_use_custom_emoji_icons_with_unicode_fallback():
     assert info.text == "ᴀʙᴏᴜᴛ"
 
 
+def test_duplicate_icon_only_actions_get_distinct_relevant_icons_and_readable_labels():
+    from pyrogram.types import InlineKeyboardButton
+
+    original = InlineKeyboardMarkup([
+        [InlineKeyboardButton("🗑️", callback_data="delete:first")],
+        [InlineKeyboardButton("🗑️", callback_data="delete:second")],
+        [InlineKeyboardButton("🗑️", callback_data="delete:third")],
+    ])
+    decorated = _RICH_UI.premium_button_markup(original)
+    buttons = [button for row in decorated.inline_keyboard for button in row]
+
+    assert len({button.icon_custom_emoji_id for button in buttons}) == 3
+    assert [button.text for button in buttons] == ["Delete", "Delete", "Delete"]
+    assert [button.callback_data for button in buttons] == [
+        "delete:first", "delete:second", "delete:third",
+    ]
+    fallback = _RICH_UI._keyboard_without_premium_icons(decorated)
+    labels = [button.text for row in fallback.inline_keyboard for button in row]
+    assert len(set(labels)) == 3
+    assert all(label.endswith("Delete") for label in labels)
+
+
 def test_start_handler_sends_one_polished_screen_without_fake_animation_or_cached_media():
     source = (_WORKER_ROOT / "__main__.py").read_text(encoding="utf-8")
     tree = ast.parse(source)
@@ -411,9 +434,10 @@ def test_rich_screen_has_rich_and_classic_quote_callouts():
         quote="Need a hand?",
     )
 
-    assert "<h1>✨ Manager · Help</h1>" in rich_html
+    assert "<h1>Manager · Help</h1>" in rich_html
     escaped_rich, _ = _RICH_UI.rich_screen("Manager & Friends", "")
-    assert "<h1>✨ Manager &amp; Friends</h1>" in escaped_rich
+    assert "<h1>Manager &amp; Friends</h1>" in escaped_rich
+    assert "✨" not in rich_html and "✨" not in fallback_html
     assert "<aside>Need a hand?</aside>" in rich_html
     assert "<blockquote>Browse your tools.</blockquote>" in fallback_html
     assert "• Moderation" in fallback_html

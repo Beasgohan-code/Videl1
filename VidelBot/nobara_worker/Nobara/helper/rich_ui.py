@@ -93,6 +93,31 @@ _PREMIUM_BUTTON_RULES = (
     (("warn", "warning"), "⚠"),
     (("info", "about", "version"), "ℹ"),
 )
+_PREMIUM_BUTTON_ICON_ALTERNATES = {
+    "🗑": ("❌", "🧹", "🚫", "❎"),
+    "⬅": ("↩", "◀", "⏮", "↖"),
+    "➡": ("↪", "▶", "⏭", "↗"),
+    "❓": ("ℹ", "💡", "📝", "📌"),
+    "🔎": ("🔍", "🧭", "👁", "🎯"),
+    "💬": ("✉", "📞", "🗣", "📨"),
+    "👤": ("👑", "👥", "🪪", "🤖"),
+    "⚙": ("🔧", "🛠", "🎛", "🔩"),
+    "✅": ("✔", "🟢", "👍", "🏁"),
+    "⛔": ("🚫", "🔴", "🔕", "⏹"),
+    "🛡": ("🔒", "🔑", "🚨", "⚠"),
+    "📊": ("📈", "📉", "📋", "🧮"),
+    "➕": ("🆕", "🎁", "📥", "🔼"),
+    "📄": ("📁", "📂", "📋", "📰"),
+    "🔗": ("🌐", "📡", "🔌", "↗"),
+    "⬇": ("📥", "📦", "💾", "🔽"),
+    "📤": ("⬆", "📨", "📦", "🔼"),
+    "🗂": ("📚", "📋", "📑", "🗃"),
+    "🔁": ("🔄", "🔀", "♻", "🔂"),
+    "⚠": ("🚨", "❗", "‼", "🛡"),
+    "ℹ": ("💡", "📌", "🔎", "❓"),
+    "🔴": ("⛔", "🚫", "🔕", "🛑"),
+    "🟢": ("✅", "✔", "👍", "🆗"),
+}
 _PREMIUM_BUTTON_LOG = logging.getLogger("Nobara.premium_buttons")
 
 
@@ -414,6 +439,46 @@ def _button_icon_for_button(button):
     return _PREMIUM_EMOJI_IDS.get("✨")
 
 
+def _distinct_button_icon(icon_id, used_icons):
+    """Avoid repeating a button icon in one keyboard, using an action-related variant."""
+    icon_id = str(icon_id) if icon_id else None
+    if not icon_id or icon_id not in used_icons:
+        return icon_id
+    glyph = _PREMIUM_EMOJI_BY_ID.get(icon_id)
+    for alternate in _PREMIUM_BUTTON_ICON_ALTERNATES.get(glyph, ()):
+        alternate_id = _PREMIUM_EMOJI_IDS.get(alternate)
+        if alternate_id and alternate_id not in used_icons:
+            return alternate_id
+    return icon_id
+
+
+def _button_action_label(button):
+    """Give icon-only legacy buttons accessible labels while retaining their callbacks."""
+    callback = getattr(button, "callback_data", None)
+    if isinstance(callback, bytes):
+        callback = callback.decode("utf-8", "ignore")
+    action = str(callback or "").casefold().split(":", 1)[0]
+    action = re.sub(r"[0-9]+", "", action).strip("_- ")
+    labels = (
+        (("delete", "remove", "clear"), "Delete"),
+        (("cancel", "abort"), "Cancel"),
+        (("close", "dismiss"), "Close"),
+        (("back", "previous", "prev"), "Back"),
+        (("next", "forward"), "Next"),
+        (("pause",), "Pause"),
+        (("resume", "play"), "Play"),
+        (("stop",), "Stop"),
+        (("skip",), "Skip"),
+        (("help", "guide"), "Help"),
+        (("search", "find"), "Search"),
+        (("refresh", "reload", "reset"), "Refresh"),
+    )
+    for terms, label in labels:
+        if any(action == term or action.startswith(term + "_") for term in terms):
+            return label
+    return "Open"
+
+
 def premium_button_markup(markup):
     """Decorate every supported inline action with a catalog icon and preserve actions."""
     rows = getattr(markup, "inline_keyboard", None)
@@ -421,18 +486,23 @@ def premium_button_markup(markup):
         return markup
     decorated_rows = []
     changed = False
+    used_icons = set()
     for row in rows:
         decorated_row = []
         for button in row:
-            icon_id = _button_icon_for_button(button)
+            preferred_icon_id = (getattr(button, "icon_custom_emoji_id", None)
+                                 or _button_icon_for_button(button))
+            icon_id = _distinct_button_icon(preferred_icon_id, used_icons)
             if not icon_id:
                 decorated_row.append(button)
                 continue
             text = getattr(button, "text", "")
             icon_match = _PREMIUM_EMOJI_PATTERN.match(text.lstrip())
             label = text
-            if icon_match and _PREMIUM_EMOJI_IDS.get(icon_match.group().replace("\ufe0f", "")) == icon_id:
+            if icon_match and _PREMIUM_EMOJI_IDS.get(icon_match.group().replace("\ufe0f", "")) == str(preferred_icon_id):
                 label = text[:len(text) - len(text.lstrip())] + text.lstrip()[icon_match.end():].lstrip()
+                if not label.strip():
+                    label = _button_action_label(button)
             fields = (
                 "callback_data", "url", "user_id", "login_url", "web_app",
                 "switch_inline_query", "switch_inline_query_current_chat",
@@ -444,6 +514,7 @@ def premium_button_markup(markup):
             kwargs["icon_custom_emoji_id"] = str(icon_id)
             try:
                 decorated_row.append(InlineKeyboardButton(label, **kwargs))
+                used_icons.add(str(icon_id))
                 changed = True
             except (TypeError, ValueError):
                 decorated_row.append(button)
@@ -772,7 +843,7 @@ def _classic_body(body):
 
 def rich_screen(title, body, *, note=None, quote=None):
     """Compose a concise rich screen and an HTML-only fallback for older clients."""
-    title = f"✨ {title}"
+    title = str(title or "Nobara")
     rich_parts = [rg.rich_heading(html.escape(title, quote=False), level=1)]
     classic_parts = [f"<b>{html.escape(title)}</b>"]
     if note:
