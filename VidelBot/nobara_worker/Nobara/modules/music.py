@@ -46,6 +46,7 @@ MAX_TRACK_BYTES = 80 * 1024 * 1024
 MAX_CHAT_MEDIA_BYTES = 45 * 1024 * 1024
 MAX_USER_PLAYLISTS = 10
 MAX_PLAYLIST_TRACKS = 30
+MAX_AUTOPLAY_STREAK = 5
 
 # PyTgCalls is imported only when a clone has a configured assistant session.
 # Chat search/download commands remain available without voice-chat setup.
@@ -82,6 +83,7 @@ def _room(chat_id):
         "lock": asyncio.Lock(), "panel_lock": asyncio.Lock(),
         "panel": None, "panel_task": None,
         "ignore_end_until": 0.0, "skip_vote_track": None, "skip_votes": set(),
+        "autoplay": False, "autoplay_loaded": False, "autoplay_streak": 0,
     })
 
 
@@ -89,6 +91,56 @@ try:
     VOTE_SKIP_LIMIT = max(2, min(10, int(os.environ.get("NOBARA_MUSIC_VOTE_SKIP_LIMIT", "3"))))
 except ValueError:
     VOTE_SKIP_LIMIT = 3
+
+
+async def _music_settings_collection():
+    from Nobara.database import db
+    return db.MusicSettings
+
+
+async def _load_autoplay(chat_id, room):
+    if not room.get("autoplay_loaded"):
+        try:
+            collection = await _music_settings_collection()
+            settings = await collection.find_one({"chat_id": chat_id}, {"autoplay_enabled": 1})
+            room["autoplay"] = bool((settings or {}).get("autoplay_enabled", False))
+        except Exception:
+            log.warning("Could not load autoplay settings for chat %s", chat_id, exc_info=True)
+        room["autoplay_loaded"] = True
+    return room["autoplay"]
+
+
+async def _set_autoplay(chat_id, room, enabled):
+    collection = await _music_settings_collection()
+    await collection.update_one(
+        {"chat_id": chat_id},
+        {"$set": {"autoplay_enabled": bool(enabled), "updated_at": time.time()}},
+        upsert=True,
+    )
+    room["autoplay"] = bool(enabled)
+    room["autoplay_loaded"] = True
+    room["autoplay_streak"] = 0
+
+
+async def _autoplay_suggestion(previous):
+    """Pick one related search result, avoiding a direct repeat of the last track."""
+    title = str((previous or {}).get("title", "")).strip()
+    if not title:
+        return None
+    kind = (previous or {}).get("kind", "audio")
+    for query in (f"{title} similar songs", f"songs like {title}"):
+        try:
+            candidates = await _search_tracks(query, kind, "Autoplay")
+        except Exception:
+            log.warning("Autoplay search failed", exc_info=True)
+            continue
+        for candidate in candidates[:1]:
+            if (candidate.get("url") == previous.get("url")
+                    or str(candidate.get("title", "")).strip().casefold() == title.casefold()):
+                continue
+            candidate["requester"] = "Autoplay"
+            return candidate
+    return None
 
 
 def _cast_skip_vote(room, track, user_id, limit=VOTE_SKIP_LIMIT):
@@ -116,6 +168,8 @@ def _controls(room=None):
          colored_button("⏹ Stop", callback_data="nobara_music:stop", style="danger")],
         [colored_button("☷ Queue", callback_data="nobara_music:queue", style="default"),
          colored_button(f"🗳 Vote {votes}/{VOTE_SKIP_LIMIT}", callback_data="nobara_music:vote", style="primary"),
+         colored_button("🔄 Auto on" if room.get("autoplay") else "🔄 Auto off",
+                        callback_data="nobara_music:autoplay", style="success" if room.get("autoplay") else "default"),
          colored_button(f"🔁 ×{looping}", callback_data="nobara_music:loop", style="success" if looping else "default")],
         [colored_button("🔉 −10", callback_data="nobara_music:voldown", style="default"),
          colored_button("🔇 Mute" if not room.get("muted") else "🔊 Unmute",
@@ -193,7 +247,7 @@ def _track_card(track, room):
         f"<p><code>{_fmt_duration(elapsed)} {_progress_bar(elapsed, duration)} "
         f"{_fmt_duration(duration)}</code></p>"
         f"<p>Requested by <b>{requester}</b> · {'🔇 Muted' if room.get('muted') else '🔊 ' + str(room.get('volume', 100)) + '%'}"
-        f" · 🔁 {track.get('repeat', 0)} repeat(s)</p>"
+        f" · 🔁 {track.get('repeat', 0)} repeat(s) · {'🔄 Auto' if room.get('autoplay') else '🔄 Manual'}</p>"
     )
     return _music_screen("Now Playing", body, note="Music Studio")
 
@@ -551,6 +605,12 @@ async def _advance(chat_id, ended=False, reply_to=None):
             again.pop("folder", None)
             again["repeat"] -= 1
             room["queue"].appendleft(again)
+        if ended and previous and not room["queue"] and await _load_autoplay(chat_id, room):
+            if room["autoplay_streak"] < MAX_AUTOPLAY_STREAK:
+                suggested = await _autoplay_suggestion(previous)
+                if suggested:
+                    room["queue"].append(suggested)
+                    room["autoplay_streak"] += 1
         room["current"] = None
         while room["queue"]:
             track = room["queue"].popleft()
@@ -668,13 +728,14 @@ async def _request_play(message, kind, force=False):
             return await status.edit_text("No matching tracks found.")
         if len(tracks) > MAX_PLAYLIST:
             tracks = tracks[:MAX_PLAYLIST]
+        room = _room(message.chat.id)
         if force:
             await _force_play(message.chat.id, tracks[0], reply_to=status)
+            room["autoplay_streak"] = 0
             for track in tracks[1:]:
                 _room(message.chat.id)["queue"].append(track)
             await status.delete()
         else:
-            room = _room(message.chat.id)
             accepted = 0
             for track in tracks:
                 if len(room["queue"]) >= MAX_QUEUE:
@@ -683,6 +744,7 @@ async def _request_play(message, kind, force=False):
                 accepted += 1
             if not accepted:
                 return await status.edit_text(f"The queue is full ({MAX_QUEUE} tracks).")
+            room["autoplay_streak"] = 0
             if room["current"] is None:
                 await _advance(message.chat.id, reply_to=status)
                 await status.delete()
@@ -804,6 +866,7 @@ async def _queue_playlist(message, playlist, status=None, requester=None):
     if not accepted:
         return await message.reply_text(f"The queue is full ({MAX_QUEUE} tracks).")
     room["queue"].extend(accepted)
+    room["autoplay_streak"] = 0
     if room["current"] is None:
         if status:
             await _advance(message.chat.id, reply_to=status)
@@ -883,7 +946,7 @@ async def music_menu(_, message: Message):
     body = (
         f"<p><b>{setup}</b></p>"
         "<p>Queue audio or video to your group's voice chat, then control playback from a live player card. Members can vote to skip; admins can skip instantly.</p>"
-        "<p><b>Voice commands:</b> /play, /vplay, /playforce, /vplayforce, /queue</p>"
+        "<p><b>Voice commands:</b> /play, /vplay, /playforce, /vplayforce, /queue, /autoplay on|off</p>"
         "<p><b>Chat downloads:</b> /song and /video</p>"
         "<p><b>Personal library:</b> /playlist · create, save, browse, and play your playlists</p>"
         "<p>Playback needs an active group voice chat and a host-provisioned session for this clone. Never send a session string in chat.</p>"
@@ -988,7 +1051,7 @@ async def music_queue(_, message: Message):
     )
 
 
-@app.on_message(filters.command(["pause", "resume", "skip", "stop", "end", "shuffle", "loop", "seek", "volume", "mute", "unmute", "auth", "unauth", "authusers"], prefixes=config.COMMAND_PREFIXES))
+@app.on_message(filters.command(["pause", "resume", "skip", "stop", "end", "shuffle", "loop", "seek", "volume", "mute", "unmute", "auth", "unauth", "authusers", "autoplay"], prefixes=config.COMMAND_PREFIXES))
 async def music_admin_controls(_, message: Message):
     if not message.chat or message.chat.type == "private":
         return await message.reply_text("This control is available in groups only.")
@@ -1024,6 +1087,23 @@ async def music_admin_controls(_, message: Message):
             {"chat_id": message.chat.id}, {"$pull": {"user_ids": target_id}}
         )
         return await message.reply_text(f"✅ Removed <code>{target_id}</code> from music authorization.", parse_mode=ParseMode.HTML)
+    if command == "autoplay":
+        if not await _is_chat_admin(_, message.chat.id, message.from_user.id if message.from_user else 0):
+            return await message.reply_text("Only chat admins can change autoplay for this group.")
+        await _load_autoplay(message.chat.id, room)
+        if len(message.command) < 2:
+            return await message.reply_text(f"Autoplay is {'on' if room['autoplay'] else 'off'}. Use /autoplay on or /autoplay off.")
+        value = message.command[1].lower()
+        if value not in {"on", "off"}:
+            return await message.reply_text("Use /autoplay on or /autoplay off.")
+        try:
+            await _set_autoplay(message.chat.id, room, value == "on")
+        except Exception:
+            log.warning("Could not save autoplay setting for chat %s", message.chat.id, exc_info=True)
+            return await message.reply_text("Could not save this group's autoplay setting. Try again later.")
+        if room.get("current"):
+            await _render_panel(message.chat.id, room["current"])
+        return await message.reply_text(f"🔄 Autoplay {'enabled' if room['autoplay'] else 'disabled'} for this group.")
     if not await _ensure_voice(message):
         return
     if not admin:
@@ -1114,7 +1194,7 @@ async def music_admin_controls(_, message: Message):
 
 
 @app.on_callback_query(filters.regex(
-    r"^nobara_music:(toggle|pause|resume|skip|vote|stop|queue|qprev|qnext|loop|mute|volup|voldown|save|pllist|guide_(play|vplay|song|video)|pl(view|play|delete|confirm|cancel):[a-f0-9]{16}|pladd:[a-f0-9]{16}:[a-f0-9]{10})$"
+    r"^nobara_music:(toggle|pause|resume|skip|vote|autoplay|stop|queue|qprev|qnext|loop|mute|volup|voldown|save|pllist|guide_(play|vplay|song|video)|pl(view|play|delete|confirm|cancel):[a-f0-9]{16}|pladd:[a-f0-9]{16}:[a-f0-9]{10})$"
 ))
 async def music_button(_, query: CallbackQuery):
     if not query.message or not query.message.chat:
@@ -1252,6 +1332,18 @@ async def music_button(_, query: CallbackQuery):
             return await query.answer(f"Vote passed ({votes}/{required}); skipped.")
         await _render_panel(chat_id, current)
         return await query.answer(f"Vote counted: {votes}/{required} to skip.")
+    if action == "autoplay":
+        if not await _is_chat_admin(_, chat_id, user_id):
+            return await query.answer("Only chat admins can change group autoplay.", show_alert=True)
+        await _load_autoplay(chat_id, room)
+        try:
+            await _set_autoplay(chat_id, room, not room["autoplay"])
+        except Exception:
+            log.warning("Could not save autoplay setting for chat %s", chat_id, exc_info=True)
+            return await query.answer("Could not save autoplay setting.", show_alert=True)
+        if room.get("current"):
+            await _render_panel(chat_id, room["current"])
+        return await query.answer(f"Autoplay {'on' if room['autoplay'] else 'off'}")
     if action in {"qprev", "qnext"}:
         room["queue_page"] = max(0, int(room.get("queue_page", 0)) + (-1 if action == "qprev" else 1))
         rich_html, fallback_html, page, pages = _queue_card(room, room["queue_page"])

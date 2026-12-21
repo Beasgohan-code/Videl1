@@ -183,6 +183,7 @@ def test_vote_skip_callback_is_registered():
         and "nobara_music" in node.args[0].value
     ]
     assert any(re.compile(pattern).fullmatch("nobara_music:vote") for pattern in patterns)
+    assert any(re.compile(pattern).fullmatch("nobara_music:autoplay") for pattern in patterns)
 
 
 def test_vote_skip_callback_advances_only_after_threshold(music_module, monkeypatch):
@@ -222,3 +223,108 @@ def test_vote_skip_callback_advances_only_after_threshold(music_module, monkeypa
 
     asyncio.run(scenario())
     assert "Vote passed" in answers[-1]
+
+
+def test_autoplay_setting_persists_per_chat(music_module, monkeypatch):
+    import asyncio
+
+    from mongomock_motor import AsyncMongoMockClient
+
+    collection = AsyncMongoMockClient().music.settings
+
+    async def get_collection():
+        return collection
+
+    monkeypatch.setattr(music_module, "_music_settings_collection", get_collection)
+    room = music_module._room(-100789)
+
+    async def scenario():
+        assert not await music_module._load_autoplay(-100789, room)
+        await music_module._set_autoplay(-100789, room, True)
+        reloaded = {"autoplay": False, "autoplay_loaded": False}
+        assert await music_module._load_autoplay(-100789, reloaded)
+        saved = await collection.find_one({"chat_id": -100789})
+        assert saved["autoplay_enabled"]
+        assert room["autoplay_streak"] == 0
+
+    asyncio.run(scenario())
+
+
+def test_autoplay_uses_related_search_and_avoids_repeating_current(music_module, monkeypatch):
+    import asyncio
+
+    queries = []
+
+    async def search(query, kind, requester):
+        queries.append((query, kind, requester))
+        if len(queries) == 1:
+            return [music_module._track("Current Song", "https://youtu.be/current", 120, kind, requester)]
+        return [music_module._track("Related Song", "https://youtu.be/related", 140, kind, requester)]
+
+    monkeypatch.setattr(music_module, "_search_tracks", search)
+    previous = music_module._track("Current Song", "https://youtu.be/current", 120, "audio", "Listener")
+
+    suggestion = asyncio.run(music_module._autoplay_suggestion(previous))
+
+    assert suggestion["title"] == "Related Song"
+    assert suggestion["requester"] == "Autoplay"
+    assert len(queries) == 2
+    assert all(kind == "audio" and requester == "Autoplay" for _, kind, requester in queries)
+
+
+def test_autoplay_advances_on_natural_end_with_bounded_suggestion(music_module, monkeypatch):
+    import asyncio
+    import sys
+    import types
+
+    class MediaStream:
+        def __init__(self, path):
+            self.path = path
+
+    class Calls:
+        def __init__(self):
+            self.played = []
+
+        async def play(self, _chat_id, stream):
+            self.played.append(stream.path)
+
+        async def leave_call(self, _chat_id):
+            return None
+
+    pytgcalls = types.ModuleType("pytgcalls")
+    pytgcalls.__path__ = []
+    pytgcalls_types = types.ModuleType("pytgcalls.types")
+    pytgcalls_types.MediaStream = MediaStream
+    monkeypatch.setitem(sys.modules, "pytgcalls", pytgcalls)
+    monkeypatch.setitem(sys.modules, "pytgcalls.types", pytgcalls_types)
+
+    calls = Calls()
+    suggested = music_module._track("Related", "https://youtu.be/related", 100, "audio", "Autoplay")
+    room = music_module._room(-100987)
+    room["current"] = music_module._track("Finished", "https://youtu.be/finished", 90, "audio", "User")
+    monkeypatch.setattr(music_module, "_calls", calls)
+
+    async def enabled(_chat_id, _room):
+        return True
+
+    async def recommendation(_previous):
+        return suggested
+
+    async def ensure(_chat_id):
+        return None
+
+    async def render(_chat_id, _track, reply_to=None):
+        return None
+
+    monkeypatch.setattr(music_module, "_load_autoplay", enabled)
+    monkeypatch.setattr(music_module, "_autoplay_suggestion", recommendation)
+    monkeypatch.setattr(music_module, "_download_track", lambda url, kind: ("/tmp/music-test", "/tmp/music-test/audio.mp3", {"duration": 100}))
+    monkeypatch.setattr(music_module, "_ensure_assistant_in_chat", ensure)
+    monkeypatch.setattr(music_module, "_render_panel", render)
+
+    asyncio.run(music_module._advance(-100987, ended=True))
+
+    assert room["current"]["title"] == "Related"
+    assert room["autoplay_streak"] == 1
+    assert calls.played == ["/tmp/music-test/audio.mp3"]
+    assert not room["queue"]
