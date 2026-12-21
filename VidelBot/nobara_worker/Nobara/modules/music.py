@@ -161,6 +161,7 @@ def _controls(room=None):
     paused = bool(room.get("paused"))
     looping = int(room.get("loop", 0))
     votes = len(room.get("skip_votes", ()))
+    current = room.get("current")
     rows = [
         [colored_button("▶ Resume" if paused else "⏸ Pause", callback_data="nobara_music:toggle",
                         style="success" if paused else "primary"),
@@ -171,14 +172,16 @@ def _controls(room=None):
          colored_button("🔄 Auto on" if room.get("autoplay") else "🔄 Auto off",
                         callback_data="nobara_music:autoplay", style="success" if room.get("autoplay") else "default"),
          colored_button(f"🔁 ×{looping}", callback_data="nobara_music:loop", style="success" if looping else "default")],
-        [colored_button("⏪ 10s", callback_data="nobara_music:seekback", style="default"),
-         colored_button("🔉 −10", callback_data="nobara_music:voldown", style="default"),
+        [colored_button("🔉 −10", callback_data="nobara_music:voldown", style="default"),
          colored_button("🔇 Mute" if not room.get("muted") else "🔊 Unmute",
                         callback_data="nobara_music:mute", style="default"),
-         colored_button("🔊 +10", callback_data="nobara_music:volup", style="default"),
-         colored_button("⏩ 10s", callback_data="nobara_music:seekfwd", style="default")],
+         colored_button("🔊 +10", callback_data="nobara_music:volup", style="default")],
     ]
-    current = room.get("current")
+    if current and current.get("path"):
+        rows.insert(1, [
+            colored_button("⏪ 10s", callback_data="nobara_music:seekback", style="default"),
+            colored_button("⏩ 10s", callback_data="nobara_music:seekfwd", style="default"),
+        ])
     if current:
         rows.append([colored_button("💾 Save", callback_data="nobara_music:save", style="success")])
     if current and current.get("url", "").startswith("https://"):

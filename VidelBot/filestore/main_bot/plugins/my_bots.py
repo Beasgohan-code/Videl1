@@ -232,10 +232,10 @@ async def _manager_dashboard(query, bot):
         [styled_button("📝 Start experience", style="primary", callback_data=f"startcfg_{bot_id}"),
          styled_button("👑 Transfer owner", style="default", callback_data=f"xown_{bot_id}")],
         [styled_button("🔴 Stop worker" if running else "🟢 Start worker",
-                       style="danger" if running else "success", callback_data=f"toggle_bot_{bot_id}")],
-        [styled_button("♻ Restart & apply", style="primary", callback_data=f"restart_nobara_{bot_id}")],
-        [styled_button("🗑 Delete clone", style="danger", callback_data=f"confirm_delete_{bot_id}")],
-        [styled_button("↩ My bots", style="default", callback_data="my_bots")],
+                       style="danger" if running else "success", callback_data=f"toggle_bot_{bot_id}"),
+         styled_button("♻ Restart & apply", style="primary", callback_data=f"restart_nobara_{bot_id}")],
+        [styled_button("🗑 Delete clone", style="danger", callback_data=f"confirm_delete_{bot_id}"),
+         styled_button("↩ My bots", style="default", callback_data="my_bots")],
     ])
     keyboard = InlineKeyboardMarkup(keyboard_rows)
     await rich.edit(query.message, doc, reply_markup=keyboard)

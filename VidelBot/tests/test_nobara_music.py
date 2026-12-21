@@ -72,6 +72,7 @@ def test_track_has_stable_callback_safe_identity_and_save_button(music_module):
     track = music_module._track("Song", "https://youtu.be/example", 125, "audio", "Tester")
     assert re.fullmatch(r"[a-f0-9]{10}", track["queue_id"])
     room = music_module._room(-100123)
+    track["path"] = "/tmp/current.mp3"
     room["current"] = track
     queued = music_module._track("Next", "https://youtu.be/next", 95, "audio", "Tester")
     room["queue"].append(queued)

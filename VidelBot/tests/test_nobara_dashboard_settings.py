@@ -90,6 +90,9 @@ def test_manager_dashboard_quotes_user_facing_cards_and_keeps_worker_controls():
     assert 'callback_data=f"nobara_support_link_{bot_id}"' in dashboard
     assert 'callback_data=f"restart_nobara_{bot_id}"' in dashboard
     assert 'callback_data=f"toggle_bot_{bot_id}"' in dashboard
+    manager = dashboard[dashboard.index("async def _manager_dashboard"):dashboard.index("@Client.on_callback_query", dashboard.index("async def _manager_dashboard"))]
+    assert re.search(r'\[styled_button\("🔴 Stop worker".*?styled_button\("♻ Restart & apply"', manager, re.S)
+    assert re.search(r'\[styled_button\("🗑 Delete clone".*?styled_button\("↩ My bots"', manager, re.S)
 
 
 def test_worker_decrypts_only_the_clone_session_and_passes_support_link():
