@@ -81,29 +81,50 @@ def _room(chat_id):
         "volume": 100, "muted": False, "authorized": set(), "authorized_loaded": False,
         "lock": asyncio.Lock(), "panel_lock": asyncio.Lock(),
         "panel": None, "panel_task": None,
-        "ignore_end_until": 0.0,
+        "ignore_end_until": 0.0, "skip_vote_track": None, "skip_votes": set(),
     })
+
+
+try:
+    VOTE_SKIP_LIMIT = max(2, min(10, int(os.environ.get("NOBARA_MUSIC_VOTE_SKIP_LIMIT", "3"))))
+except ValueError:
+    VOTE_SKIP_LIMIT = 3
+
+
+def _cast_skip_vote(room, track, user_id, limit=VOTE_SKIP_LIMIT):
+    """Record one vote for the active track; return (votes, required, duplicate)."""
+    track_id = track.get("queue_id")
+    if room.get("skip_vote_track") != track_id:
+        room["skip_vote_track"] = track_id
+        room["skip_votes"] = set()
+    votes = room["skip_votes"]
+    if user_id in votes:
+        return len(votes), limit, True
+    votes.add(user_id)
+    return len(votes), limit, False
 
 
 def _controls(room=None):
     room = room or {}
     paused = bool(room.get("paused"))
     looping = int(room.get("loop", 0))
+    votes = len(room.get("skip_votes", ()))
     rows = [
-        [colored_button("▶️ Resume" if paused else "⏸ Pause", callback_data="nobara_music:toggle",
+        [colored_button("▶ Resume" if paused else "⏸ Pause", callback_data="nobara_music:toggle",
                         style="success" if paused else "primary"),
          colored_button("⏭ Skip", callback_data="nobara_music:skip", style="primary"),
          colored_button("⏹ Stop", callback_data="nobara_music:stop", style="danger")],
-        [colored_button("📃 Queue", callback_data="nobara_music:queue", style="default"),
-         colored_button(f"🔁 Loop ×{looping}", callback_data="nobara_music:loop", style="success" if looping else "default")],
+        [colored_button("☷ Queue", callback_data="nobara_music:queue", style="default"),
+         colored_button(f"🗳 Vote {votes}/{VOTE_SKIP_LIMIT}", callback_data="nobara_music:vote", style="primary"),
+         colored_button(f"🔁 ×{looping}", callback_data="nobara_music:loop", style="success" if looping else "default")],
         [colored_button("🔉 −10", callback_data="nobara_music:voldown", style="default"),
-         colored_button("🔊 Unmute" if room.get("muted") else "🔇 Mute",
+         colored_button("🔇 Mute" if not room.get("muted") else "🔊 Unmute",
                         callback_data="nobara_music:mute", style="default"),
          colored_button("🔊 +10", callback_data="nobara_music:volup", style="default")],
     ]
     current = room.get("current")
     if current:
-        rows.append([colored_button("💾 Save to playlist", callback_data="nobara_music:save", style="success")])
+        rows.append([colored_button("💾 Save", callback_data="nobara_music:save", style="success")])
     if current and current.get("url", "").startswith("https://"):
         rows.append([colored_button("↗ Open source", url=current["url"], style="default")])
     return InlineKeyboardMarkup(rows)
@@ -545,6 +566,8 @@ async def _advance(chat_id, ended=False, reply_to=None):
                 track["duration"] = _duration_seconds(info.get("duration")) or track["duration"]
                 track["thumbnail"] = info.get("thumbnail") or track.get("thumbnail")
                 track["repeat"] = room["loop"]
+                room["skip_vote_track"] = track["queue_id"]
+                room["skip_votes"].clear()
                 track["started_at"] = asyncio.get_running_loop().time()
                 track["elapsed_before_pause"] = 0
                 room["current"] = track
@@ -859,7 +882,7 @@ async def music_menu(_, message: Message):
     setup = "✅ Voice assistant ready" if _calls else "⚙️ Voice assistant needs host setup"
     body = (
         f"<p><b>{setup}</b></p>"
-        "<p>Queue audio or video to your group's voice chat, then control playback from a live player card.</p>"
+        "<p>Queue audio or video to your group's voice chat, then control playback from a live player card. Members can vote to skip; admins can skip instantly.</p>"
         "<p><b>Voice commands:</b> /play, /vplay, /playforce, /vplayforce, /queue</p>"
         "<p><b>Chat downloads:</b> /song and /video</p>"
         "<p><b>Personal library:</b> /playlist · create, save, browse, and play your playlists</p>"
@@ -1091,7 +1114,7 @@ async def music_admin_controls(_, message: Message):
 
 
 @app.on_callback_query(filters.regex(
-    r"^nobara_music:(toggle|pause|resume|skip|stop|queue|qprev|qnext|loop|mute|volup|voldown|save|pllist|guide_(play|vplay|song|video)|pl(view|play|delete|confirm|cancel):[a-f0-9]{16}|pladd:[a-f0-9]{16}:[a-f0-9]{10})$"
+    r"^nobara_music:(toggle|pause|resume|skip|vote|stop|queue|qprev|qnext|loop|mute|volup|voldown|save|pllist|guide_(play|vplay|song|video)|pl(view|play|delete|confirm|cancel):[a-f0-9]{16}|pladd:[a-f0-9]{16}:[a-f0-9]{10})$"
 ))
 async def music_button(_, query: CallbackQuery):
     if not query.message or not query.message.chat:
@@ -1210,6 +1233,25 @@ async def music_button(_, query: CallbackQuery):
     if action == "queue":
         items = ([room["current"]["title"]] if room["current"] else []) + [item["title"] for item in list(room["queue"])[:10]]
         return await query.answer(("\n".join(items) or "Queue empty")[:190], show_alert=True)
+    if action == "vote":
+        current = room.get("current")
+        if not current:
+            return await query.answer("Nothing is playing to vote on.", show_alert=True)
+        if not user_id:
+            return await query.answer("Could not identify your account for voting.", show_alert=True)
+        if await _is_chat_admin(_, chat_id, user_id):
+            await _skip_current(chat_id)
+            return await query.answer("Admin skip — track skipped.")
+        votes, required, duplicate = _cast_skip_vote(room, current, user_id)
+        if duplicate:
+            return await query.answer(f"Your vote is already counted ({votes}/{required}).", show_alert=True)
+        if votes >= required:
+            room["skip_votes"].clear()
+            room["skip_vote_track"] = None
+            await _skip_current(chat_id)
+            return await query.answer(f"Vote passed ({votes}/{required}); skipped.")
+        await _render_panel(chat_id, current)
+        return await query.answer(f"Vote counted: {votes}/{required} to skip.")
     if action in {"qprev", "qnext"}:
         room["queue_page"] = max(0, int(room.get("queue_page", 0)) + (-1 if action == "qprev" else 1))
         rich_html, fallback_html, page, pages = _queue_card(room, room["queue_page"])

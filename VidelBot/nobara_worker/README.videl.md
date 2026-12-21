@@ -38,8 +38,12 @@ dependencies are in `requirements-runtime.txt`.
 The Aoi-inspired `/music` Studio adds voice-chat `/play`, `/vplay`, `/playforce`,
 `/vplayforce`, `/queue`, `/pause`, `/resume`, `/skip`, `/stop`, `/shuffle`,
 `/loop`, `/seek`, `/volume`, `/mute`, `/unmute`, `/auth`, `/unauth`, and
-`/authusers`, personal `/playlist` create/add/play/delete workflows, and chat-based
-`/song` and `/video` uploads. The Rich now-playing
+`/authusers`. The player card also supports per-track community vote-skip
+(default threshold: three distinct members; configure with
+`NOBARA_MUSIC_VOTE_SKIP_LIMIT`, clamped to 2–10). Chat admins can skip directly;
+other members can vote once per track. The module also supports personal
+`/playlist` create/add/play/delete workflows and chat-based `/song` and `/video`
+uploads. The Rich now-playing
 card includes artwork, live progress, source/duration metadata, and responsive
 playback controls. The queue has a readable current/up-next layout. Requester
 labels, bounded queues/playlists, temporary per-track directories, media limits,

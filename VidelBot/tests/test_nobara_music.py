@@ -1,4 +1,5 @@
 """Focused Nobara music checks that do not import the main bot's plugin tree."""
+import ast
 import importlib.util
 import re
 import sys
@@ -43,6 +44,7 @@ def music_module(monkeypatch):
         )
 
     rich_ui.colored_button = colored_button
+    rich_ui.bot_display_name = lambda _app: "Test Music Bot"
     rich_ui.edit_rich = lambda *args, **kwargs: None
     rich_ui.reply_rich = lambda *args, **kwargs: None
     rich_ui.rich_image = lambda value: value
@@ -148,3 +150,75 @@ def test_playlist_callback_patterns_are_valid_and_cover_actions():
     assert compiled.fullmatch("nobara_music:plplay:0123456789abcdef")
     assert compiled.fullmatch("nobara_music:pladd:0123456789abcdef:0123456789")
     assert not compiled.fullmatch("nobara_music:pladd:not-an-id:0123456789")
+
+
+def test_vote_skip_is_distinct_per_track_and_exposes_compact_controls(music_module):
+    room = music_module._room(-100321)
+    first = music_module._track("First", "https://youtu.be/first", 90, "audio", "A")
+    second = music_module._track("Second", "https://youtu.be/second", 90, "audio", "B")
+
+    assert music_module._cast_skip_vote(room, first, 10) == (1, music_module.VOTE_SKIP_LIMIT, False)
+    assert music_module._cast_skip_vote(room, first, 10) == (1, music_module.VOTE_SKIP_LIMIT, True)
+    assert music_module._cast_skip_vote(room, first, 11) == (2, music_module.VOTE_SKIP_LIMIT, False)
+    assert music_module._cast_skip_vote(room, second, 10) == (1, music_module.VOTE_SKIP_LIMIT, False)
+
+    room["current"] = second
+    room["skip_votes"] = {10}
+    buttons = [button for row in music_module._controls(room).inline_keyboard for button in row]
+    assert any(button.callback_data == "nobara_music:vote" and "Vote 1/" in button.text for button in buttons)
+    assert len(music_module._controls(room).inline_keyboard) <= 5
+
+
+def test_vote_skip_callback_is_registered():
+    tree = ast.parse(MUSIC_PATH.read_text(encoding="utf-8"))
+    patterns = [
+        node.args[0].value
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Attribute)
+        and node.func.attr == "regex"
+        and node.args
+        and isinstance(node.args[0], ast.Constant)
+        and isinstance(node.args[0].value, str)
+        and "nobara_music" in node.args[0].value
+    ]
+    assert any(re.compile(pattern).fullmatch("nobara_music:vote") for pattern in patterns)
+
+
+def test_vote_skip_callback_advances_only_after_threshold(music_module, monkeypatch):
+    import asyncio
+    from types import SimpleNamespace
+
+    answers = []
+    skipped = []
+
+    class Query:
+        def __init__(self, user_id):
+            self.message = SimpleNamespace(chat=SimpleNamespace(id=-100456))
+            self.data = "nobara_music:vote"
+            self.from_user = SimpleNamespace(id=user_id)
+
+        async def answer(self, text, **_kwargs):
+            answers.append(text)
+
+    async def is_admin(_client, _chat_id, _user_id):
+        return False
+
+    async def skip(chat_id):
+        skipped.append(chat_id)
+
+    music_module._calls = object()
+    monkeypatch.setattr(music_module, "_is_chat_admin", is_admin)
+    monkeypatch.setattr(music_module, "_skip_current", skip)
+    room = music_module._room(-100456)
+    room["current"] = music_module._track("Song", "https://youtu.be/song", 90, "audio", "A")
+
+    async def scenario():
+        for voter in range(1, music_module.VOTE_SKIP_LIMIT):
+            await music_module.music_button(None, Query(voter))
+            assert not skipped
+        await music_module.music_button(None, Query(music_module.VOTE_SKIP_LIMIT))
+        assert skipped == [-100456]
+
+    asyncio.run(scenario())
+    assert "Vote passed" in answers[-1]
