@@ -994,6 +994,23 @@ async def music_download(_, message: Message):
             shutil.rmtree(folder, ignore_errors=True)
 
 
+def _mutate_queued_track(room, queue_id, action):
+    """Move one queued item to the front or remove it; never touches current playback."""
+    items = list(room["queue"])
+    index = next((i for i, track in enumerate(items) if track.get("queue_id") == queue_id), None)
+    if index is None:
+        return "missing"
+    track = items.pop(index)
+    if action == "qplay":
+        items.insert(0, track)
+        room["queue"] = deque(items)
+        return "moved"
+    if action == "qremove":
+        room["queue"] = deque(items)
+        return "removed"
+    return "invalid"
+
+
 def _queue_card(room, page=0):
     queue_items = list(room["queue"])
     page_size = 8
@@ -1034,6 +1051,15 @@ def _queue_keyboard(room, page, pages):
             colored_button(f"{page + 1} / {pages}", callback_data="nobara_music:queue", style="default"),
             colored_button("Next ➡", callback_data="nobara_music:qnext", style="primary"),
         ])
+    queue_items = list(room["queue"])
+    start = page * 8
+    for index, track in enumerate(queue_items[start:start + 8], start=start + 1):
+        queue_id = track.get("queue_id")
+        if queue_id:
+            rows.append([
+                colored_button(f"⬆ Next · {index}", callback_data=f"nobara_music:qplay:{queue_id}", style="primary"),
+                colored_button(f"✕ Remove · {index}", callback_data=f"nobara_music:qremove:{queue_id}", style="danger"),
+            ])
     rows.extend(_controls(room).inline_keyboard)
     return InlineKeyboardMarkup(rows)
 
@@ -1194,7 +1220,7 @@ async def music_admin_controls(_, message: Message):
 
 
 @app.on_callback_query(filters.regex(
-    r"^nobara_music:(toggle|pause|resume|skip|vote|autoplay|stop|queue|qprev|qnext|loop|mute|volup|voldown|save|pllist|guide_(play|vplay|song|video)|pl(view|play|delete|confirm|cancel):[a-f0-9]{16}|pladd:[a-f0-9]{16}:[a-f0-9]{10})$"
+    r"^nobara_music:(toggle|pause|resume|skip|vote|autoplay|stop|queue|qprev|qnext|loop|mute|volup|voldown|save|pllist|guide_(play|vplay|song|video)|q(play|remove):[a-f0-9]{10}|pl(view|play|delete|confirm|cancel):[a-f0-9]{16}|pladd:[a-f0-9]{16}:[a-f0-9]{10})$"
 ))
 async def music_button(_, query: CallbackQuery):
     if not query.message or not query.message.chat:
@@ -1313,6 +1339,20 @@ async def music_button(_, query: CallbackQuery):
     if action == "queue":
         items = ([room["current"]["title"]] if room["current"] else []) + [item["title"] for item in list(room["queue"])[:10]]
         return await query.answer(("\n".join(items) or "Queue empty")[:190], show_alert=True)
+    if action in {"qplay", "qremove"}:
+        if not await _admin_or_auth(_, chat_id, user_id):
+            return await query.answer("Only chat admins and authorized users can edit the queue.", show_alert=True)
+        result = _mutate_queued_track(room, args[0], action)
+        if result == "missing":
+            return await query.answer("That queued track has already changed.", show_alert=True)
+        if action == "qremove":
+            page_size = 8
+            room["queue_page"] = min(room.get("queue_page", 0), max(0, (len(room["queue"]) - 1) // page_size))
+        rich_html, fallback_html, page, pages = _queue_card(room, room.get("queue_page", 0))
+        room["queue_page"] = page
+        await edit_rich(query.message, rich_html, fallback_html,
+                        reply_markup=_queue_keyboard(room, page, pages))
+        return await query.answer("Moved to the front of the queue." if action == "qplay" else "Removed from the queue.")
     if action == "vote":
         current = room.get("current")
         if not current:

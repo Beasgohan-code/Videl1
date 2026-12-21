@@ -73,8 +73,14 @@ def test_track_has_stable_callback_safe_identity_and_save_button(music_module):
     assert re.fullmatch(r"[a-f0-9]{10}", track["queue_id"])
     room = music_module._room(-100123)
     room["current"] = track
+    queued = music_module._track("Next", "https://youtu.be/next", 95, "audio", "Tester")
+    room["queue"].append(queued)
     buttons = [button for row in music_module._controls(room).inline_keyboard for button in row]
     assert any(button.callback_data == "nobara_music:save" for button in buttons)
+    queue_markup = music_module._queue_keyboard(room, 0, 1)
+    queue_callbacks = [button.callback_data for row in queue_markup.inline_keyboard for button in row]
+    assert f"nobara_music:qplay:{queued['queue_id']}" in queue_callbacks
+    assert f"nobara_music:qremove:{queued['queue_id']}" in queue_callbacks
 
 
 def test_playlist_markup_exposes_browse_play_and_delete_actions(music_module):
@@ -184,6 +190,8 @@ def test_vote_skip_callback_is_registered():
     ]
     assert any(re.compile(pattern).fullmatch("nobara_music:vote") for pattern in patterns)
     assert any(re.compile(pattern).fullmatch("nobara_music:autoplay") for pattern in patterns)
+    assert any(re.compile(pattern).fullmatch("nobara_music:qplay:0123456789") for pattern in patterns)
+    assert any(re.compile(pattern).fullmatch("nobara_music:qremove:0123456789") for pattern in patterns)
 
 
 def test_vote_skip_callback_advances_only_after_threshold(music_module, monkeypatch):
@@ -223,6 +231,20 @@ def test_vote_skip_callback_advances_only_after_threshold(music_module, monkeypa
 
     asyncio.run(scenario())
     assert "Vote passed" in answers[-1]
+
+
+def test_queue_track_actions_move_next_remove_and_ignore_stale_ids(music_module):
+    room = music_module._room(-100654)
+    first = music_module._track("First", "https://youtu.be/first", 90, "audio", "A")
+    second = music_module._track("Second", "https://youtu.be/second", 90, "audio", "B")
+    third = music_module._track("Third", "https://youtu.be/third", 90, "audio", "C")
+    room["queue"].extend([first, second, third])
+
+    assert music_module._mutate_queued_track(room, third["queue_id"], "qplay") == "moved"
+    assert [track["title"] for track in room["queue"]] == ["Third", "First", "Second"]
+    assert music_module._mutate_queued_track(room, first["queue_id"], "qremove") == "removed"
+    assert [track["title"] for track in room["queue"]] == ["Third", "Second"]
+    assert music_module._mutate_queued_track(room, "deadbeef00", "qremove") == "missing"
 
 
 def test_autoplay_setting_persists_per_chat(music_module, monkeypatch):

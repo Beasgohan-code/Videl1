@@ -48,9 +48,11 @@ Manual skips, stops, and disabled autoplay never trigger recommendations. The
 module also supports personal `/playlist` create/add/play/delete workflows and
 chat-based `/song` and `/video` uploads. The Rich now-playing
 card includes artwork, live progress, source/duration metadata, and responsive
-playback controls. The queue has a readable current/up-next layout. Requester
-labels, bounded queues/playlists, temporary per-track directories, media limits,
-and ordinary-emoji fallbacks round out the feature.
+playback controls. The queue has a readable current/up-next layout; admins and
+authorized users can move a queued track to the front or remove it from the
+queue without disturbing current playback. Requester labels, bounded queues and
+playlists, temporary per-track directories, media limits, and ordinary-emoji
+fallbacks round out the feature.
 This is a focused clone-worker implementation rather than a wholesale copy of
 Aoi's bot, services, or database.
 
