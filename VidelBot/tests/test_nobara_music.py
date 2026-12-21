@@ -77,6 +77,8 @@ def test_track_has_stable_callback_safe_identity_and_save_button(music_module):
     room["queue"].append(queued)
     buttons = [button for row in music_module._controls(room).inline_keyboard for button in row]
     assert any(button.callback_data == "nobara_music:save" for button in buttons)
+    assert any(button.callback_data == "nobara_music:seekback" for button in buttons)
+    assert any(button.callback_data == "nobara_music:seekfwd" for button in buttons)
     queue_markup = music_module._queue_keyboard(room, 0, 1)
     queue_callbacks = [button.callback_data for row in queue_markup.inline_keyboard for button in row]
     assert f"nobara_music:qplay:{queued['queue_id']}" in queue_callbacks
@@ -192,6 +194,8 @@ def test_vote_skip_callback_is_registered():
     assert any(re.compile(pattern).fullmatch("nobara_music:autoplay") for pattern in patterns)
     assert any(re.compile(pattern).fullmatch("nobara_music:qplay:0123456789") for pattern in patterns)
     assert any(re.compile(pattern).fullmatch("nobara_music:qremove:0123456789") for pattern in patterns)
+    assert any(re.compile(pattern).fullmatch("nobara_music:seekback") for pattern in patterns)
+    assert any(re.compile(pattern).fullmatch("nobara_music:seekfwd") for pattern in patterns)
 
 
 def test_vote_skip_callback_advances_only_after_threshold(music_module, monkeypatch):
@@ -245,6 +249,56 @@ def test_queue_track_actions_move_next_remove_and_ignore_stale_ids(music_module)
     assert music_module._mutate_queued_track(room, first["queue_id"], "qremove") == "removed"
     assert [track["title"] for track in room["queue"]] == ["Third", "Second"]
     assert music_module._mutate_queued_track(room, "deadbeef00", "qremove") == "missing"
+
+
+def test_seek_helper_updates_stream_and_clamps_invalid_positions(music_module, monkeypatch):
+    import asyncio
+    import sys
+    import types
+
+    class MediaStream:
+        def __init__(self, path, ffmpeg_parameters=None):
+            self.path = path
+            self.ffmpeg_parameters = ffmpeg_parameters
+
+    pytgcalls = types.ModuleType("pytgcalls")
+    pytgcalls.__path__ = []
+    pytgcalls_types = types.ModuleType("pytgcalls.types")
+    pytgcalls_types.MediaStream = MediaStream
+    monkeypatch.setitem(sys.modules, "pytgcalls", pytgcalls)
+    monkeypatch.setitem(sys.modules, "pytgcalls.types", pytgcalls_types)
+
+    class Calls:
+        def __init__(self):
+            self.streams = []
+
+        async def play(self, _chat_id, stream):
+            self.streams.append(stream)
+
+    async def render(_chat_id, _track):
+        return None
+
+    calls = Calls()
+    room = music_module._room(-100765)
+    room["current"] = {
+        "path": "/tmp/seek-test.mp3", "duration": 90,
+        "elapsed_before_pause": 15, "started_at": None,
+    }
+    room["paused"] = True
+    monkeypatch.setattr(music_module, "_calls", calls)
+    monkeypatch.setattr(music_module, "_render_panel", render)
+
+    async def scenario():
+        assert await music_module._seek_current(-100765, 25) == 25
+        assert await music_module._seek_current(-100765, 90) is None
+
+    asyncio.run(scenario())
+
+    assert len(calls.streams) == 1
+    assert calls.streams[0].path == "/tmp/seek-test.mp3"
+    assert calls.streams[0].ffmpeg_parameters == "-ss 25"
+    assert room["paused"] is False
+    assert room["current"]["elapsed_before_pause"] == 25
 
 
 def test_autoplay_setting_persists_per_chat(music_module, monkeypatch):

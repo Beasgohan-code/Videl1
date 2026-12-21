@@ -171,10 +171,12 @@ def _controls(room=None):
          colored_button("🔄 Auto on" if room.get("autoplay") else "🔄 Auto off",
                         callback_data="nobara_music:autoplay", style="success" if room.get("autoplay") else "default"),
          colored_button(f"🔁 ×{looping}", callback_data="nobara_music:loop", style="success" if looping else "default")],
-        [colored_button("🔉 −10", callback_data="nobara_music:voldown", style="default"),
+        [colored_button("⏪ 10s", callback_data="nobara_music:seekback", style="default"),
+         colored_button("🔉 −10", callback_data="nobara_music:voldown", style="default"),
          colored_button("🔇 Mute" if not room.get("muted") else "🔊 Unmute",
                         callback_data="nobara_music:mute", style="default"),
-         colored_button("🔊 +10", callback_data="nobara_music:volup", style="default")],
+         colored_button("🔊 +10", callback_data="nobara_music:volup", style="default"),
+         colored_button("⏩ 10s", callback_data="nobara_music:seekfwd", style="default")],
     ]
     current = room.get("current")
     if current:
@@ -224,6 +226,28 @@ def _elapsed_seconds(room, track):
     if started is not None and not room.get("paused"):
         elapsed += max(0.0, asyncio.get_running_loop().time() - started)
     return min(int(elapsed), track.get("duration") or int(elapsed))
+
+
+async def _seek_current(chat_id, target_seconds):
+    room = _room(chat_id)
+    current = room.get("current")
+    if not current or not current.get("path"):
+        return None
+    target = int(target_seconds)
+    duration = int(current.get("duration") or 0)
+    if target < 0 or (duration and target >= duration):
+        return None
+    from pytgcalls.types import MediaStream
+    now = asyncio.get_running_loop().time()
+    room["ignore_end_until"] = now + 1.0
+    await _calls.play(
+        chat_id, MediaStream(current["path"], ffmpeg_parameters=f"-ss {target}")
+    )
+    current["elapsed_before_pause"] = target
+    current["started_at"] = now - target
+    room["paused"] = False
+    await _render_panel(chat_id, current)
+    return target
 
 
 def _progress_bar(elapsed, duration, width=16):
@@ -1204,15 +1228,10 @@ async def music_admin_controls(_, message: Message):
             seconds = int(message.command[1])
             if seconds < 0 or (current["duration"] and seconds >= current["duration"]):
                 raise ValueError
-            from pytgcalls.types import MediaStream
-            now = asyncio.get_running_loop().time()
-            room["ignore_end_until"] = now + 1.0
-            await _calls.play(message.chat.id, MediaStream(current["path"], ffmpeg_parameters=f"-ss {seconds}"))
-            current["elapsed_before_pause"] = seconds
-            current["started_at"] = now - seconds
-            room["paused"] = False
-            await _render_panel(message.chat.id, current)
-            return await message.reply_text(f"⏩ Seeked to {_fmt_duration(seconds)}.")
+            position = await _seek_current(message.chat.id, seconds)
+            if position is None:
+                raise ValueError
+            return await message.reply_text(f"⏩ Seeked to {_fmt_duration(position)}.")
         except (IndexError, ValueError):
             return await message.reply_text("Use /seek seconds within the current track's duration.")
         except Exception as exc:
@@ -1220,7 +1239,7 @@ async def music_admin_controls(_, message: Message):
 
 
 @app.on_callback_query(filters.regex(
-    r"^nobara_music:(toggle|pause|resume|skip|vote|autoplay|stop|queue|qprev|qnext|loop|mute|volup|voldown|save|pllist|guide_(play|vplay|song|video)|q(play|remove):[a-f0-9]{10}|pl(view|play|delete|confirm|cancel):[a-f0-9]{16}|pladd:[a-f0-9]{16}:[a-f0-9]{10})$"
+    r"^nobara_music:(toggle|pause|resume|skip|vote|autoplay|stop|queue|qprev|qnext|seekback|seekfwd|loop|mute|volup|voldown|save|pllist|guide_(play|vplay|song|video)|q(play|remove):[a-f0-9]{10}|pl(view|play|delete|confirm|cancel):[a-f0-9]{16}|pladd:[a-f0-9]{16}:[a-f0-9]{10})$"
 ))
 async def music_button(_, query: CallbackQuery):
     if not query.message or not query.message.chat:
@@ -1432,6 +1451,20 @@ async def music_button(_, query: CallbackQuery):
             current["repeat"] = room["loop"]
             await _render_panel(chat_id, current)
         return await query.answer(f"Loop {'on' if room['loop'] else 'off'}")
+    if action in {"seekback", "seekfwd"}:
+        if not current or not current.get("path"):
+            return await query.answer("Nothing seekable is playing.", show_alert=True)
+        offset = -10 if action == "seekback" else 10
+        target = max(0, _elapsed_seconds(room, current) + offset)
+        if offset > 0 and current.get("duration"):
+            target = min(target, max(0, current["duration"] - 1))
+        try:
+            result = await _seek_current(chat_id, target)
+            if result is None:
+                return await query.answer("Could not seek this track.", show_alert=True)
+            return await query.answer(f"Seeked to {_fmt_duration(result)}")
+        except Exception:
+            return await query.answer("Seek control is unavailable.", show_alert=True)
     if action == "mute":
         try:
             if room["muted"]:

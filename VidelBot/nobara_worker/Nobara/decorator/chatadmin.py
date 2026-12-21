@@ -20,20 +20,44 @@ def get_privileged_users():
         sudoers.get("Chunins", [])
     )
 
-async def cache_all_admin(chat_id):
-    # Fetch all administrators in the chat
-    admins = [admin async for admin in app.get_chat_members(chat_id, filter=ChatMembersFilter.ADMINISTRATORS)]
+def _member_has_privilege(member, privilege_name):
+    if member.status == ChatMemberStatus.OWNER:
+        return True
+    if member.status != ChatMemberStatus.ADMINISTRATOR:
+        return False
+    privileges = getattr(member, "privileges", None)
+    return bool(privileges and getattr(privileges, privilege_name, False))
 
-        # Update privileges from admin data
+
+def _cache_member_privileges(cache, chat_id, member):
+    user_id = member.user.id
+    cache[(chat_id, user_id)] = {
+        "is_admin": member.status in [ChatMemberStatus.ADMINISTRATOR, ChatMemberStatus.OWNER],
+        "is_owner": member.status == ChatMemberStatus.OWNER,
+        "privileges": member.privileges if member.privileges else None,
+    }
+
+
+def _replace_chat_admin_cache(cache, chat_id, admins):
+    """Replace a single chat's cached admins without touching other chats."""
+    for key in tuple(cache):
+        if isinstance(key, tuple) and len(key) == 2 and key[0] == chat_id:
+            cache.pop(key, None)
     for admin in admins:
         user_id = admin.user.id
-        # Extract and cache privileges directly from the admin object
-        privileges = {
+        cache[(chat_id, user_id)] = {
             "is_admin": admin.status in [ChatMemberStatus.ADMINISTRATOR, ChatMemberStatus.OWNER],
             "is_owner": admin.status == ChatMemberStatus.OWNER,
             "privileges": admin.privileges if admin.privileges else None,
-            }
-        admin_cache[(chat_id, user_id)] = privileges
+        }
+    return len(admins)
+
+
+async def cache_all_admin(chat_id):
+    # Fetch completely before replacing: transient API failures leave the last
+    # known cache intact rather than clearing it to a misleading empty state.
+    admins = [admin async for admin in app.get_chat_members(chat_id, filter=ChatMembersFilter.ADMINISTRATORS)]
+    _replace_chat_admin_cache(admin_cache, chat_id, admins)
 
 async def fetch_admin_privileges(chat_id, user_id):
     """Fetch admin privileges from the Telegram API and cache them."""
@@ -62,26 +86,33 @@ def ensure_privilege(privilege_name):
             if user_id in privileged_users:
                 return await func(client, update, *args, **kwargs)
 
-            # Fetch admin privileges if not privileged
             chat_id = update.chat.id if isinstance(update, Message) else update.message.chat.id
-            cached_privileges = admin_cache.get((chat_id, user_id))
-            if not cached_privileges:
-                cached_privileges = await fetch_admin_privileges(chat_id, user_id)
+            try:
+                member = await app.get_chat_member(chat_id, user_id)
+            except Exception as exc:
+                log.warning("Could not verify current chat-admin privileges (%s)", type(exc).__name__)
+                denial = "Could not verify your current admin rights; command denied."
+                if isinstance(update, Message):
+                    await update.reply(denial)
+                elif isinstance(update, CallbackQuery):
+                    await update.answer(denial, show_alert=True)
+                return
 
-            member = await app.get_chat_member(chat_id, user_id)
-            if not member.status in [ChatMemberStatus.ADMINISTRATOR, ChatMemberStatus.OWNER]:
+            if member.status not in [ChatMemberStatus.ADMINISTRATOR, ChatMemberStatus.OWNER]:
                 if isinstance(update, Message):
                     await update.reply(USER_NOT_ADMIN)
                 elif isinstance(update, CallbackQuery):
                     await update.answer(USER_NOT_ADMIN, show_alert=True)
                 return
 
-            privileges_obj = cached_privileges["privileges"]
-            if not privileges_obj or not getattr(privileges_obj, privilege_name, False):
+            # Use the live Telegram member record for authorization and refresh
+            # the cache; cached privileges alone can outlive a demotion/change.
+            _cache_member_privileges(admin_cache, chat_id, member)
+            if not _member_has_privilege(member, privilege_name):
                 if isinstance(update, Message):
-                    await update.reply(f"𝖸𝗈𝗎 𝖭𝖾𝖾𝖽 𝖳𝗁𝖾 `{privilege_name}` 𝖯𝗋𝗂𝗏𝗂𝗅𝖾𝗀𝖾 𝖳𝗈 𝖴𝗌𝖾 𝖳𝗁𝗂𝗌 𝖢𝗈𝗆𝗆𝖺𝗇𝖽.")
+                    await update.reply(f"You need the {privilege_name} privilege to use this command.")
                 elif isinstance(update, CallbackQuery):
-                    await update.answer(f"𝖸𝗈𝗎 𝖭𝖾𝖾𝖽 𝖳𝗁𝖾 '{privilege_name}' 𝖯𝗋𝗂𝗏𝗂𝗅𝖾𝗀𝖾 𝖳𝗈 𝖴𝗌𝖾 𝖳𝗁𝗂𝗌.", show_alert=True)
+                    await update.answer(f"You need the {privilege_name} privilege to use this.", show_alert=True)
                 return
 
             return await func(client, update, *args, **kwargs)

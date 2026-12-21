@@ -1,6 +1,9 @@
 from pyrogram import filters
 from pyrogram.types import InlineKeyboardMarkup, InlineKeyboardButton, Message , CallbackQuery , ChatPrivileges
-from Nobara.decorator.chatadmin import fetch_admin_privileges ,  chatadmin , can_pin_messages , can_delete_messages , can_promote_members
+from Nobara.decorator.chatadmin import (
+    _replace_chat_admin_cache, fetch_admin_privileges, chatadmin,
+    can_pin_messages, can_delete_messages, can_promote_members,
+)
 from pyrogram.enums import ChatMembersFilter , ChatMemberStatus , ChatType , ParseMode
 from config import config as c
 import time
@@ -9,10 +12,31 @@ from pyrogram.errors import ChatAdminRequired, ChatInvalid , MessageDeleteForbid
 from Nobara.helper.user import resolve_user , LOWPROMOTE , PROMOTE , FULLPROMOTE , UNMUTE , MUTE
 from Nobara.database.rules_db import get_rules , set_rules ,  clear_rules
 import os , asyncio
+from urllib.parse import urlencode
 from Nobara.helper.log_helper import send_log, format_log
 from Nobara.decorator.errors import error
 from Nobara.decorator.save import save
 from Nobara.yumeko import CHAT_ADMIN_REQUIRED , USER_ALREADY_PROMOTED , USER_ALREADY_DEMOTED , USER_IS_OWNER
+
+
+def _invite_share_url(invite_link):
+    return f"https://t.me/share/url?{urlencode({'url': invite_link})}"
+
+
+async def _bot_can_invite(client, chat_id):
+    """Check the bot's actual invite privilege, not the chat's default member rights."""
+    try:
+        bot = getattr(client, "me", None) or await client.get_me()
+        member = await client.get_chat_member(chat_id, bot.id)
+    except Exception:
+        return False
+    if member.status == ChatMemberStatus.OWNER:
+        return True
+    return bool(
+        member.status == ChatMemberStatus.ADMINISTRATOR
+        and member.privileges
+        and member.privileges.can_invite_users
+    )
 
 
 @app.on_message(filters.command(["reload" , "admincache"] , prefixes=c.COMMAND_PREFIXES) & filters.group)
@@ -35,16 +59,9 @@ async def update_all_admin_cache(client, message: Message):
         # Fetch all administrators in the chat
         admins = [admin async for admin in app.get_chat_members(chat_id, filter=ChatMembersFilter.ADMINISTRATORS)]
 
-        # Update privileges from admin data
-        for admin in admins:
-            user_id = admin.user.id
-            # Extract and cache privileges directly from the admin object
-            privileges = {
-                "is_admin": admin.status in [ChatMemberStatus.ADMINISTRATOR, ChatMemberStatus.OWNER],
-                "is_owner": admin.status == ChatMemberStatus.OWNER,
-                "privileges": admin.privileges if admin.privileges else None,
-            }
-            admin_cache[(chat_id, user_id)] = privileges
+        # Replace this chat's cache as a unit so removed admins cannot retain
+        # cached permissions while caches for other groups remain untouched.
+        _replace_chat_admin_cache(admin_cache, chat_id, admins)
         # Update last reload time for this chat
         admin_cache_reload[chat_id] = current_time
 
@@ -202,17 +219,14 @@ async def get_last_pinned(client, message: Message):
 @save
 async def invite_link(client: app, message: Message):  # type: ignore
     try:
-        # Get the chat details
-        chat = await app.get_chat(message.chat.id)
-
-        # Ensure the bot is an admin to fetch the invite link
-        if not chat.permissions.can_invite_users:
-            await message.reply("𝖨 𝖭𝖾𝖾𝖽 𝖳𝗈 𝖡𝖾 𝖠𝗇 𝖠𝖽𝗆𝗂𝗇 𝖶𝗂𝗍𝗁 𝖨𝗇𝗏𝗂𝗍𝖾 𝖴𝗌𝖾𝗋 𝖯𝖾𝗋𝗆𝗂𝗌𝗌𝗂𝗈𝗇𝗌 𝖳𝗈 𝖦𝖾𝗍 𝖳𝗁𝖾 𝖨𝗇𝗏𝗂𝗍𝖾 𝖫𝗂𝗇𝗄!")
+        if not await _bot_can_invite(client, message.chat.id):
+            await message.reply("I need admin status with Invite Users permission to create a share link.")
             return
 
-        # Get or create the invite link
-        invite_link = await app.export_chat_invite_link(message.chat.id)
-        link = f"https://telegram.me/share/url?url={invite_link}"
+        # Get or create the invite link. Encode it as a query parameter so
+        # invite URLs containing reserved characters remain intact.
+        invite_link = await client.export_chat_invite_link(message.chat.id)
+        link = _invite_share_url(invite_link)
 
         # Inline keyboard with a "Share Link" button
         share_button = InlineKeyboardMarkup(
@@ -238,8 +252,9 @@ async def invite_link(client: app, message: Message):  # type: ignore
         await message.reply(CHAT_ADMIN_REQUIRED)
     except ChatInvalid:
         await message.reply("𝖨 𝖢𝗈𝗎𝗅𝖽𝗇'𝗍 𝖥𝖾𝗍𝖼𝗁 𝖳𝗁𝖾 𝖨𝗇𝗏𝗂𝗍𝖾 𝖫𝗂𝗇𝗄 𝖥𝗈𝗋 𝖳𝗁𝗂𝗌 𝖢𝗁𝖺𝗍.")
-    except Exception as e:
-        await message.reply(f"𝖠𝗇 𝖤𝗋𝗋𝗈𝗋 𝖮𝖼𝖼𝗎𝗋𝗋𝖾𝖽: {e}")
+    except Exception as exc:
+        log.warning("Could not generate a group invite link (%s)", type(exc).__name__)
+        await message.reply("Could not generate an invite link. Check that the bot has the required group permissions.")
 
 #==============================================================================================================================================#
 

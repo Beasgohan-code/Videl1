@@ -33,6 +33,15 @@ Nobara's additional dependency versions separate. `Python-ARQ` is installed
 without its Pyrogram dependency to avoid replacing WzGram. Additional module
 dependencies are in `requirements-runtime.txt`.
 
+## Manager admin controls
+
+Privilege-guarded admin commands check the current Telegram member privileges
+before acting and refresh that user's cached privilege snapshot. `/admincache`
+replaces the selected group's cache as a unit so demoted admins do not retain
+stale permissions; cache refreshes for one group leave other groups untouched.
+`/link` verifies the bot itself has Invite Users rights and URL-encodes the
+share target before sending it.
+
 ## Music module
 
 The Aoi-inspired `/music` Studio adds voice-chat `/play`, `/vplay`, `/playforce`,
@@ -48,7 +57,8 @@ Manual skips, stops, and disabled autoplay never trigger recommendations. The
 module also supports personal `/playlist` create/add/play/delete workflows and
 chat-based `/song` and `/video` uploads. The Rich now-playing
 card includes artwork, live progress, source/duration metadata, and responsive
-playback controls. The queue has a readable current/up-next layout; admins and
+playback controls, including ten-second seek buttons. The queue has a readable
+current/up-next layout; admins and
 authorized users can move a queued track to the front or remove it from the
 queue without disturbing current playback. Requester labels, bounded queues and
 playlists, temporary per-track directories, media limits, and ordinary-emoji
