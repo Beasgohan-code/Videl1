@@ -33,7 +33,9 @@ log = logging.getLogger(__name__)
 
 
 def _music_screen(title, body, **kwargs):
-    kwargs.setdefault("footer", f"{bot_display_name(app)} · /help")
+    clone_name = bot_display_name(app)
+    kwargs.setdefault("footer", f"{clone_name} · /help")
+    kwargs.setdefault("profile_name", clone_name)
     return _rich_screen(title, body, **kwargs)
 
 

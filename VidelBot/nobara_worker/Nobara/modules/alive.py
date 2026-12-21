@@ -64,6 +64,7 @@ async def alive_command(client: Client, message: Message):
         note="Everything is humming along.",
         quote="Your community tools are ready when you are.",
         footer=f"{bot_name} · /help",
+        profile_name=bot_name,
     )
     fallback_html = (
         f"<b>{html.escape(title)}</b><br>"

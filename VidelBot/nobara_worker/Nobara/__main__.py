@@ -263,6 +263,7 @@ async def start_cmd(_, message : Message):
     bot_name = bot_display_name(app)
     rich_html, fallback_html = rich_screen(
         f"{bot_name} · Home", body, footer=f"{bot_name} · /help",
+        profile_name=bot_name,
     )
     await reply_rich(
         message, rich_html, fallback_html,
@@ -284,6 +285,7 @@ def module_library_screen(prefixes):
         note=f"{module_count} guides · choose a tool to get started.",
         quote="Need a shortcut? Send /help followed by a word, like /help music.",
         footer=f"{bot_display_name(app)} · /help",
+        profile_name=bot_display_name(app),
     )
 
 
@@ -309,6 +311,7 @@ def module_search_screen(query, results):
         note="Search modules by name or by what you want to do.",
         quote="Try /help followed by a task, for example /help welcome.",
         footer=f"{bot_display_name(app)} · /help",
+        profile_name=bot_display_name(app),
     )
 
 
@@ -346,6 +349,7 @@ async def about_callback(_, clb: CallbackQuery):
         f"{bot_display_name(app)} · About", body,
         quote="Thanks for using this bot.",
         footer=f"{bot_display_name(app)} · /help",
+        profile_name=bot_display_name(app),
     )
     await edit_rich(
         clb.message, rich_html, fallback_html,
@@ -379,6 +383,7 @@ async def show_module_search_help(client, query: CallbackQuery):
         note=f"{len(LOADED_MODULES)} tools available.",
         quote="Use /help welcome text for a focused search.",
         footer=f"{bot_display_name(app)} · /help",
+        profile_name=bot_display_name(app),
     )
     await edit_rich(
         query.message, rich_html, fallback_html,
@@ -408,6 +413,7 @@ async def handle_help_callback(client, query: CallbackQuery):
         f"{bot_display_name(app)} · {module_name}", body,
         quote="Use Back to return to the command list.",
         footer=f"{bot_display_name(app)} · /help",
+        profile_name=bot_display_name(app),
     )
     await edit_rich(
         query.message, rich_html, fallback_html,
@@ -457,6 +463,7 @@ async def handle_home_callback(client, query: CallbackQuery):
         note="Group tools, all in one place.",
         quote="Tap Commands to browse the command list.",
         footer=f"{bot_display_name(app)} · /help",
+        profile_name=bot_display_name(app),
     )
     await edit_rich(
         query.message, rich_html, fallback_html,
@@ -484,6 +491,7 @@ async def start_command(client, message: Message):
         f"{bot_display_name(app)} · Group help", body,
         quote="Use the button to browse commands.",
         footer=f"{bot_display_name(app)} · /help",
+        profile_name=bot_display_name(app),
     )
     button = InlineKeyboardMarkup([[
         help_button(

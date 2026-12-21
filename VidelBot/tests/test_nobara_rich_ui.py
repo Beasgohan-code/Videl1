@@ -510,6 +510,13 @@ def test_rich_screen_has_rich_and_classic_quote_callouts():
     )
     assert "<h1>BEAST.GOHAN · Home</h1>" in clone_screen
     assert "BEAST.GOHAN · /help" in clone_screen + clone_fallback
+    profile_named, profile_named_fallback = _RICH_UI.rich_screen(
+        "Nobara · Home", "<p>Nobara internals stay hidden.</p>",
+        footer="Nobara · /help", profile_name="Nobara",
+    )
+    assert "<h1>Nobara · Home</h1>" in profile_named
+    assert "Nobara · /help" in profile_named + profile_named_fallback
+    assert "Videl Manager internals stay hidden." in profile_named_fallback
     assert "✨" not in rich_html and "✨" not in fallback_html
     assert "<blockquote>Need a hand?</blockquote>" in rich_html
     assert "<blockquote>Browse your tools.</blockquote>" in rich_html

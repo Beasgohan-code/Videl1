@@ -135,6 +135,7 @@ async def _reply(message, title, body, *, note=None, quote=None, reply_markup=No
     rich_html, fallback_html = rich_screen(
         f"🛡 {bot_display_name(app)} · {title}", body, note=note, quote=quote,
         footer=f"{bot_display_name(app)} · /help",
+        profile_name=bot_display_name(app),
     )
     return await reply_rich(
         message, rich_html, fallback_html, reply_markup=reply_markup,
@@ -146,6 +147,7 @@ async def _edit(message, title, body, *, note=None, quote=None, reply_markup=Non
     rich_html, fallback_html = rich_screen(
         f"🛡 {bot_display_name(app)} · {title}", body, note=note, quote=quote,
         footer=f"{bot_display_name(app)} · /help",
+        profile_name=bot_display_name(app),
     )
     return await edit_rich(
         message, rich_html, fallback_html, reply_markup=reply_markup,

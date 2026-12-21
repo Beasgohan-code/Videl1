@@ -162,14 +162,27 @@ def bot_display_name(client=None, fallback="Videl Manager"):
     return name[:64] or "Videl Manager"
 
 
-def _hide_upstream_brand(markup):
-    """Keep internal upstream branding out of user-visible worker screens."""
-    parts = _HTML_PARTS.split(str(markup or ""))
-    return "".join(
+def _hide_upstream_brand(markup, *, preserve=None):
+    """Hide upstream references while retaining the clone's trusted profile name."""
+    value = str(markup or "")
+    protected = []
+    profile_name = str(preserve or "").strip()
+    if profile_name:
+        def protect(match):
+            marker = f"\x00CLONE_PROFILE_{len(protected)}\x00"
+            protected.append((marker, match.group(0)))
+            return marker
+
+        value = re.sub(re.escape(profile_name), protect, value, flags=re.I)
+    parts = _HTML_PARTS.split(value)
+    rendered = "".join(
         part if part.startswith("<") and part.endswith(">")
         else re.sub(r"(?i)\bnobara\b", "Videl Manager", part)
         for part in parts
     )
+    for marker, name in protected:
+        rendered = rendered.replace(marker, name)
+    return rendered
 
 
 def format_start_message(template, user, bot):
@@ -939,13 +952,13 @@ def _classic_body(body):
     return value
 
 
-def rich_screen(title, body, *, note=None, quote=None, footer="Videl Manager · /help"):
+def rich_screen(title, body, *, note=None, quote=None, footer="Videl Manager · /help", profile_name=None):
     """Compose a concise rich screen and an HTML-only fallback for older clients."""
-    title = _hide_upstream_brand(str(title or "Videl Manager"))
+    title = _hide_upstream_brand(str(title or "Videl Manager"), preserve=profile_name)
     body = _hide_upstream_brand(body or "")
     note = _hide_upstream_brand(note) if note else note
     quote = _hide_upstream_brand(quote) if quote else quote
-    footer = _hide_upstream_brand(str(footer or "Videl Manager · /help"))
+    footer = _hide_upstream_brand(str(footer or "Videl Manager · /help"), preserve=profile_name)
     rich_parts = [
         rg.rich_heading(html.escape(title, quote=False), level=1),
         rg.rich_hr(),
