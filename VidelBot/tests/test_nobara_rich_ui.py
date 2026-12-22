@@ -105,13 +105,26 @@ def test_manager_welcome_is_compact_spaced_and_uses_live_details():
         57,
     )
     assert '<img src="https://example.com/welcome.jpg" /><br><br>' in body
-    assert "<b>Welcome, <a href=\"tg://user?id=42\">Ari</a></b><br>" in body
-    assert "<a href=\"tg://user?id=99\">Videl</a> is ready to help manage your group." in body
-    assert "<b>Online</b> · <code>1d 1h&amp;&lt;</code> · 57 tools ready" in body
-    assert "• Moderation and spam control<br>" in body
-    assert "• Member welcomes and group tools<br>" in body
-    assert "Use the Commands button below to browse." in body
+    assert "<p><b>Hey, <a href=\"tg://user?id=42\">Ari</a></b> 👋<br>" in body
+    assert "I'm <a href=\"tg://user?id=99\">Videl</a> — your versatile group-management assistant.</p>" in body
+    assert "<blockquote><b>What I can do</b><br>" in body
+    assert "01 · Seamless group management<br>" in body
+    assert "02 · Powerful moderation tools<br>" in body
+    assert "03 · Welcomes and community features<br>" in body
+    assert "04 · Music, media, and fun</blockquote>" in body
+    assert "<p><i>Online · <code>1d 1h&amp;&lt;</code> · 57 tools ready</i></p>" in body
     assert "Nobara" not in body and "ExampleBot" not in body
+
+    rich_html, fallback_html = _RICH_UI.rich_screen(
+        "Welcome to BEAST.GOHAN", body,
+        note="Your groups, made easier.",
+        quote="Tap Commands below to explore modules and commands.",
+        footer="BEAST.GOHAN · /help", profile_name="BEAST.GOHAN",
+    )
+    assert "<h1>Welcome to BEAST.GOHAN</h1>" in rich_html
+    assert "<blockquote>Your groups, made easier.</blockquote>" in rich_html
+    assert "<blockquote>Tap Commands below to explore modules and commands.</blockquote>" in rich_html
+    assert "01 · Seamless group management" in fallback_html
 
 
 def test_user_visible_music_and_version_copy_avoids_upstream_brand():
@@ -361,6 +374,11 @@ def test_start_handler_sends_one_polished_screen_without_fake_animation_or_cache
         for node in calls
     )
     assert sum(isinstance(node.func, ast.Name) and node.func.id == "reply_rich" for node in calls) == 1
+    assert "default_start_body(\n            user_mention," in source
+    assert 'f"Welcome to {bot_name}" if not start_message else f"{bot_name} · Home"' in source
+    assert 'note="Your groups, made easier." if not start_message else None' in source
+    assert 'quote="Tap Commands below to explore modules and commands." if not start_message else None' in source
+    assert "preserve_profile_name_in_body=not bool(start_message)" in source
 
 
 def test_help_callback_navigation_acknowledges_queries_and_handles_stale_buttons():
@@ -517,6 +535,11 @@ def test_rich_screen_has_rich_and_classic_quote_callouts():
     assert "<h1>Nobara · Home</h1>" in profile_named
     assert "Nobara · /help" in profile_named + profile_named_fallback
     assert "Videl Manager internals stay hidden." in profile_named_fallback
+    profile_mention, profile_mention_fallback = _RICH_UI.rich_screen(
+        "Welcome to Nobara", '<p>I\'m <a href="tg://user?id=99">Nobara</a>.</p>',
+        profile_name="Nobara", preserve_profile_name_in_body=True,
+    )
+    assert 'I\'m <a href="tg://user?id=99">Nobara</a>.' in profile_mention + profile_mention_fallback
     assert "✨" not in rich_html and "✨" not in fallback_html
     assert "<blockquote>Need a hand?</blockquote>" in rich_html
     assert "<blockquote>Browse your tools.</blockquote>" in rich_html

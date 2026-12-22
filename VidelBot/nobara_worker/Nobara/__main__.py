@@ -202,20 +202,20 @@ def format_uptime(seconds):
 
 
 def default_start_body(user_mention, bot_mention, start_picture, uptime, module_count):
-    """Build a compact, readable default welcome; owner-customized copy remains untouched."""
+    """Build a personalized, ordered default welcome; custom copy remains untouched."""
     picture = rich_image(start_picture)
     if picture:
         picture += "<br><br>"
     return (
         picture
-        + f"<b>Welcome, {user_mention}</b><br>"
-        + f"{bot_mention} is ready to help manage your group.<br><br>"
-        + f"<b>Online</b> · <code>{html.escape(uptime)}</code> · {int(module_count)} tools ready<br><br>"
-        + "<b>Quick start</b><br>"
-        + "• Moderation and spam control<br>"
-        + "• Member welcomes and group tools<br>"
-        + "• Music, media, and more<br><br>"
-        + "Use the Commands button below to browse."
+        + f"<p><b>Hey, {user_mention}</b> 👋<br>"
+        + f"I'm {bot_mention} — your versatile group-management assistant.</p>"
+        + "<blockquote><b>What I can do</b><br>"
+        + "01 · Seamless group management<br>"
+        + "02 · Powerful moderation tools<br>"
+        + "03 · Welcomes and community features<br>"
+        + "04 · Music, media, and fun</blockquote>"
+        + f"<p><i>Online · <code>{html.escape(uptime)}</code> · {int(module_count)} tools ready</i></p>"
     )
 
 
@@ -246,6 +246,7 @@ async def start_cmd(_, message : Message):
     start_picture = str(start_settings.get("start_pic") or "").strip() or config.START_IMG_URL
     user_mention = message.from_user.mention(style="html")
     bot_mention = app.me.mention(style="html")
+    bot_name = bot_display_name(app)
     if start_message:
         picture = rich_image(start_picture)
         if picture:
@@ -260,10 +261,14 @@ async def start_cmd(_, message : Message):
             format_uptime(time.time() - start_time),
             len(LOADED_MODULES),
         )
-    bot_name = bot_display_name(app)
     rich_html, fallback_html = rich_screen(
-        f"{bot_name} · Home", body, footer=f"{bot_name} · /help",
+        f"Welcome to {bot_name}" if not start_message else f"{bot_name} · Home",
+        body,
+        note="Your groups, made easier." if not start_message else None,
+        quote="Tap Commands below to explore modules and commands." if not start_message else None,
+        footer=f"{bot_name} · /help",
         profile_name=bot_name,
+        preserve_profile_name_in_body=not bool(start_message),
     )
     await reply_rich(
         message, rich_html, fallback_html,

@@ -952,10 +952,13 @@ def _classic_body(body):
     return value
 
 
-def rich_screen(title, body, *, note=None, quote=None, footer="Videl Manager · /help", profile_name=None):
+def rich_screen(title, body, *, note=None, quote=None, footer="Videl Manager · /help", profile_name=None,
+                preserve_profile_name_in_body=False):
     """Compose a concise rich screen and an HTML-only fallback for older clients."""
     title = _hide_upstream_brand(str(title or "Videl Manager"), preserve=profile_name)
-    body = _hide_upstream_brand(body or "")
+    body = _hide_upstream_brand(
+        body or "", preserve=profile_name if preserve_profile_name_in_body else None
+    )
     note = _hide_upstream_brand(note) if note else note
     quote = _hide_upstream_brand(quote) if quote else quote
     footer = _hide_upstream_brand(str(footer or "Videl Manager · /help"), preserve=profile_name)
