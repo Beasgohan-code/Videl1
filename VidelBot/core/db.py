@@ -43,7 +43,6 @@ class VidelDB:
             (self.db["payments"], "charge_id", {"unique": True, "sparse": True}),
             (self.db["payments"], [("user", 1)], {}),
             (self.db["payments"], [("date", -1)], {}),
-            (self.db["group_warns"], [("chat_id", 1), ("user_id", 1)], {}),
             (self.db["checklists"], [("owner", 1)], {}),
             (self.users, "referred_by", {"sparse": True}),
         ]

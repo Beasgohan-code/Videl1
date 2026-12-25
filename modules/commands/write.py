@@ -1,13 +1,11 @@
 import os
 
 from Videl.custom_filter import register
-from Videl.helper.disable import disable
 from Videl.utils.async_http import get
 from Videl.utils.decorators import *
 
 
-@register(pattern="write", disable=True)
-@disable
+@register(pattern="write")
 @rate_limit(RATE_LIMIT_HEAVY)
 async def writer(client, m):
     async def process_text(text):

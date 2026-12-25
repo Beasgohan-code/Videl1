@@ -1,5 +1,5 @@
 # ─────────────────────────────────────────────────────────────
-#  Videl – all-in-one Telegram utility & group-management bot
+#  Videl – all-in-one Telegram utility and File Store bot
 #
 #  Root Dockerfile (outside VidelBot/):
 #    • docker build -t videl .                 (repo root context — default)
@@ -17,12 +17,13 @@ ENV DEBIAN_FRONTEND=noninteractive \
     PIP_DISABLE_PIP_VERSION_CHECK=1 \
     PIP_ROOT_USER_ACTION=ignore \
     TZ="Asia/Kolkata" \
-    PORT=8080
+    PORT=8080 \
+    NOBARA_PYTHON=/app/nobara_venv/bin/python
 
 # ffmpeg/mediainfo → encoder, auto-rename, mediainfo · mkvtoolnix/fontconfig → hardsub
 # git → /update · 7z/unrar → archive extract · tini → proper PID 1 (clean SIGTERM)
 RUN apt-get update && apt-get install -y --no-install-recommends \
-        ffmpeg mediainfo mkvtoolnix fontconfig git wget ca-certificates tzdata tini \
+        ffmpeg mediainfo mkvtoolnix fontconfig git wget ca-certificates tzdata tini aria2 \
         gcc python3-dev \
         p7zip-full unzip unrar-free \
     && rm -rf /var/lib/apt/lists/*
@@ -31,13 +32,13 @@ WORKDIR /app
 
 # Dependencies first → cached layer when only application code changes.
 # Install requirements, then remove richgram's transitive `kurigram` package and
-# force-reinstall `wzgram==3.1.6` so `pyrogram` resolves to WzGram Layer 232.
+# force-reinstall the same pinned WzGram version as CI and requirements.txt.
 COPY requirements.txt /tmp/requirements.txt
 RUN pip install --upgrade pip \
     && pip install -r /tmp/requirements.txt \
     && (pip uninstall -y kurigram || true) \
-    && pip install --no-deps --force-reinstall wzgram==3.1.6 \
-    && python3 -c "import pyrogram, richgram, aiogram; assert pyrogram.__version__ == '3.1.6' and richgram.RICH_AVAILABLE" \
+    && pip install --no-deps --force-reinstall wzgram==3.1.7 \
+    && python3 -c "import pyrogram, richgram, aiogram; assert pyrogram.__version__ == '3.1.7' and richgram.RICH_AVAILABLE" \
     && rm /tmp/requirements.txt
 
 # Copy VidelBot/ from the repo root context into /app (falls back cleanly if context is VidelBot/).
@@ -49,6 +50,17 @@ RUN set -eu; \
     test -f /app/run.py || { echo "run.py not found – check the build context"; exit 1; }; \
     chmod +x /app/extract 2>/dev/null || true; \
     mkdir -p /app/downloads /app/logs
+
+# Give Nobara its own dependency layer. System-site-packages exposes Videl's
+# WzGram Pyrogram API, while Nobara-specific versions cannot downgrade Videl's
+# HTTP/media dependencies. Python-ARQ is installed without its pyrogram extra;
+# its import-time dependencies are listed explicitly in requirements-runtime.
+RUN python3 -m venv --system-site-packages /app/nobara_venv \
+    && /app/nobara_venv/bin/pip install -r /app/nobara_worker/requirements-runtime.txt \
+    && /app/nobara_venv/bin/pip install --no-deps -r /app/nobara_worker/requirements-voice.txt \
+    && /app/nobara_venv/bin/pip install --no-deps Python-ARQ \
+    && /app/nobara_venv/bin/python -c "import pyrogram; assert pyrogram.__version__ == '3.1.7'" \
+    && python3 -c "import pyrogram, richgram, aiogram; assert pyrogram.__version__ == '3.1.7' and richgram.RICH_AVAILABLE"
 
 RUN python3 -m compileall -q /app
 

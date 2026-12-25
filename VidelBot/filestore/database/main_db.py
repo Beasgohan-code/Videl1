@@ -88,13 +88,19 @@ class MainDB:
         managed: bool = False,
         restore_deleted: bool = False,
         expected_old_token: str | None = None,
+        clone_profile: str = "filestore",
     ) -> dict:
-        """Insert a clone, or explicitly restore an owner's soft-deleted record.
+        """Insert a selected profile (File Store for older callers) or restore saved mode.
 
-        MongoDB's unique _id prevents check-then-write races. Restoration uses
-        a single conditional update and leaves other stored data unchanged.
+        Legacy records with unknown profile fields are preserved but cannot be
+        converted through this path. Missing profile means legacy File Store.
         """
+        if clone_profile not in {"filestore", "nobara"}:
+            raise BotRegistrationConflict
+        if restore_deleted and not isinstance(expected_old_token, str):
+            raise BotRegistrationConflict
         doc = {
+            "clone_profile": clone_profile,
             "_id": bot_id,
             "owner_id": owner_id,
             "bot_token_encrypted": bot_token_encrypted,
@@ -112,6 +118,8 @@ class MainDB:
                 "start_message": "",
                 "force_pic": "",
                 "permanent_link": False,
+                "nobara_support_link": "",
+                "nobara_music_session_encrypted": "",
             },
             "shortener": {
                 "enabled": False,
@@ -122,11 +130,17 @@ class MainDB:
         if restore_deleted:
             if not isinstance(expected_old_token, str):
                 raise BotRegistrationConflict
+            match = {"_id": bot_id, "owner_id": owner_id, "is_deleted": True,
+                     "bot_token_encrypted": expected_old_token}
+            match["$or"] = [
+                {"clone_profile": {"$exists": False}},
+                {"clone_profile": {"$in": ["filestore", "nobara"]}},
+            ]
             restored = await self.bots.find_one_and_update(
-                {"_id": bot_id, "owner_id": owner_id, "is_deleted": True,
-                 "bot_token_encrypted": expected_old_token},
+                match,
                 {"$set": {"bot_token_encrypted": bot_token_encrypted,
                           "bot_username": bot_username, "log_channel_id": log_channel_id,
+                          "clone_profile": clone_profile,
                           "is_active": True, "is_deleted": False, "managed": bool(managed)}},
                 return_document=ReturnDocument.AFTER,
                 collation=Collation("simple"),
@@ -135,7 +149,9 @@ class MainDB:
                 raise BotRegistrationConflict
             return restored
         try:
-            await self.bots.insert_one(dict(doc))
+            result = await self.bots.insert_one(dict(doc))
+            if not result.acknowledged:
+                raise RuntimeError("Clone registration was not acknowledged")
         except DuplicateKeyError:
             raise BotRegistrationConflict from None
         return doc
@@ -168,10 +184,101 @@ class MainDB:
         cursor = self.bots.find({})
         return await cursor.to_list(length=None)
 
-    async def get_all_active_bots(self) -> list:
-        """Get all active bots for worker engine startup."""
-        cursor = self.bots.find({"is_active": True})
+    async def get_clone_directory_records(self) -> list:
+        """Read only fields needed for owner directory views; never fetch credentials."""
+        projection = {"_id": 1, "owner_id": 1, "bot_username": 1,
+                      "clone_profile": 1, "is_active": 1, "is_deleted": 1}
+        cursor = self.bots.find({}, projection)
         return await cursor.to_list(length=None)
+
+    @staticmethod
+    def _clone_directory_projection() -> dict:
+        return {"_id": 1, "owner_id": 1, "bot_username": 1,
+                "clone_profile": 1, "is_active": 1, "is_deleted": 1}
+
+    @staticmethod
+    def _clone_directory_valid_filter() -> dict:
+        """DB-side filter for valid, non-deleted clone directory records.
+
+        Mirrors `valid_registry_id` + the owner directory's deletion rules:
+        numeric `_id` in Telegram range (doubles excluded; bools/strings fail
+        the range comparison), and `is_deleted` missing or exactly False.
+        Callers still re-validate in Python before display.
+        """
+        return {
+            "_id": {"$gt": 0, "$lt": 9223372036854775807, "$not": {"$type": "double"}},
+            "$or": [{"is_deleted": {"$exists": False}}, {"is_deleted": False}],
+        }
+
+    async def get_clone_directory_page(self, page: int, page_size: int) -> list:
+        """Return one bounded page of valid directory records, sorted by `_id`."""
+        page = max(1, int(page))
+        page_size = max(1, int(page_size))
+        cursor = (self.bots.find(self._clone_directory_valid_filter(),
+                                 self._clone_directory_projection())
+                  .sort("_id", 1).skip((page - 1) * page_size).limit(page_size))
+        return await cursor.to_list(length=page_size)
+
+    async def count_clone_directory_records(self) -> int:
+        """Count valid, non-deleted directory records without loading them."""
+        return await self.bots.count_documents(self._clone_directory_valid_filter())
+
+    async def count_invalid_clone_directory_records(self) -> int:
+        """Count non-deleted records excluded as invalid (never fetched)."""
+        non_deleted = await self.bots.count_documents({"is_deleted": {"$ne": True}})
+        valid = await self.bots.count_documents(self._clone_directory_valid_filter())
+        return max(0, non_deleted - valid)
+
+    async def clone_directory_support_counts(self) -> dict:
+        """Count supported File Store/Nobara profiles separately from legacy modes."""
+        filt = self._clone_directory_valid_filter()
+        total = await self.bots.count_documents(filt)
+        filestore = await self.bots.count_documents({
+            "$and": [filt, {"$or": [{"clone_profile": {"$exists": False}},
+                                     {"clone_profile": "filestore"}]}]
+        })
+        nobara = await self.bots.count_documents({"$and": [filt, {"clone_profile": "nobara"}]})
+        return {"filestore": filestore, "nobara": nobara,
+                "unsupported": max(0, total - filestore - nobara), "total": total}
+
+    async def iter_clone_directory_ids(self):
+        """Stream valid directory `_id`s one at a time (bounded memory)."""
+        cursor = self.bots.find(self._clone_directory_valid_filter(),
+                                {"_id": 1}).sort("_id", 1)
+        async for doc in cursor:
+            yield doc["_id"]
+
+    async def get_all_active_bots(self) -> list:
+        """Get active supported workers; unknown legacy profiles are never started."""
+        cursor = self.bots.find({
+            "is_active": True,
+            "is_deleted": {"$ne": True},
+            "$or": [{"clone_profile": {"$exists": False}},
+                    {"clone_profile": {"$in": ["filestore", "nobara"]}}],
+        })
+        return await cursor.to_list(length=None)
+
+    async def get_active_clone_sweep_records(self) -> list:
+        """Projected active records for the idle sweep (no unrelated fields)."""
+        projection = {"_id": 1, "owner_id": 1, "is_active": 1, "is_deleted": 1,
+                      "bot_token_encrypted": 1, "clone_profile": 1,
+                      "last_active": 1, "created_at": 1, "bot_username": 1,
+                      "inactive_warned": 1}
+        cursor = self.bots.find({
+            "is_active": True,
+            "is_deleted": {"$ne": True},
+            "$or": [{"clone_profile": {"$exists": False}},
+                    {"clone_profile": {"$in": ["filestore", "nobara"]}}],
+        }, projection)
+        return await cursor.to_list(length=None)
+
+    async def count_all_clone_records(self) -> int:
+        """Count every registry record (including deleted/invalid) without loading."""
+        return await self.bots.count_documents({})
+
+    async def count_active_clone_records(self) -> int:
+        """Count records marked active without loading full bot records."""
+        return await self.bots.count_documents({"is_active": True})
 
     async def delete_bot(self, bot_id: int) -> bool:
         """Soft-delete a bot (keeps data for transfer)."""
@@ -192,12 +299,21 @@ class MainDB:
             return True
         return False
 
-    async def transfer_owner(self, bot_id: int, new_owner: int):
-        """Give a clone to another user (keeps users, files, links and settings)."""
-        await self.bots.update_one(
-            {"_id": bot_id},
+    async def transfer_owner(self, bot_id: int, new_owner: int, *, expected_owner: int | None = None) -> bool:
+        """Transfer a clone without overwriting a concurrent ownership change.
+
+        The optional owner guard lets older internal callers retain the same API,
+        while user-confirmed transfers can fail closed if ownership changed after
+        the confirmation screen was opened.
+        """
+        selector = {"_id": bot_id}
+        if expected_owner is not None:
+            selector["owner_id"] = expected_owner
+        result = await self.bots.update_one(
+            selector,
             {"$set": {"owner_id": new_owner, "transferred_at": datetime.now(timezone.utc)}},
         )
+        return bool(getattr(result, "matched_count", 0))
 
     async def set_bot_active(self, bot_id: int, active: bool):
         """Enable or disable a bot. Turning it on also restarts the inactivity clock – otherwise a clone
@@ -209,6 +325,47 @@ class MainDB:
         else:
             update = {"$set": {"is_active": False}}
         await self.bots.update_one({"_id": bot_id}, update)
+
+    async def reactivate_inactive_if_unchanged(self, bot: dict) -> bool:
+        """Mark a previously read inactive clone active, only if key state still matches.
+
+        A failed acknowledgement is uncertain and must not be retried blindly.
+        This is not a lifecycle lease or transaction with the Telegram client.
+        """
+        match = {"_id": bot["_id"], "owner_id": bot["owner_id"], "is_active": False,
+                 "$or": [{"clone_profile": {"$exists": False}},
+                         {"clone_profile": {"$in": ["filestore", "nobara"]}}]}
+        for field in ("is_deleted", "bot_token_encrypted", "last_active", "clone_profile"):
+            match[field] = ({"$exists": True, "$eq": bot[field]} if field in bot
+                            else {"$exists": False})
+        update = {"$set": {"is_active": True, "last_active": datetime.now(timezone.utc)},
+                  "$unset": {"deactivated_at": "", "deactivated_reason": "", "inactive_warned": ""}}
+        result = await self.bots.update_one(match, update)
+        if not result.acknowledged:
+            raise RuntimeError("Reactivation write was not acknowledged")
+        return result.matched_count == 1
+
+    async def deactivate_inactive_if_unchanged(self, bot: dict) -> bool:
+        """Conditionally mark a previously inspected active clone inactive.
+
+        This write is not atomic with stopping a Telegram client, other writers,
+        or in-memory activity. Failed acknowledgements remain uncertain.
+        """
+        match = {"_id": bot["_id"], "owner_id": bot["owner_id"], "is_active": True,
+                 "$or": [{"clone_profile": {"$exists": False}},
+                         {"clone_profile": {"$in": ["filestore", "nobara"]}}]}
+        for field in ("is_deleted", "bot_token_encrypted", "last_active", "created_at",
+                      "clone_profile"):
+            match[field] = ({"$exists": True, "$eq": bot[field]} if field in bot
+                            else {"$exists": False})
+        result = await self.bots.update_one(
+            match,
+            {"$set": {"is_active": False, "deactivated_at": datetime.now(timezone.utc),
+                      "deactivated_reason": "inactive"}, "$unset": {"inactive_warned": ""}},
+        )
+        if not result.acknowledged:
+            raise RuntimeError("Inactivity update was not acknowledged")
+        return result.matched_count == 1
 
     async def deactivate_inactive(self, bot_id: int):
         """Switch a clone off because nobody used it for CLONE_INACTIVE_DAYS."""

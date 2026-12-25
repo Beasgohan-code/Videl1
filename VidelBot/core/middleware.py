@@ -48,7 +48,35 @@ class _Seen:
 
 
 SEEN = _Seen()
-DROPPED = {"n": 0}
+DROPPED = {"n": 0, "startup": 0}
+_STARTUP_ACCEPT_AFTER = None
+
+
+def begin_update_startup():
+    """Close message dispatch during login so queued offline updates are discarded."""
+    global _STARTUP_ACCEPT_AFTER
+    _STARTUP_ACCEPT_AFTER = None
+    DROPPED["startup"] = 0
+    SEEN.clear()
+
+
+def mark_update_startup_complete():
+    """Begin accepting only messages timestamped after the client is online."""
+    global _STARTUP_ACCEPT_AFTER
+    _STARTUP_ACCEPT_AFTER = time.time()
+    if DROPPED["startup"]:
+        log.info("discarded %s incoming message(s) queued before startup", DROPPED["startup"])
+
+
+def _is_prestart_message(message, accept_after):
+    """True while boot is closed or when Telegram timestamps the message before readiness."""
+    if accept_after is None:
+        return True
+    message_date = getattr(message, "date", None)
+    try:
+        return float(message_date.timestamp()) < float(accept_after)
+    except (AttributeError, TypeError, ValueError, OverflowError):
+        return False
 
 
 def _replayed(key) -> bool:
@@ -61,6 +89,9 @@ def _replayed(key) -> bool:
 
 @Client.on_message(filters.incoming, group=-20)
 async def drop_replayed_messages(client: Client, message: Message):
+    if _is_prestart_message(message, _STARTUP_ACCEPT_AFTER):
+        DROPPED["startup"] += 1
+        raise StopPropagation
     chat = getattr(getattr(message, "chat", None), "id", None)
     if chat is not None and message.id and _replayed(("m", id(client), chat, message.id)):
         raise StopPropagation
@@ -87,18 +118,10 @@ def _is_command(message: Message) -> bool:
     return text.startswith("/")
 
 
-_ANON_GROUP_MOD_CMDS = frozenset({
-    "gsettings", "gban", "gunban", "kick", "punch", "mute", "unmute",
-    "warn", "unwarn", "warns", "warnconfig", "warnrecover", "faq", "tag", "deltag", "clearreactions", "delreactions",
-    "topic", "joinmode", "rules", "setrules", "welcome", "goodbye",
-    "lock", "unlock", "gfilter", "delfilter", "gfilters", "antiraid",
-})
-
-
 @Client.on_message(filters.incoming & ~filters.service, group=-5)
 async def senderless_gate(client: Client, message: Message):
     """Channel posts and anonymous-admin messages have no from_user; every module expects one.
-    Let /id and group-moderation commands from anonymous group admins through; drop the rest."""
+    Let /id through; drop other senderless updates so handlers never see an absent user."""
     if message.from_user:
         return
     text = message.text or message.caption or ""
@@ -111,8 +134,6 @@ async def senderless_gate(client: Client, message: Message):
         and message.sender_chat
         and message.sender_chat.id == message.chat.id
     )
-    if is_anon_grp and cmd in _ANON_GROUP_MOD_CMDS:
-        return
     if _is_command(message) and is_anon_grp:
         try:
             await message.reply_text("👤 You're posting as the group (anonymous admin). "

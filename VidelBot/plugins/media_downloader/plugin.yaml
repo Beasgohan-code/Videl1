@@ -1,0 +1,33 @@
+name: media_downloader
+version: 1.0.0
+author: Videl
+description: Auto-detect media links, preview metadata, choose format or torrent file, and enforce a download-size cap
+entry: plugin.py
+min_bot_version: 3.0.0
+dependencies:
+  - gallery-dl==1.32.22
+  - streamlink==8.6.3
+  - yt-dlp==2026.10.26
+optional_env:
+  - QBITTORRENT_URL
+  - QBITTORRENT_USERNAME
+  - QBITTORRENT_PASSWORD
+  - QBITTORRENT_DOWNLOAD_DIR
+permissions:
+  - network
+  - filesystem
+  - subprocess
+  - media
+  - telegram
+commands:
+  - name: download
+    description: Preview a public media link, then choose quality and a maximum download size
+    usage: /download https://public-media.example/item
+  - name: media
+    description: Alias for /download
+    usage: /media https://public-media.example/item
+callbacks:
+  - pattern: '^md:(adult|premium|quality|size|download|torrent|file|page):'
+    description: Accept terms, inspect a torrent, choose a file or quality, set size cap, or start a download
+tags: [media, downloader, aria2, qBittorrent, telegram, yt-dlp, gallery-dl, streamlink]
+enabled_by_default: true

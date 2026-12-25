@@ -2,7 +2,6 @@ from pyrogram.errors import ChatWriteForbidden
 from pyrogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 
 from Videl.custom_filter import register
-from Videl.helper.disable import disable
 from Videl.utils.async_http import get
 
 
@@ -16,8 +15,7 @@ async def get_ud_definition(text):
     return None
 
 
-@register(pattern="ud", disable=True)
-@disable
+@register(pattern="ud")
 async def ud_command(client, message):
     words = (message.text or "").split(" ")
 
@@ -51,8 +49,7 @@ async def ud_command(client, message):
         await message.reply_text(reply_text)
 
 
-@register(pattern="define", disable=True)
-@disable
+@register(pattern="define")
 async def define_command(client, message):
     user_input = (message.text or "").split(None, 1)[1]
 

@@ -1,0 +1,34 @@
+# Runtime dependencies for the vendored Nobara clone modules.
+# Pyrogram is intentionally omitted: the host supplies WzGram's compatible
+# Pyrogram API, which must not be replaced by pyrofork in the shared runtime.
+uvloop
+cachetools
+telethon
+tgcrypto
+httpx[http2]==0.28.1
+speedtest-cli
+beautifulsoup4
+pytz
+unidecode
+telegraph
+gtts
+gpytranslate
+opencv-python-headless
+lottie
+blackpink
+openai>=1,<2
+apscheduler>=3.10,<4
+lexica-api
+python-telegram-bot[job-queue]>=20,<23
+yt-dlp
+moviepy
+psutil
+rich
+aiofiles
+ffmpeg-python
+numpy
+youtube-search
+youtube-search-python
+pyjokes
+lyricsgenius
+dotmap

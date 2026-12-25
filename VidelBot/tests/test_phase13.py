@@ -187,7 +187,8 @@ def test_menu_button_edits_into_a_rich_screen_and_marks_it():
     q.message._client = c
     run(menu_callbacks(c, q))
     p = s.last("EditMessageText")
-    assert p and "<h1>ℹ️ About Videl</h1>" in p["rich_message"]["html"]
+    assert p and "<h1><tg-emoji emoji-id=\"" in p["rich_message"]["html"]
+    assert ">ℹ</tg-emoji>️ About Videl</h1>" in p["rich_message"]["html"]
     assert "parse_mode" not in p and "text" not in p                  # text-only fields dropped
     assert rich.is_rich(q.message.chat.id, q.message.id)
 

@@ -12,7 +12,6 @@ from pyrogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 
 from Videl import db
 from Videl.custom_filter import register
-from Videl.helper.disable import disable
 
 pkang = db.pkang
 
@@ -26,8 +25,7 @@ def get_emoji(v):
     return None
 
 
-@register(pattern="pkang|packkang", disable=True)
-@disable
+@register(pattern="pkang|packkang")
 async def pck_kang__(client, message):
     if not message.reply_to_message_id:
         return await message.reply_text("Please reply to a sticker.")

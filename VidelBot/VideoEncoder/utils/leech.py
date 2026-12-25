@@ -14,6 +14,7 @@ import base64
 import ipaddress
 import socket
 import html
+import shutil
 import json
 import os
 import re
@@ -61,26 +62,36 @@ def _ip_blocked(ip: str) -> bool:
     return not addr.is_global or addr.is_multicast
 
 
-async def check_public(url: str):
-    """LeechError unless `url` is http(s) and every address its host resolves to is public."""
+async def _public_addresses(url: str) -> list[str]:
+    """Resolve an HTTP(S) URL and return only public addresses suitable for DNS pinning."""
     u = urlparse(url)
-    if u.scheme not in ("http", "https") or not u.hostname:
-        raise LeechError("Only http:// and https:// links are supported.")
+    if u.scheme not in ("http", "https") or not u.hostname or u.username or u.password:
+        raise LeechError("Only public http:// and https:// links without embedded credentials are supported.")
     if ALLOW_PRIVATE:
-        return
+        return []  # Explicit unsafe override: do not use aria2's pinned public-only path.
     host = u.hostname
+    try:
+        port = u.port or (443 if u.scheme == "https" else 80)
+    except ValueError:
+        raise LeechError("Invalid media URL port.") from None
     try:
         ipaddress.ip_address(host)
         addrs = [host]
     except ValueError:
         try:
-            infos = await asyncio.get_running_loop().getaddrinfo(host, u.port or (443 if u.scheme == "https" else 80),
-                                                                 type=socket.SOCK_STREAM)
+            infos = await asyncio.get_running_loop().getaddrinfo(host, port, type=socket.SOCK_STREAM)
         except OSError:
             raise LeechError(f"Couldn't find the server {host}.") from None
         addrs = [i[4][0] for i in infos]
+    addrs = list(dict.fromkeys(addrs))
     if not addrs or any(_ip_blocked(a) for a in addrs):
         raise LeechError("That link points to a private / local address – it can't be downloaded.")
+    return addrs
+
+
+async def check_public(url: str):
+    """LeechError unless `url` is http(s) and every address its host resolves to is public."""
+    await _public_addresses(url)
 
 
 # ─────────────────────────── link types ───────────────────────────
@@ -187,6 +198,124 @@ def progress_card(name: str, done: int, total: int, started: float, title: str =
     return "\n".join(lines)
 
 
+async def _aria2_download(url: str, dest_dir: str, name: str | None, *, key=None, msg=None,
+                          max_bytes: int = 0) -> str | None:
+    """Try aria2 for pinned, non-redirecting public HTTP transfers; otherwise let aiohttp handle it.
+
+    Redirects are deliberately disabled so aria2 never follows an unchecked hop.
+    A DNS pin binds the hostname to the public IPs validated just before launch.
+    Any unsupported aria2 case falls back to Videl's redirect-by-redirect safe streamer.
+    """
+    binary = shutil.which("aria2c")
+    if not binary:
+        return None
+    parsed = urlparse(url)
+    try:
+        addrs = await _public_addresses(url)
+        port = parsed.port or (443 if parsed.scheme == "https" else 80)
+    except LeechError:
+        raise
+    if not addrs:
+        return None
+    filename = safe_name(name or os.path.basename(unquote(parsed.path)), "download")
+    path = os.path.join(dest_dir, filename)
+    args = [
+        binary,
+        "--no-conf=true",
+        "--enable-rpc=false",
+        "--check-certificate=true",
+        "--allow-overwrite=true",
+        "--auto-file-renaming=false",
+        "--file-allocation=none",
+        "--max-connection-per-server=8",
+        "--split=8",
+        "--min-split-size=1M",
+        "--max-redirect=0",
+        "--max-tries=2",
+        "--retry-wait=2",
+        "--connect-timeout=15",
+        "--timeout=60",
+        "--summary-interval=0",
+        "--console-log-level=error",
+        "--show-console-readout=false",
+        f"--user-agent={UA}",
+        f"--dir={dest_dir}",
+        f"--out={filename}",
+    ]
+    host = parsed.hostname
+    for addr in addrs:
+        pinned = f"[{addr}]" if ":" in addr else addr
+        args.append(f"--resolve={host}:{port}:{pinned}")
+    args.append(url)
+    try:
+        process = await asyncio.create_subprocess_exec(
+            *args,
+            stdin=asyncio.subprocess.DEVNULL,
+            stdout=asyncio.subprocess.DEVNULL,
+            stderr=asyncio.subprocess.DEVNULL,
+        )
+    except OSError:
+        return None
+
+    started, last_edit = time.time(), 0.0
+    waiter = asyncio.create_task(process.wait())
+    succeeded = False
+    try:
+        while not waiter.done():
+            if key is not None and jobs.is_cancelled(key):
+                process.terminate()
+                await waiter
+                raise Cancelled()
+            size = os.path.getsize(path) if os.path.isfile(path) else 0
+            if max_bytes and size > max_bytes:
+                process.kill()
+                await waiter
+                if os.path.exists(path):
+                    os.remove(path)
+                raise LeechError(f"The file is bigger than your limit of {humanbytes(max_bytes)}.")
+            if msg is not None and time.time() - last_edit >= 6:
+                last_edit = time.time()
+                try:
+                    from .encoding import cancel_markup
+                    await msg.edit(progress_card(filename, size, 0, started),
+                                   reply_markup=cancel_markup(getattr(msg, "id", 0)))
+                except Exception:
+                    pass
+            await asyncio.wait({waiter}, timeout=0.5)
+        if process.returncode != 0:
+            return None
+        size = os.path.getsize(path) if os.path.isfile(path) else 0
+        if size <= 0:
+            if os.path.exists(path):
+                os.remove(path)
+            return None
+        if max_bytes and size > max_bytes:
+            raise LeechError(f"The file is bigger than your limit of {humanbytes(max_bytes)}.")
+        succeeded = True
+        return path
+    except Cancelled:
+        raise
+    except LeechError:
+        raise
+    except Exception:
+        return None
+    finally:
+        if process.returncode is None:
+            process.kill()
+            await process.wait()
+        if not succeeded and os.path.exists(path):
+            try:
+                os.remove(path)
+            except OSError:
+                pass
+        control = path + ".aria2"
+        if os.path.exists(control):
+            try:
+                os.remove(control)
+            except OSError:
+                pass
+
+
 # ─────────────────────────── download ───────────────────────────
 def _name_from_headers(resp, url: str) -> str:
     cd = resp.headers.get("Content-Disposition", "")
@@ -252,8 +381,10 @@ async def stream(session, url: str, dest_dir: str, name: str | None, *, key=None
 
 
 async def download(url: str, dest_dir: str, *, name: str | None = None, key=None, msg=None, max_bytes: int = 0,
-                   mega_api: str = MEGA_API) -> str:
-    """Download any supported link into dest_dir → file path."""
+                   mega_api: str = MEGA_API, engine: str = "auto") -> str:
+    """Download a supported link. Direct files prefer pinned aria2c when available, then safe aiohttp."""
+    if engine not in {"auto", "aria2", "aiohttp"}:
+        raise LeechError("Unknown download engine. Choose auto, aria2, or aiohttp.")
     os.makedirs(dest_dir, exist_ok=True)
     kind = kind_of(url)
     timeout = aiohttp.ClientTimeout(total=None, sock_connect=30, sock_read=120)
@@ -272,6 +403,7 @@ async def download(url: str, dest_dir: str, *, name: str | None = None, key=None
                 raise LeechError("Couldn't find the file ID in this Google Drive link.")
             return await stream(session, gdrive_download_url(fid), dest_dir, name, key=key, msg=msg,
                                 max_bytes=max_bytes)
+        await check_public(url)
         direct = None
         from .direct_link_generator import direct_link_generator
         try:
@@ -280,4 +412,11 @@ async def download(url: str, dest_dir: str, *, name: str | None = None, key=None
             if type(e).__name__ == "DirectDownloadLinkException":
                 raise LeechError(str(e).replace("ERROR: ", "")) from None
             direct = None
-        return await stream(session, direct or url, dest_dir, name, key=key, msg=msg, max_bytes=max_bytes)
+        target = direct or url
+        if engine in {"auto", "aria2"}:
+            accelerated = await _aria2_download(
+                target, dest_dir, name, key=key, msg=msg, max_bytes=max_bytes
+            )
+            if accelerated:
+                return accelerated
+        return await stream(session, target, dest_dir, name, key=key, msg=msg, max_bytes=max_bytes)

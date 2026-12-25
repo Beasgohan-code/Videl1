@@ -96,6 +96,7 @@ BOT_TOKEN = os.environ.get("BOT_TOKEN", "")
 API_ID = env_int("API_ID", 0)
 API_HASH = os.environ.get("API_HASH", "")
 BOT_NAME = os.environ.get("BOT_NAME", "Videl")
+MAIN_BOT_USERNAME = os.environ.get("MAIN_BOT_USERNAME", "").strip().lstrip("@")
 
 # ==============================
 # Users & Permissions
@@ -129,8 +130,9 @@ LOG_CHANNEL = env_int("LOG_CHANNEL", 0)
 ERROR_MESSAGE = _bool("ERROR_MESSAGE", True)
 # Events that are ALSO sent to every owner in DM (the log channel always gets everything).
 OWNER_DM_EVENTS = set(os.environ.get(
-    "OWNER_DM_EVENTS", "BotStarted BotStopped CloneCreated CloneDeleted StarsPayment LowDisk AutoRestart"
+    "OWNER_DM_EVENTS", "BotStarted BotStopped CloneCreated CloneDeleted CloneFailed StarsPayment LowDisk AutoRestart"
 ).replace(",", " ").split())
+BATBIN_LOGS_ENABLED = _bool("BATBIN_LOGS_ENABLED", True)  # upload sanitized clone error-log excerpts to batbin.me
 LOG_START_EVENTS = _bool("LOG_START_EVENTS", True)        # log returning users pressing /start
 START_LOG_COOLDOWN_MIN = env_int("START_LOG_COOLDOWN_MIN", 60)  # per user
 LOG_LOGINS = _bool("LOG_LOGINS", True)                    # log /login and /logout of the saver
@@ -214,8 +216,15 @@ STREAM_REPLIES = _bool("STREAM_REPLIES", True)
 AIOGRAM_ENABLED = _bool("AIOGRAM_ENABLED", True)
 BOT_API_URL = os.environ.get("BOT_API_URL", "")          # optional self-hosted Bot API server
 COLORED_BUTTONS = _bool("COLORED_BUTTONS", True)         # 🟩 success / 🟥 danger / 🟦 primary buttons
+# Premium custom emoji are on by default; the optional bot ID list narrows rollout.
+PREMIUM_BUTTON_ICONS = _bool("PREMIUM_BUTTON_ICONS", True)
+PREMIUM_BUTTON_ICON_BOT_IDS = _ids("PREMIUM_BUTTON_ICON_BOT_IDS")
 EPHEMERAL_REPLIES = _bool("EPHEMERAL_REPLIES", True)     # /help /id /ping … in groups → visible only to the caller
+MANAGED_ROTATION_ENABLED = _bool("MANAGED_ROTATION_ENABLED", False)
+MANAGED_ROTATION_SINGLE_INSTANCE = _bool("MANAGED_ROTATION_SINGLE_INSTANCE", True)  # irreversible, operator-reviewed opt-in
 MANAGED_BOTS = _bool("MANAGED_BOTS", True)               # one-tap clone creation (needs Bot Management Mode)
+GUEST_REPLIES_ENABLED = _bool("GUEST_REPLIES_ENABLED", True)  # fixed public guest introduction only
+GUARD_QUEUE_ENABLED = _bool("GUARD_QUEUE_ENABLED", True)       # guardian queries go to manual review
 MANAGED_PAIR_TIMEOUT = env_int("MANAGED_PAIR_TIMEOUT", 300)  # seconds to wait for the new bot
 SUPPORT_ENABLED = _bool("SUPPORT_ENABLED", True)  # /support inbox → owners reply by replying
 
@@ -223,6 +232,10 @@ SUPPORT_ENABLED = _bool("SUPPORT_ENABLED", True)  # /support inbox → owners re
 # Encoder: folders & drive
 # ==============================
 DOWNLOAD_DIR = os.environ.get("DOWNLOAD_DIR", "VideoEncoder/utils/extras/downloads/")
+QBITTORRENT_URL = os.environ.get("QBITTORRENT_URL", "").strip().rstrip("/")
+QBITTORRENT_USERNAME = os.environ.get("QBITTORRENT_USERNAME", "").strip()
+QBITTORRENT_PASSWORD = os.environ.get("QBITTORRENT_PASSWORD", "")
+QBITTORRENT_DOWNLOAD_DIR = os.environ.get("QBITTORRENT_DOWNLOAD_DIR", "").strip()
 ENCODE_DIR = os.environ.get("ENCODE_DIR", "VideoEncoder/utils/extras/encodes/")
 DRIVE_DIR = os.environ.get("DRIVE_DIR", "")
 INDEX_URL = os.environ.get("INDEX_URL", "")
@@ -266,6 +279,8 @@ TG_BOT_WORKERS = env_int("TG_BOT_WORKERS", 16)
 # ==============================
 # 🎬 Encoder Pro: priority queue, more queued tasks, AV1, 2-pass, logo watermark, bigger /leech.
 ENC_PRO_STARS = env_int("ENC_PRO_STARS", 75, empty=0)            # ⭐ per 30 days · 0 = not sold
+# Premium includes 2 clone slots; Clone Plus / Pro raise that cap.
+CLONE_PREMIUM_BOTS = env_int("CLONE_PREMIUM_BOTS", 2)
 # 🤖 Clone Plus / 🚀 Clone Pro: more clone bots, longer / no idle auto-off.
 CLONE_PLUS_STARS = env_int("CLONE_PLUS_STARS", 100, empty=0)
 CLONE_PRO_STARS = env_int("CLONE_PRO_STARS", 250, empty=0)
@@ -280,6 +295,7 @@ PLAN_DAYS = env_int("PLAN_DAYS", 30)
 ENCODER_WORKERS = max(1, env_int("ENCODER_WORKERS", 1))          # encodes running at the same time
 ENC_MAX_TASKS_FREE = max(1, env_int("ENC_MAX_TASKS_FREE", 3))    # queued + running tasks per user
 ENC_MAX_TASKS_PRO = max(1, env_int("ENC_MAX_TASKS_PRO", 10))
+ENC_MAX_QUEUE_TOTAL = max(1, env_int("ENC_MAX_QUEUE_TOTAL", 50))  # global queued + running tasks (overload guard)
 HW_ENCODER = os.environ.get("HW_ENCODER", "auto").strip().lower()  # auto | nvenc | qsv | vaapi | off
 VAAPI_DEVICE = os.environ.get("VAAPI_DEVICE", "/dev/dri/renderD128")
 SPLIT_SIZE_MB = env_int("SPLIT_SIZE_MB", 1950)                   # uploads above this are split into parts

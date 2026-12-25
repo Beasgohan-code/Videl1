@@ -1,6 +1,7 @@
 
+import html
 import re
-from pyrogram import Client, filters
+from pyrogram import Client, enums, filters
 from pyrogram.types import (
     CallbackQuery,
     Message,
@@ -28,8 +29,9 @@ def _get_state():
 async def _verify_ownership(query: CallbackQuery, bot_id: int):
     """Verify that the user owns the given bot. Returns bot doc or None."""
     bot = await main_db.get_bot(bot_id)
-    if not bot or bot["owner_id"] != query.from_user.id:
-        await query.answer("❌ Access denied!", show_alert=True)
+    if (not bot or bot["owner_id"] != query.from_user.id
+            or bot.get("clone_profile", "filestore") != "filestore"):
+        await query.answer("❌ Access denied or unsupported legacy mode!", show_alert=True)
         return None
     return bot
 
@@ -38,9 +40,45 @@ async def _verify_message_ownership(message: Message, bot_id: int):
     """Re-verify bot ownership before processing any pending text/media input."""
     uid = message.from_user.id
     bot = await main_db.get_bot(bot_id)
-    if not bot or bot.get("owner_id") != uid:
+    if (not bot or bot.get("owner_id") != uid
+            or bot.get("clone_profile", "filestore") != "filestore"):
         _get_state().pop(uid, None)
         await message.reply("<b>❌ Access denied!</b>")
+        return None
+    return bot
+
+
+_START_EDIT_PROFILES = {"filestore", "nobara", "music", "group"}
+
+
+async def _verify_start_ownership(query: CallbackQuery, bot_id: int):
+    """Allow the owner to edit start presentation on supported clone profiles."""
+    bot = await main_db.get_bot(bot_id)
+    chat = getattr(getattr(query, "message", None), "chat", None)
+    profile = bot.get("clone_profile", "filestore") if bot else None
+    if (not bot or bot.get("owner_id") != query.from_user.id
+            or profile not in _START_EDIT_PROFILES
+            or bot.get("is_deleted", False) is not False
+            or getattr(chat, "type", None) != enums.ChatType.PRIVATE
+            or getattr(chat, "id", None) != query.from_user.id):
+        await query.answer("❌ Access denied: this start-message setting is unavailable here.", show_alert=True)
+        return None
+    return bot
+
+
+async def _verify_start_message_ownership(message: Message, bot_id: int):
+    """Re-check ownership and private-chat context before accepting start edits."""
+    uid = message.from_user.id
+    bot = await main_db.get_bot(bot_id)
+    chat = getattr(message, "chat", None)
+    profile = bot.get("clone_profile", "filestore") if bot else None
+    if (not bot or bot.get("owner_id") != uid
+            or profile not in _START_EDIT_PROFILES
+            or bot.get("is_deleted", False) is not False
+            or getattr(chat, "type", None) != enums.ChatType.PRIVATE
+            or getattr(chat, "id", None) != uid):
+        _get_state().pop(uid, None)
+        await message.reply("<b>❌ Open this setting in your private bot dashboard.</b>")
         return None
     return bot
 
@@ -49,6 +87,42 @@ def _extract_bot_id(pattern: str, data: str) -> int | None:
     """Extract bot_id from callback data using a regex pattern."""
     match = re.match(pattern, data)
     return int(match.group(1)) if match else None
+
+
+def validate_nobara_support_link(value: str) -> str:
+    """Accept a blank/clear value or a public HTTPS link for a Manager clone."""
+    value = str(value or "").strip()
+    if value == "0":
+        return ""
+    if (not value or len(value) > 512 or any(ord(char) < 32 or char.isspace() for char in value)
+            or not value.startswith("https://")):
+        raise ValueError("Send one public HTTPS support link, or 0 to clear it.")
+    from urllib.parse import urlsplit
+    import ipaddress
+    try:
+        parsed = urlsplit(value)
+        _ = parsed.port
+        host = (parsed.hostname or "").rstrip(".").lower()
+        try:
+            ip = ipaddress.ip_address(host)
+        except ValueError:
+            ip = None
+    except ValueError:
+        raise ValueError("That support URL is invalid. Use a public HTTPS link.") from None
+    if (parsed.scheme != "https" or not host or parsed.username or parsed.password
+            or host == "localhost" or host.endswith((".localhost", ".local", ".internal"))
+            or (ip is not None and not ip.is_global)):
+        raise ValueError("That support URL is invalid. Use a public HTTPS link.")
+    return value
+
+
+def valid_nobara_session_string(value: str) -> bool:
+    """Perform basic format/size checks before a private Pyrogram session is encrypted."""
+    return (
+        isinstance(value, str)
+        and 40 <= len(value) <= 4096
+        and re.fullmatch(r"[A-Za-z0-9_+/=-]+", value) is not None
+    )
 
 
 # =============================================================================
@@ -748,9 +822,9 @@ async def stats_callback(client: Client, query: CallbackQuery):
 
     worker_db = WorkerDB(bot_id)
     total_users = await worker_db.total_users()
-    total_admins = len(await worker_db.get_all_admins())
-    total_channels = len(await worker_db.show_channels())
-    total_banned = len(await worker_db.get_ban_users())
+    total_admins = await worker_db.total_admins()
+    total_channels = await worker_db.total_channels()
+    total_banned = await worker_db.total_banned()
 
     created_at = bot.get("created_at", "Unknown")
     if hasattr(created_at, "strftime"):
@@ -783,80 +857,216 @@ async def stats_callback(client: Client, query: CallbackQuery):
     await query.answer()
 
 # =============================================================================
+# CLONE START MESSAGE (Music / Group Management)
+# =============================================================================
+
+@Client.on_callback_query(filters.regex(r"^clonewelcome_(\d+)$"))
+async def clone_welcome_callback(client: Client, query: CallbackQuery):
+    """Edit the private /start greeting for Music and Group clones."""
+    bot_id = _extract_bot_id(r"^clonewelcome_(\d+)$", query.data)
+    bot = await _verify_ownership(query, bot_id)
+    if not bot:
+        return
+    chat = getattr(getattr(query, "message", None), "chat", None)
+    if (getattr(chat, "type", None) != enums.ChatType.PRIVATE
+            or getattr(chat, "id", None) != query.from_user.id):
+        return await query.answer("Open this control in your private bot dashboard.", show_alert=True)
+    if bot.get("clone_profile") not in ("music", "group"):
+        return await query.answer("This control is for Music and Group Management clones.", show_alert=True)
+    settings = bot.get("settings") if isinstance(bot.get("settings"), dict) else {}
+    current = str(settings.get("start_message") or "").strip()
+    preview = html.escape(current[:500]) if current else "Using the built-in welcome"
+    _get_state()[query.from_user.id] = {
+        "step": "settings", "action": "set_clone_startmsg", "data": {"bot_id": bot_id}}
+    from core.ui import smart_edit
+    await smart_edit(
+        query.message,
+        "<b>📩 Custom clone start message</b>\n\n"
+        f"<blockquote>{preview}</blockquote>\n"
+        "Send the new message now (Telegram HTML formatting is supported). Use <code>0</code> to restore the built-in greeting.\n\n"
+        "Placeholders: <code>{mention}</code>, <code>{first}</code>, <code>{last}</code>, "
+        "<code>{id}</code>, <code>{username}</code>, <code>{bot_mention}</code>.",
+        InlineKeyboardMarkup([[InlineKeyboardButton("❌ Cancel", callback_data=f"clonewelcome_cancel_{bot_id}")]]))
+    await query.answer()
+
+
+# =============================================================================
 # START CONFIGURATION
 # =============================================================================
 
+@Client.on_callback_query(filters.regex(r"^clonewelcome_cancel_(\d+)$"))
+async def clone_welcome_cancel_callback(client: Client, query: CallbackQuery):
+    bot_id = _extract_bot_id(r"^clonewelcome_cancel_(\d+)$", query.data)
+    bot = await _verify_ownership(query, bot_id)
+    if not bot:
+        return
+    chat = getattr(getattr(query, "message", None), "chat", None)
+    if (getattr(chat, "type", None) != enums.ChatType.PRIVATE
+            or getattr(chat, "id", None) != query.from_user.id):
+        return await query.answer("Open this control in your private bot dashboard.", show_alert=True)
+    _get_state().pop(query.from_user.id, None)
+    from filestore.main_bot.plugins.my_bots import dashboard_callback
+    await dashboard_callback(client, query)
+
+
 @Client.on_callback_query(filters.regex(r"^startcfg_(\d+)$"))
 async def startcfg_callback(client: Client, query: CallbackQuery):
-    """Show start configuration options."""
+    """Show the Richgram welcome-message, image and profile-photo editor."""
     bot_id = _extract_bot_id(r"^startcfg_(\d+)$", query.data)
-    bot = await _verify_ownership(query, bot_id)
+    bot = await _verify_start_ownership(query, bot_id)
     if not bot:
         return
 
     _get_state().pop(query.from_user.id, None)
+    settings = bot.get("settings")
+    if not isinstance(settings, dict):
+        settings = {}
+    start_msg = str(settings.get("start_message") or "").strip()
+    start_pic = str(settings.get("start_pic") or "").strip()
+    msg_preview = start_msg.replace("\n", " ")
+    if len(msg_preview) > 120:
+        msg_preview = msg_preview[:117] + "…"
+    pic_preview = start_pic if start_pic else "No custom image"
+    if len(pic_preview) > 100:
+        pic_preview = pic_preview[:97] + "…"
 
-    settings = bot.get("settings", {})
-    start_msg = settings.get("start_message", "ᴅᴇꜰᴀᴜʟᴛ")
-    start_pic = settings.get("start_pic", "ɴᴏɴᴇ")
-
-    if start_msg and len(start_msg) > 50:
-        start_msg = start_msg[:47] + "..."
-    if not start_msg:
-        start_msg = "ᴅᴇꜰᴀᴜʟᴛ"
-    if not start_pic:
-        start_pic = "ɴᴏɴᴇ"
-
-    await query.message.edit_text(
-        f"<b>━━━━━━━━━━━━━━━━━━━━━\n"
-        f"📩 𝗦𝗧𝗔𝗥𝗧 𝗖𝗢𝗡𝗙𝗜𝗚\n"
-        f"━━━━━━━━━━━━━━━━━━━━━</b>\n\n"
-        f"<blockquote>◈ <b>ᴍᴇssᴀɢᴇ:</b>\n{start_msg}\n\n"
-        f"◈ <b>ᴘʜᴏᴛᴏ:</b> {start_pic}</blockquote>\n\n"
-        f"<i>sᴇʟᴇᴄᴛ ᴡʜᴀᴛ ᴛᴏ ᴄʜᴀɴɢᴇ:</i>",
-        reply_markup=InlineKeyboardMarkup([
-            [
-                InlineKeyboardButton("📝 ᴍᴇssᴀɢᴇ", callback_data=f"set_startmsg_{bot_id}"),
-                InlineKeyboardButton("🖼 ᴘʜᴏᴛᴏ", callback_data=f"set_startpic_{bot_id}"),
-            ],
-            [InlineKeyboardButton("🤖 ʙᴏᴛ ᴘʀᴏꜰɪʟᴇ ᴘʜᴏᴛᴏ", callback_data=f"set_botphoto_{bot_id}")],
-            [InlineKeyboardButton("🔙 ʙᴀᴄᴋ", callback_data=f"dashboard_{bot_id}")],
-        ]),
-    )
+    from core import rich
+    from core.ui import styled_button
+    doc = (rich.Doc("📩", "Welcome experience", "Customize what users see when they open this clone")
+           .status("success" if start_msg else "info", "Welcome message",
+                   "Custom message saved" if start_msg else "Using the default welcome")
+           .kv_table([
+               ("Saved message HTML", rich.code(msg_preview if start_msg else "Default welcome")),
+               ("Start image", rich.code(pic_preview)),
+               ("Bot avatar", "Set the bot's Telegram profile photo"),
+           ])
+           .h("💡", "Tips")
+           .text("Saved HTML is shown escaped here; the clone renders Telegram formatting on /start.<br>"
+                 "Send <code>0</code> while editing to clear a custom value.<br>"
+                 "The start image is separate from the bot's profile photo."))
+    markup = InlineKeyboardMarkup([
+        [styled_button("📝 Edit /start message", style="primary", callback_data=f"set_startmsg_{bot_id}"),
+         styled_button("🖼 Edit start image", style="primary", callback_data=f"set_startpic_{bot_id}")],
+        [styled_button("🤖 Bot profile photo", style="primary", callback_data=f"set_botphoto_{bot_id}")],
+        [styled_button("🔙 Dashboard", callback_data=f"dashboard_{bot_id}")],
+    ])
+    await rich.edit(query.message, doc, reply_markup=markup)
     await query.answer()
+
+
+async def _verify_nobara_settings_query(query, bot_id):
+    bot = await _verify_start_ownership(query, bot_id)
+    if bot and bot.get("clone_profile") != "nobara":
+        await query.answer("This setting is only available for Manager clones.", show_alert=True)
+        return None
+    return bot
+
+
+@Client.on_callback_query(filters.regex(r"^nobara_settings_cancel_(\d+)$"))
+async def nobara_settings_cancel_callback(client: Client, query: CallbackQuery):
+    bot_id = _extract_bot_id(r"^nobara_settings_cancel_(\d+)$", query.data)
+    bot = await _verify_nobara_settings_query(query, bot_id)
+    if not bot:
+        return
+    _get_state().pop(query.from_user.id, None)
+    from filestore.main_bot.plugins.my_bots import dashboard_callback
+    await dashboard_callback(client, query)
+
+
+@Client.on_callback_query(filters.regex(r"^nobara_music_session_(\d+)$"))
+async def nobara_music_session_callback(client: Client, query: CallbackQuery):
+    bot_id = _extract_bot_id(r"^nobara_music_session_(\d+)$", query.data)
+    bot = await _verify_nobara_settings_query(query, bot_id)
+    if not bot:
+        return
+    from filestore.utils.security import is_encryption_enabled
+    if not is_encryption_enabled():
+        return await query.answer(
+            "Session storage is disabled until the operator configures ENCRYPTION_KEY.", show_alert=True
+        )
+    settings = bot.get("settings") if isinstance(bot.get("settings"), dict) else {}
+    configured = bool(settings.get("nobara_music_session_encrypted"))
+    _get_state()[query.from_user.id] = {
+        "step": "settings", "action": "nobara_music_session", "data": {"bot_id": bot_id}
+    }
+    from core import rich
+    from core.ui import styled_button
+    doc = (rich.Doc("🎵", "Music assistant session", "Private, per-clone configuration")
+           .status("success" if configured else "info", "Session string",
+                   "Stored encrypted · never displayed" if configured else "Not configured")
+           .text("Send a <b>Pyrogram StringSession</b> in this private dashboard chat. "
+                 "Use <code>0</code> to clear the owner-configured session.")
+           .h("🔐", "Security")
+           .text("The value is encrypted before it is saved and never shown in dashboards; the submitted message is deleted when Telegram allows. "
+                 "Never paste a session string in a group or share it with anyone."))
+    await rich.edit(query.message, doc, reply_markup=InlineKeyboardMarkup([[
+        styled_button("❌ Cancel", style="danger", callback_data=f"nobara_settings_cancel_{bot_id}")]]))
+    await query.answer()
+
+
+@Client.on_callback_query(filters.regex(r"^nobara_support_link_(\d+)$"))
+async def nobara_support_link_callback(client: Client, query: CallbackQuery):
+    bot_id = _extract_bot_id(r"^nobara_support_link_(\d+)$", query.data)
+    bot = await _verify_nobara_settings_query(query, bot_id)
+    if not bot:
+        return
+    settings = bot.get("settings") if isinstance(bot.get("settings"), dict) else {}
+    current = str(settings.get("nobara_support_link") or "").strip()
+    _get_state()[query.from_user.id] = {
+        "step": "settings", "action": "nobara_support_link", "data": {"bot_id": bot_id}
+    }
+    from core import rich
+    from core.ui import styled_button
+    doc = (rich.Doc("🔗", "Support link", "Shown on the clone's home and status screens")
+           .status("success" if current else "info", "Current value", "Configured" if current else "Not configured")
+           .text("Send a public <code>https://</code> link, such as a Telegram support group or community page. "
+                 "Send <code>0</code> to remove it.")
+           .footer("Only safe public HTTPS links are accepted."))
+    await rich.edit(query.message, doc, reply_markup=InlineKeyboardMarkup([[
+        styled_button("❌ Cancel", style="danger", callback_data=f"nobara_settings_cancel_{bot_id}")]]))
+    await query.answer()
+
 
 @Client.on_callback_query(filters.regex(r"^set_startmsg_(\d+)$"))
 async def set_startmsg_callback(client: Client, query: CallbackQuery):
     bot_id = _extract_bot_id(r"^set_startmsg_(\d+)$", query.data)
     user_id = query.from_user.id
-    bot = await _verify_ownership(query, bot_id)
+    bot = await _verify_start_ownership(query, bot_id)
     if not bot: return
 
     state = _get_state()
     state[user_id] = {"step": "settings", "action": "set_startmsg", "data": {"bot_id": bot_id}}
     
-    await query.message.edit_text(
-        "<b>📝 Send the new Start Message (HTML supported):</b>\n\n"
-        "<i>Or click Cancel to abort.</i>",
-        reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("❌ Cancel", callback_data=f"startcfg_{bot_id}")]])
-    )
+    from core import rich
+    from core.ui import styled_button
+    doc = (rich.Doc("📝", "Edit welcome message", "Personalize the clone's /start reply")
+           .text("Send the new text now. Telegram HTML formatting is supported.")
+           .h("⌨️", "Quick actions")
+           .text("Send <code>0</code> to restore the default welcome.<br>"
+                 "Send /cancel or tap Cancel to leave it unchanged."))
+    await rich.edit(query.message, doc, reply_markup=InlineKeyboardMarkup([[
+        styled_button("❌ Cancel", style="danger", callback_data=f"startcfg_{bot_id}")]]))
     await query.answer()
 
 @Client.on_callback_query(filters.regex(r"^set_startpic_(\d+)$"))
 async def set_startpic_callback(client: Client, query: CallbackQuery):
     bot_id = _extract_bot_id(r"^set_startpic_(\d+)$", query.data)
     user_id = query.from_user.id
-    bot = await _verify_ownership(query, bot_id)
+    bot = await _verify_start_ownership(query, bot_id)
     if not bot: return
 
     state = _get_state()
     state[user_id] = {"step": "settings", "action": "set_startpic", "data": {"bot_id": bot_id}}
     
-    await query.message.edit_text(
-        "<b>🖼 Send the new Start Photo (as an image or telegraph link text):</b>\n\n"
-        "<i>Or click Cancel to abort.</i>",
-        reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("❌ Cancel", callback_data=f"startcfg_{bot_id}")]])
-    )
+    from core import rich
+    from core.ui import styled_button
+    doc = (rich.Doc("🖼", "Edit start image", "Choose the large image shown with the welcome")
+           .text("Send a photo or a direct/Telegraph image link.")
+           .text("Send <code>0</code> to remove the custom image.<br>"
+                 "This does not change the bot's Telegram profile photo.<br>"
+                 "Send /cancel or tap Cancel to leave it unchanged."))
+    await rich.edit(query.message, doc, reply_markup=InlineKeyboardMarkup([[
+        styled_button("❌ Cancel", style="danger", callback_data=f"startcfg_{bot_id}")]]))
     await query.answer()
 
 @Client.on_callback_query(filters.regex(r"^set_botphoto_(\d+)$"))
@@ -864,7 +1074,7 @@ async def set_botphoto_callback(client: Client, query: CallbackQuery):
     """Bot API 9.4 setMyProfilePhoto – change the clone's own avatar from here."""
     bot_id = _extract_bot_id(r"^set_botphoto_(\d+)$", query.data)
     user_id = query.from_user.id
-    bot = await _verify_ownership(query, bot_id)
+    bot = await _verify_start_ownership(query, bot_id)
     if not bot: return
     from filestore.worker_bot.engine import worker_engine
     from core import botapi
@@ -874,13 +1084,13 @@ async def set_botphoto_callback(client: Client, query: CallbackQuery):
     state = _get_state()
     state[user_id] = {"step": "settings", "action": "set_botphoto", "data": {"bot_id": bot_id}}
 
-    await query.message.edit_text(
-        f"<b>🤖 Bot profile photo · @{bot.get('bot_username', '')}</b>\n\n"
-        "<blockquote>Send a <b>photo</b> to use it as your bot's avatar.\n"
-        "Send <code>0</code> to remove the current avatar.</blockquote>\n\n"
-        "<i>No @BotFather needed. Or click Cancel to abort.</i>",
-        reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("❌ Cancel", callback_data=f"startcfg_{bot_id}")]])
-    )
+    from core import rich
+    from core.ui import styled_button
+    doc = (rich.Doc("🤖", "Bot profile photo", "Update the avatar users see in Telegram")
+           .text("Send a photo to set the avatar, or send <code>0</code> to remove it.")
+           .status("info", "No @BotFather needed", "The change is applied through the running clone"))
+    await rich.edit(query.message, doc, reply_markup=InlineKeyboardMarkup([[
+        styled_button("❌ Cancel", style="danger", callback_data=f"startcfg_{bot_id}")]]))
     await query.answer()
 
 
@@ -941,22 +1151,72 @@ async def captioncfg_callback(client: Client, query: CallbackQuery):
     state = _get_state()
     state[user_id] = {"step": "settings", "action": "set_custom_caption", "data": {"bot_id": bot_id}}
     
-    await query.message.edit_text(
-        "<b>📝 Set Custom Caption:</b>\n\n"
-        "<blockquote>This text will be appended below the existing file caption.\n"
-        "You can use placeholders like <code>{size}</code>, <code>{name}</code>, <code>{language}</code>, etc.\n\n"
-        "Send <code>0</code> to remove the custom caption.</blockquote>\n\n"
-        "<i>Or click Cancel to abort.</i>",
-        reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("❌ Cancel", callback_data=f"dashboard_{bot_id}")]])
-    )
+    from core import rich
+    from core.ui import styled_button
+    doc = (rich.Doc("📝", "Custom file caption", "Add a personal line below delivered files")
+           .text("This text is appended below the existing file caption.")
+           .h("🔤", "Placeholders")
+           .text("Use values such as <code>{size}</code>, <code>{name}</code> and <code>{language}</code>.")
+           .footer("Send 0 to remove the custom caption."))
+    await rich.edit(query.message, doc, reply_markup=InlineKeyboardMarkup([[
+        styled_button("❌ Cancel", style="danger", callback_data=f"dashboard_{bot_id}")]]))
     await query.answer()
 
 async def handle_startcfg_input(client: Client, message: Message, state: dict):
     user_id = message.from_user.id
     bot_id = state["data"]["bot_id"]
-    if not await _verify_message_ownership(message, bot_id):
-        return
     action = state["action"]
+    if (action == "nobara_music_session"
+            and getattr(getattr(message, "chat", None), "type", None) != enums.ChatType.PRIVATE):
+        # The user may have pasted a secret into a group; remove it before any
+        # authorization response to minimize exposure.
+        try:
+            await message.delete()
+        except Exception:
+            pass
+    if action in {"nobara_music_session", "nobara_support_link"}:
+        verified = await _verify_start_message_ownership(message, bot_id)
+    elif action in {"set_startmsg", "set_startpic", "set_botphoto", "set_clone_startmsg"}:
+        verified = await _verify_start_message_ownership(message, bot_id)
+    else:
+        verified = await _verify_message_ownership(message, bot_id)
+    if not verified:
+        return
+    if action in {"nobara_music_session", "nobara_support_link"}:
+        if (getattr(getattr(message, "chat", None), "type", None) != enums.ChatType.PRIVATE
+                or getattr(message.chat, "id", None) != user_id):
+            # A session string must not be processed from a group, even if the
+            # framework supplied an apparently valid owner state.
+            if action == "nobara_music_session" and message.text:
+                try:
+                    await message.delete()
+                except Exception:
+                    pass
+            return await message.reply("<b>❌ Send this setting in your private dashboard chat.</b>")
+
+    if action == "set_clone_startmsg":
+        if (getattr(getattr(message, "chat", None), "type", None) != enums.ChatType.PRIVATE
+                or getattr(message.chat, "id", None) != user_id):
+            return await message.reply("<b>❌ Send this setting in your private dashboard chat.</b>")
+        current_bot = await main_db.get_bot(bot_id)
+        if (not current_bot or current_bot.get("owner_id") != user_id
+                or current_bot.get("clone_profile") not in ("music", "group")):
+            _get_state().pop(user_id, None)
+            return await message.reply("<b>❌ This clone is no longer available for editing.</b>")
+        text = message.text
+        if not text:
+            return await message.reply("<b>❌ Please send a text message (or <code>0</code> to clear it).</b>")
+        new_text = "" if text.strip() == "0" else (getattr(text, "html", str(text)) or "")
+        if len(new_text) > 3500:
+            return await message.reply("<b>❌ Keep the formatted message under 3,500 characters.</b>")
+        await main_db.update_setting(bot_id, "start_message", new_text)
+        _get_state().pop(user_id, None)
+        from core import rich
+        from core.ui import styled_button
+        doc = rich.Doc("✅", "Clone welcome saved", "The worker will use it on the next private /start")
+        await rich.reply(message, doc, reply_markup=InlineKeyboardMarkup([[
+            styled_button("🔙 Bot dashboard", style="primary", callback_data=f"dashboard_{bot_id}")]]))
+        return
 
     if action == "set_botphoto":  # no worker restart needed
         return await handle_botphoto_input(client, message, state)
@@ -969,9 +1229,16 @@ async def handle_startcfg_input(client: Client, message: Message, state: dict):
         
         if new_text.strip() == "0":
             new_text = ""
-            
+        elif len(new_text) > 3500:
+            await message.reply("<b>❌ Keep the formatted start message under 3,500 characters.</b>")
+            return
+
         await main_db.update_setting(bot_id, "start_message", new_text)
-        await message.reply("<b>✅ Start message updated!</b>", reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("🔙 Back", callback_data=f"startcfg_{bot_id}")]]))
+        from core import rich
+        from core.ui import styled_button
+        doc = rich.Doc("✅", "Welcome message saved", "The clone will use this on its next /start")
+        await rich.reply(message, doc, reply_markup=InlineKeyboardMarkup([[
+            styled_button("🔙 Welcome settings", style="primary", callback_data=f"startcfg_{bot_id}")]]))
         
     elif action == "set_startpic":
         pic_url = ""
@@ -989,7 +1256,68 @@ async def handle_startcfg_input(client: Client, message: Message, state: dict):
             return
         
         await main_db.update_setting(bot_id, "start_pic", pic_url)
-        await message.reply("<b>✅ Start photo updated!</b>", reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("🔙 Back", callback_data=f"startcfg_{bot_id}")]]))
+        from core import rich
+        from core.ui import styled_button
+        doc = rich.Doc("✅", "Start image saved", "The new welcome image is ready")
+        await rich.reply(message, doc, reply_markup=InlineKeyboardMarkup([[
+            styled_button("🔙 Welcome settings", style="primary", callback_data=f"startcfg_{bot_id}")]]))
+
+    elif action in {"nobara_music_session", "nobara_support_link"}:
+        if verified.get("clone_profile") != "nobara":
+            _get_state().pop(user_id, None)
+            return await message.reply("<b>❌ This setting is only available for Manager clones.</b>")
+        if not message.text:
+            return await message.reply("<b>❌ Please send text, or <code>0</code> to clear the setting.</b>")
+        value = message.text.strip()
+        if action == "nobara_music_session":
+            from core import rich
+            from core.ui import styled_button
+
+            async def session_notice(title, text):
+                doc = rich.Doc("🔐", title, text)
+                return await rich.send(client, message.chat.id, doc, reply_markup=InlineKeyboardMarkup([[
+                    styled_button("🔙 Bot dashboard", style="primary", callback_data=f"dashboard_{bot_id}")]]))
+
+            # Remove sensitive input immediately; never include its value in a reply or log.
+            try:
+                await message.delete()
+            except Exception:
+                pass
+            if value == "0":
+                await main_db.update_setting(bot_id, "nobara_music_session_encrypted", "")
+                confirmation = "Owner-configured session removed. A host-managed fallback may still be active."
+            else:
+                if not valid_nobara_session_string(value):
+                    return await session_notice(
+                        "Invalid session string",
+                        "That does not look like a Pyrogram StringSession. Generate one and try again.",
+                    )
+                from filestore.utils.security import encrypt_token, is_encryption_enabled
+                if not is_encryption_enabled():
+                    return await session_notice(
+                        "Session not saved", "The operator must configure ENCRYPTION_KEY before storing session strings."
+                    )
+                encrypted = encrypt_token(value)
+                if not encrypted.startswith("enc:"):
+                    return await session_notice(
+                        "Session not saved", "Secure encryption is unavailable; your value was not stored."
+                    )
+                await main_db.update_setting(bot_id, "nobara_music_session_encrypted", encrypted)
+                confirmation = "Session saved encrypted. It will be used by this clone's music assistant after restart."
+            _get_state().pop(user_id, None)
+            await session_notice("Music session updated", confirmation)
+        else:
+            try:
+                value = validate_nobara_support_link(value)
+            except ValueError as exc:
+                return await message.reply(f"<b>❌ {html.escape(str(exc))}</b>")
+            await main_db.update_setting(bot_id, "nobara_support_link", value)
+            _get_state().pop(user_id, None)
+            from core import rich
+            from core.ui import styled_button
+            doc = rich.Doc("🔗", "Support link saved", "The clone's start and /alive screens will use the updated link.")
+            await rich.reply(message, doc, reply_markup=InlineKeyboardMarkup([[
+                styled_button("🔙 Bot dashboard", style="primary", callback_data=f"dashboard_{bot_id}")]]))
 
     elif action == "set_custom_caption":
         new_text = message.text.html if message.text else ""
@@ -1001,7 +1329,11 @@ async def handle_startcfg_input(client: Client, message: Message, state: dict):
             new_text = ""
             
         await main_db.update_setting(bot_id, "custom_caption", new_text)
-        await message.reply("<b>✅ Custom caption updated!</b>", reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("🔙 Back", callback_data=f"dashboard_{bot_id}")]]))
+        from core import rich
+        from core.ui import styled_button
+        doc = rich.Doc("✅", "Custom caption saved", "The new caption will be appended to delivered files")
+        await rich.reply(message, doc, reply_markup=InlineKeyboardMarkup([[
+            styled_button("🔙 Bot dashboard", style="primary", callback_data=f"dashboard_{bot_id}")]]))
 
     # Stop and restart worker bot to apply changes
     try:

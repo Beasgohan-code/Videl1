@@ -1,6 +1,3 @@
-from emoji import demojize
-from pyrogram.types import Message
-
 from Videl.mongo.users_mongo import GetChatName
 
 
@@ -26,29 +23,3 @@ async def GetChat(chat_id: int, client=None):
                 ),
             )
         return
-
-
-async def get_text_reason(message: Message) -> str:
-    """This function returns text, and the reason of the user's arguments
-
-    Args:
-        message (Message): Message
-
-    Returns:
-        [str]: text, reason
-    """
-    # demojize keeps text stable and is lightweight
-    text = demojize(message.text)
-    index_finder = [x for x in range(len(text)) if text[x] == '"']
-    if len(index_finder) >= 2:
-        text1 = text[index_finder[0] + 1 : index_finder[1]]
-        reason = text[index_finder[1] + 2 :]
-        if not reason:
-            reason = None
-    else:
-        text1 = message.text.split()[1]
-        reason = " ".join(message.text.split()[2:])
-        if not reason:
-            reason = None
-
-    return (text1, reason)

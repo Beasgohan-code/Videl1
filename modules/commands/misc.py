@@ -11,7 +11,6 @@ from pyrogram.types import ReplyParameters
 
 from Videl import BOT_NAME
 from Videl.custom_filter import register
-from Videl.helper.disable import disable
 from Videl.utils.async_http import get
 from Videl.utils.decorators import *
 
@@ -29,8 +28,7 @@ async def ___stat_chat__(client, message):
 @usage("/tts [LanguageCode] <text>")
 @example("/tts en Hello")
 @description("This will convert the given text to speech.")
-@register(pattern="tts", disable=True)
-@disable
+@register(pattern="tts")
 @exception
 async def tts(client, message):
     if not message.reply_to_message_id and message.text.split(None, 1)[1]:
@@ -74,8 +72,7 @@ async def tts(client, message):
 @description(
     "This will send desired GIF, if you need multiple GIFs look at the example."
 )
-@register(pattern="gif", disable=True)
-@disable
+@register(pattern="gif")
 @exception
 async def some(client, message):
     # Parse input safely

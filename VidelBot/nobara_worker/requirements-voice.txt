@@ -1,0 +1,4 @@
+# Installed without transitive deps to preserve the host's WzGram/Pyrogram API.
+# PyTgCalls 3.0.1 is tested against ntgcalls 3.0.7 in this worker.
+py-tgcalls==3.0.1
+ntgcalls==3.0.7

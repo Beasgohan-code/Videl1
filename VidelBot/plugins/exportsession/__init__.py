@@ -1,1 +1,0 @@
-"""ExportSession modular plugin."""
