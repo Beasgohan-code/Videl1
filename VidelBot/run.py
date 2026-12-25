@@ -208,7 +208,10 @@ async def main():
     from core import botlog
     from core.commands import register_commands, set_profile
 
+    from core.middleware import begin_update_startup, mark_update_startup_complete
+    begin_update_startup()
     await start_with_retry(app)
+    mark_update_startup_complete()
     me = await app.get_me()
     botlog.bind(app)
     log.info(f"🤖 {config.BOT_NAME} started as @{me.username}")
