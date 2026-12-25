@@ -346,6 +346,11 @@ async def restore_queue(app) -> int:
             ts = ts.replace(tzinfo=None)
         if ts and ts < cutoff:
             continue
+        # Screenshot requests are one-shot previews, not durable work. Replaying an old
+        # /screens command after a restart surprises users and can redo expensive media work.
+        if d.get("mode") == "screens":
+            log.info("dropping interrupted /screens task during queue restore")
+            continue
         try:
             msg = await app.get_messages(d["chat"], d["msg"])
         except Exception:

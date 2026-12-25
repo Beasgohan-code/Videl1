@@ -367,6 +367,20 @@ def test_queue_survives_a_restart(monkeypatch):
     assert "back in the queue" in m.replies[-1]
 
 
+def test_screens_task_is_not_replayed_after_restart():
+    m = Msg("/screens", uid=5)
+    run(scheduler.persist(m, "screens", {}, False))
+    fetched = []
+
+    class App:
+        async def get_messages(self, chat, mid):
+            fetched.append((chat, mid))
+            return m
+
+    assert run(scheduler.restore_queue(App())) == 0
+    assert fetched == [] and queue == []
+
+
 def test_watchdog_keeps_live_task_dirs(tmp_path, monkeypatch):
     import time as _t
     import watchdog
